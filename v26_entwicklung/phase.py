@@ -19,12 +19,30 @@ Groesse, SHA-256, Zweck, Skript und Teil in zugriffsprotokoll.jsonl. Fuer Phase 
 in V26/output_v26_bestaetigung, gleich welche Ausgabewurzel gesetzt ist; ein zweiter Lauf braucht einen ausdruecklich
 angegebenen Grund und wird gezaehlt. Die phasenuebergreifenden Paare sind nur in einem Lauf der Phase 2 lesbar.
 
+Phasentabelle (Fahrplan Rang 8, Bauplan vom 4.12.2026; ohne V26_FELD gilt alles oben Gesagte unveraendert):
+  V26_FELD     Feld aus phasenschalter/phasen.json. Eingaben, Fenster, DS2 A3 (NEU_AB) und IP2 A5 (KOHORTE_AB) kommen
+               dann aus der Tabelle. V26_PHASE darf jede Phase des Feldes sein; V26_MODUS ist Pflicht. Die
+               Jahresgrenzen des Feldes (Y_MIN, Y_MAX, Y_CUTOFF, CURRENT_YEAR) setzt der Schalter in config, bevor
+               step02_indicators geladen wird.
+  V26_MODUS    wiedergabe: nur fuer Phasen mit modus_original in der Tabelle (Phasen mit eingefrorenen Ausgaben). Gerechnet
+               wird mit den Einstellungen des urspruenglichen Modus (Entwicklung: mit Rarefaktion, K7 und Pruefblatt;
+               Bestaetigung: ohne), geschrieben nur unter output_v26_wiedergabe/<V26_LAUF>/<Feld>/phase<N>/. Laufregister
+               in output_v26_wiedergabe/<V26_LAUF>/lauf.json; jeder Lesezugriff auf die Eingaben der Phase und auf die
+               Paare steht vorher mit Laufkennung und Feld im Zugriffsprotokoll der explorativen Auswertungen
+               (output_v26_explorativ/zugriffsprotokoll.jsonl). Laufregister und Zugriffsprotokoll der Bestaetigung
+               bleiben unberuehrt. Nur mit der Phasentabelle des Repos.
+               test: nur fuer Felder, die in der Tabelle als synthetisch markiert sind; Ausgaben, Register und
+               Zugriffsprotokoll unter V26_AUSGABE.
+  V26_LAUF     Laufkennung, im Modus wiedergabe Pflicht (Form W-JJJJMMTT oder W-JJJJMMTT-<Zusatz>).
+Die phasenuebergreifenden Paare sind in Phase N nur als Paar (N - 1, N) lesbar.
+
 Nur Standardbibliothek: dieselbe Datei laeuft in der Pipeline-Umgebung auf dem Mac und in der Linux-Umgebung.
 """
 import hashlib
 import json
 import os
 import platform
+import re
 import secrets
 import sys
 from datetime import datetime, timezone
@@ -33,36 +51,117 @@ from pathlib import Path
 HIER = Path(__file__).resolve().parent
 V26 = HIER.parent
 
-_roh = os.environ.get("V26_PHASE", "1").strip() or "1"
-if _roh not in ("1", "2"):
-    raise SystemExit(f"V26_PHASE muss 1 oder 2 sein, nicht {_roh!r}")
-PHASE = int(_roh)
-P = f"phase{PHASE}"
+FELD_NAME = os.environ.get("V26_FELD", "").strip()
 
-LAUF = V26 / "output_neulauf_v2.5"
-REF = LAUF / "prior" / f"output_{P}"
-KREUZ = LAUF / "prior" / "output_cross_phase"
-DATA = LAUF / ("wos_qc_phase1_2000_2015.csv" if PHASE == 1 else "wos_qc_phase2_2016_2025.csv")
-JAHR_MIN, JAHR_MAX = (2000, 2015) if PHASE == 1 else (2016, 2025)
-NEU_AB = JAHR_MIN + 3        # DS2 A3: Dokumente ab dem vierten Jahr des Fensters (Phase 1: 2003, Phase 2: 2019)
-KOHORTE_AB = JAHR_MAX - 4    # IP2 A5: die juengsten fuenf Jahre (Phase 1: 2011 bis 2015, Phase 2: 2021 bis 2025)
+if not FELD_NAME:
+    # ------------------------------------------------------------ bisheriger Schalter (zwei feste Phasen), unveraendert
+    FELD = None
+    TABELLE = None
+    PHASE_T = None
+    MODUS = None
+    LAUF_ID = None
 
-_aus = os.environ.get("V26_AUSGABE", "").strip()
-if _aus:
-    WURZEL = Path(_aus).expanduser()
-    if not WURZEL.is_absolute():
-        WURZEL = V26 / WURZEL
-elif PHASE == 2:
-    WURZEL = V26 / "output_v26_bestaetigung"
+    _roh = os.environ.get("V26_PHASE", "1").strip() or "1"
+    if _roh not in ("1", "2"):
+        raise SystemExit(f"V26_PHASE muss 1 oder 2 sein, nicht {_roh!r}")
+    PHASE = int(_roh)
+    P = f"phase{PHASE}"
+
+    LAUF = V26 / "output_neulauf_v2.5"
+    REF = LAUF / "prior" / f"output_{P}"
+    KREUZ = LAUF / "prior" / "output_cross_phase"
+    KREUZ_ALLE = [KREUZ]
+    DATA = LAUF / ("wos_qc_phase1_2000_2015.csv" if PHASE == 1 else "wos_qc_phase2_2016_2025.csv")
+    JAHR_MIN, JAHR_MAX = (2000, 2015) if PHASE == 1 else (2016, 2025)
+    NEU_AB = JAHR_MIN + 3        # DS2 A3: Dokumente ab dem vierten Jahr des Fensters (Phase 1: 2003, Phase 2: 2019)
+    KOHORTE_AB = JAHR_MAX - 4    # IP2 A5: die juengsten fuenf Jahre (Phase 1: 2011 bis 2015, Phase 2: 2021 bis 2025)
+
+    _aus = os.environ.get("V26_AUSGABE", "").strip()
+    if _aus:
+        WURZEL = Path(_aus).expanduser()
+        if not WURZEL.is_absolute():
+            WURZEL = V26 / WURZEL
+    elif PHASE == 2:
+        WURZEL = V26 / "output_v26_bestaetigung"
+    else:
+        WURZEL = None
+    ENTWICKLUNG = WURZEL is None
+    RARE_N = 30 if ENTWICKLUNG else 0   # Rarefaktion nur in der Entwicklung (3.4: entfaellt, geht nicht in B1 und B2 ein)
+    K7 = ENTWICKLUNG                    # K7 nur in der Entwicklung (ebenso)
+    PRUEFBLATT = ENTWICKLUNG            # Pruefblatt nur in der Entwicklung (3.4: auf Phase 2 nicht wiederholt)
+
+    # Laufregister: Phase 2 immer am festen Ort dieses Baums; Trockenlauf mit Phase 1 in seiner eigenen Wurzel
+    REGISTER = (V26 / "output_v26_bestaetigung") if PHASE == 2 else WURZEL
 else:
-    WURZEL = None
-ENTWICKLUNG = WURZEL is None
-RARE_N = 30 if ENTWICKLUNG else 0   # Rarefaktion nur in der Entwicklung (3.4: entfaellt, geht nicht in B1 und B2 ein)
-K7 = ENTWICKLUNG                    # K7 nur in der Entwicklung (ebenso)
-PRUEFBLATT = ENTWICKLUNG            # Pruefblatt nur in der Entwicklung (3.4: auf Phase 2 nicht wiederholt)
+    # ------------------------------------------------------------ Phasentabelle (Felder mit beliebig vielen Phasen)
+    sys.path.insert(0, str(V26 / "phasenschalter"))
+    import phasen as _phasen  # noqa: E402  (nur Standardbibliothek)
 
-# Laufregister: Phase 2 immer am festen Ort dieses Baums; Trockenlauf mit Phase 1 in seiner eigenen Wurzel
-REGISTER = (V26 / "output_v26_bestaetigung") if PHASE == 2 else WURZEL
+    TABELLE = _phasen.lade()
+    FELD = TABELLE.feld(FELD_NAME)
+    MODUS = os.environ.get("V26_MODUS", "").strip()
+    if MODUS not in ("wiedergabe", "test"):
+        raise SystemExit("Mit V26_FELD muss V26_MODUS wiedergabe oder test sein (den Modus fuer neue Felder legt "
+                         "Teil 2b fest)")
+    PHASE_T = FELD.phase(os.environ.get("V26_PHASE", "1").strip() or "1")
+    PHASE = PHASE_T.nr
+    P = f"phase{PHASE}"
+
+    LAUF = V26 / FELD.wurzel
+    REF = V26 / PHASE_T.ref_pfad
+    _paar = FELD.paar_vor(PHASE) or (FELD.paare[0] if FELD.paare else None)
+    KREUZ = (V26 / _paar.ref_pfad) if _paar is not None else None
+    KREUZ_ALLE = [V26 / q.ref_pfad for q in FELD.paare]
+    DATA = V26 / PHASE_T.daten_roh_pfad
+    JAHR_MIN, JAHR_MAX = PHASE_T.jahr_min, PHASE_T.jahr_max
+    NEU_AB = PHASE_T.neu_ab
+    KOHORTE_AB = PHASE_T.kohorte_ab
+
+    if MODUS == "wiedergabe":
+        if FELD.synthetisch:
+            raise SystemExit("Wiedergabe nur fuer Felder mit echten eingefrorenen Ausgaben; dieses Feld ist synthetisch")
+        if not _phasen.ist_standard(TABELLE.pfad):
+            raise SystemExit("Wiedergabe nur mit der Phasentabelle des Repos (V26_PHASENTABELLE nicht setzen)")
+        if PHASE_T.modus_original is None:
+            raise SystemExit(f"{FELD.name}, Phase {PHASE}: kein urspruenglicher Modus in der Tabelle, keine Wiedergabe")
+        if os.environ.get("V26_AUSGABE", "").strip():
+            raise SystemExit("Im Modus wiedergabe gilt die feste Wurzel; V26_AUSGABE nicht setzen")
+        LAUF_ID = os.environ.get("V26_LAUF", "").strip()
+        if not re.fullmatch(r"W-\d{8}(-[A-Za-z0-9]+)?", LAUF_ID):
+            raise SystemExit("V26_LAUF fehlt oder hat nicht die Form W-JJJJMMTT (Laufkennung der Wiedergabe)")
+        REGISTER = V26 / "output_v26_wiedergabe" / LAUF_ID
+        WURZEL = REGISTER / FELD.name
+        PROTOKOLL = V26 / "output_v26_explorativ" / "zugriffsprotokoll.jsonl"
+    else:
+        if not FELD.synthetisch:
+            raise SystemExit("Modus test nur fuer Felder, die in der Phasentabelle als synthetisch markiert sind")
+        _aus = os.environ.get("V26_AUSGABE", "").strip()
+        if not _aus:
+            raise SystemExit("Modus test verlangt V26_AUSGABE")
+        WURZEL = Path(_aus).expanduser()
+        if not WURZEL.is_absolute():
+            WURZEL = V26 / WURZEL
+        REGISTER = WURZEL
+        PROTOKOLL = WURZEL / "zugriffsprotokoll.jsonl"
+        LAUF_ID = os.environ.get("V26_LAUF", "").strip() or "T-test"
+    ENTWICKLUNG = PHASE_T.modus_original == "entwicklung"
+    RARE_N = 30 if ENTWICKLUNG else 0
+    K7 = ENTWICKLUNG
+    PRUEFBLATT = ENTWICKLUNG
+
+    if "step02_indicators" in sys.modules:
+        raise SystemExit("step02_indicators wurde vor dem Phasenschalter geladen; die Jahresgrenzen des Feldes "
+                         "kaemen nicht an")
+    if str(V26) not in sys.path:
+        sys.path.insert(0, str(V26))
+    try:
+        import config as _config  # noqa: E402  (nur pathlib)
+    except ImportError:
+        _config = None
+    if _config is not None:
+        _config.Y_MIN, _config.Y_MAX = FELD.y_min, FELD.y_max
+        _config.Y_CUTOFF, _config.CURRENT_YEAR = FELD.y_cutoff, FELD.current_year
+
 
 def _pruefe_wurzel():
     """Die Ausgabewurzel liegt im Pipelineordner, aber nicht in den Entwicklungsausgaben, nicht im berichteten Lauf und
@@ -77,12 +176,31 @@ def _pruefe_wurzel():
             raise SystemExit(f"V26_AUSGABE darf nicht auf {d.name} zeigen oder darin liegen")
 
 
-if not ENTWICKLUNG:
+def _pruefe_wurzel_tabelle():
+    """Wie _pruefe_wurzel fuer die Modi der Phasentabelle: nie in Entwicklung, Bestaetigung, Entblinden, Seeds,
+    Zertifiziertheit, explorativen Auswertungen oder in der Wurzel des Feldes."""
+    w, v = WURZEL.resolve(), V26.resolve()
+    if v not in w.parents:
+        raise SystemExit("Die Ausgabewurzel muss innerhalb des Pipelineordners liegen")
+    verboten = [V26 / x for x in ("output_v26_entwicklung", "output_v26_bestaetigung", "output_v26_entblinden",
+                                  "output_v26_seeds", "output_v26_zertifiziertheit", "output_v26_explorativ")] + [LAUF]
+    for d in verboten:
+        d = d.resolve()
+        if w == d or d in w.parents or w in d.parents:
+            raise SystemExit(f"Die Ausgabewurzel darf nicht auf {d.name} zeigen oder darin liegen")
+
+
+if FELD is not None:
+    _pruefe_wurzel_tabelle()
+elif not ENTWICKLUNG:
     _pruefe_wurzel()
 
 
 def ordner(alt, neu):
-    """Ausgabeordner: in der Entwicklung der bisherige Ordner (relativ zu V26), sonst <Wurzel>/phase<N>/<neu>."""
+    """Ausgabeordner: in der Entwicklung der bisherige Ordner (relativ zu V26), sonst <Wurzel>/phase<N>/<neu>. In den
+    Modi der Phasentabelle immer <Wurzel>/phase<N>/<neu>."""
+    if FELD is not None:
+        return WURZEL / P / neu
     return V26 / alt if ENTWICKLUNG else WURZEL / P / neu
 
 
@@ -130,8 +248,15 @@ def _unter(p, basis):
 
 
 def geschuetzt(pfad):
-    """'kreuz' fuer die phasenuebergreifenden Paare, 'phase' fuer Eingaben der Phase im Bestaetigungsmodus, sonst None."""
+    """'kreuz' fuer die phasenuebergreifenden Paare, 'phase' fuer Eingaben der Phase im Bestaetigungsmodus, sonst None.
+    In den Modi der Phasentabelle sind die Eingaben der Phase immer geschuetzt."""
     p = Path(pfad).resolve()
+    if FELD is not None:
+        if any(_unter(p, k) for k in KREUZ_ALLE):
+            return "kreuz"
+        if p == DATA.resolve() or _unter(p, REF):
+            return "phase"
+        return None
     if _unter(p, KREUZ):
         return "kreuz"
     if not ENTWICKLUNG and (p == DATA.resolve() or _unter(p, REF)):
@@ -157,20 +282,44 @@ def _schreibe_register(reg):
 
 def skript_pruefsummen():
     aus = {}
-    for ordnername in ("v26_entwicklung", "v26_zweitumsetzung"):
+    ordnernamen = ("v26_entwicklung", "v26_zweitumsetzung") + (("phasenschalter",) if FELD is not None else ())
+    for ordnername in ordnernamen:
         d = V26 / ordnername
         if d.is_dir():
             for f in sorted(d.glob("*.py")):
                 aus[f"{ordnername}/{f.name}"] = sha256(f)
+    if FELD is not None:
+        aus["phasenschalter/" + TABELLE.pfad.name] = sha256(TABELLE.pfad)
     return aus
 
 
 _SKRIPTE = {}
 
 
+def _aktiver_lauf_tabelle():
+    reg = lies_register()
+    if reg is None or not reg.get("laeufe"):
+        raise SystemExit(f"Kein Lauf gestartet: zuerst den Lauf {LAUF_ID} starten (Modus {MODUS})")
+    lauf = reg["laeufe"][-1]
+    if reg.get("feld") != FELD.name or lauf.get("lauf_id") != LAUF_ID or lauf.get("modus") != MODUS:
+        raise SystemExit(f"Das Register gehoert zu {reg.get('feld')}, Lauf {lauf.get('lauf_id')}; erwartet "
+                         f"{FELD.name}, Lauf {LAUF_ID}")
+    if lauf.get("abgeschlossen_utc"):
+        raise SystemExit(f"Lauf {LAUF_ID} ist abgeschlossen; eine neue Wiedergabe braucht eine neue Laufkennung")
+    if "jetzt" not in _SKRIPTE:
+        _SKRIPTE["jetzt"] = skript_pruefsummen()
+    if _SKRIPTE["jetzt"] != lauf.get("skripte_sha256"):
+        abw = sorted(k for k in set(_SKRIPTE["jetzt"]) | set(lauf.get("skripte_sha256", {}))
+                     if _SKRIPTE["jetzt"].get(k) != lauf.get("skripte_sha256", {}).get(k))
+        raise SystemExit(f"Skripte seit dem Start des Laufs geaendert: {', '.join(abw)}")
+    return lauf
+
+
 def aktiver_lauf():
     """Der offene Lauf dieses Registers. Verlangt dieselbe Phase, dieselbe Ausgabewurzel und dieselben Skripte wie beim
     Start, fuer Phase 2 zusaetzlich V26_GETAGGT=v2.6-frozen; sonst Abbruch ohne Lesezugriff."""
+    if FELD is not None:
+        return _aktiver_lauf_tabelle()
     if ENTWICKLUNG:
         raise SystemExit("Im Entwicklungsmodus gibt es keinen Lauf")
     reg = lies_register()
@@ -195,8 +344,21 @@ def aktiver_lauf():
     return lauf
 
 
+def _starte_lauf_tabelle(grund=None):
+    if lies_register() is not None:
+        raise SystemExit(f"Laufkennung {LAUF_ID} ist schon vergeben ({relativ(REGISTER)}); eine neue Wiedergabe braucht "
+                         "eine neue Laufkennung")
+    lauf = {"lauf_id": LAUF_ID, "nummer": 1, "start_utc": jetzt(), "grund": (grund or None), "modus": MODUS,
+            "wurzel": relativ(WURZEL), "python": platform.python_version(), "plattform": platform.platform(),
+            "skripte_sha256": skript_pruefsummen()}
+    _schreibe_register({"feld": FELD.name, "modus": MODUS, "tabelle_sha256": TABELLE.sha256, "laeufe": [lauf]})
+    return lauf
+
+
 def starte_lauf(grund=None):
     """Neuer Lauf. Besteht schon einer, nur mit ausdruecklichem Grund (wird gezaehlt und berichtet)."""
+    if FELD is not None:
+        return _starte_lauf_tabelle(grund)
     if ENTWICKLUNG:
         raise SystemExit("Im Entwicklungsmodus gibt es keinen Lauf (V26_PHASE=2 oder V26_AUSGABE setzen)")
     if PHASE == 2 and os.environ.get("V26_GETAGGT") != "v2.6-frozen":
@@ -235,8 +397,30 @@ def schliesse_lauf(zusammenfassung=None, ergebnis_datei=None):
     return lauf
 
 
+def _lies_tabelle(pfad, zweck):
+    art = geschuetzt(pfad)
+    if art is None:
+        return pfad
+    p = Path(pfad).resolve()
+    if art == "kreuz" and (PHASE < 2 or KREUZ is None or not _unter(p, KREUZ)):
+        raise SystemExit(f"In Phase {PHASE} sind die phasenuebergreifenden Paare nur als Paar ({PHASE - 1}, {PHASE}) "
+                         "lesbar")
+    lauf = aktiver_lauf()
+    eintrag = {"zeit_utc": jetzt(), "datei": relativ(p), "groesse": p.stat().st_size, "sha256": sha256(p),
+               "zweck": zweck, "skript": Path(sys.argv[0]).name, "phase": PHASE, "lauf": lauf["lauf_id"],
+               "feld": FELD.name, "modus": MODUS, "art": art, "teil": " ".join(sys.argv[1:])[:200]}
+    PROTOKOLL.parent.mkdir(parents=True, exist_ok=True)
+    with open(PROTOKOLL, "a", encoding="utf-8") as f:
+        f.write(json.dumps(eintrag, ensure_ascii=False) + "\n")
+        f.flush()
+        os.fsync(f.fileno())
+    return pfad
+
+
 def lies(pfad, zweck):
     """Gibt pfad zurueck. Bei geschuetzten Eingaben vorher Eintrag ins Zugriffsprotokoll (verlangt einen aktiven Lauf)."""
+    if FELD is not None:
+        return _lies_tabelle(pfad, zweck)
     art = geschuetzt(pfad)
     if art is None:
         return pfad
@@ -256,6 +440,11 @@ def lies(pfad, zweck):
 
 
 def zugriffe():
+    if FELD is not None:
+        if not PROTOKOLL.exists():
+            return []
+        alle = [json.loads(z) for z in PROTOKOLL.read_text(encoding="utf-8").splitlines() if z.strip()]
+        return [e for e in alle if e.get("lauf") == LAUF_ID and e.get("feld") == FELD.name]
     f = (REGISTER / "zugriffsprotokoll.jsonl") if REGISTER is not None else None
     if f is None or not f.exists():
         return []
@@ -263,9 +452,12 @@ def zugriffe():
 
 
 def beschreibung():
-    return {"phase": PHASE, "entwicklung": ENTWICKLUNG, "wurzel": None if WURZEL is None else relativ(WURZEL),
-            "fenster": [JAHR_MIN, JAHR_MAX], "neu_ab": NEU_AB, "kohorte_ab": KOHORTE_AB, "rarefaktion": RARE_N,
-            "k7": K7, "pruefblatt": PRUEFBLATT}
+    d = {"phase": PHASE, "entwicklung": ENTWICKLUNG, "wurzel": None if WURZEL is None else relativ(WURZEL),
+         "fenster": [JAHR_MIN, JAHR_MAX], "neu_ab": NEU_AB, "kohorte_ab": KOHORTE_AB, "rarefaktion": RARE_N,
+         "k7": K7, "pruefblatt": PRUEFBLATT}
+    if FELD is not None:
+        d.update({"feld": FELD.name, "modus": MODUS, "lauf": LAUF_ID, "tabelle_sha256": TABELLE.sha256[:16]})
+    return d
 
 
 if __name__ == "__main__":

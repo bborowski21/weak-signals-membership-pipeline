@@ -141,8 +141,9 @@ def main():
     parser = argparse.ArgumentParser(
         description="Step 2b Runner mit KATI-Edge-List Eingang."
     )
-    parser.add_argument("--phase", type=int, choices=[1, 2], required=True,
-                        help="Phase 1 (2000-2015) oder Phase 2 (2016-2025).")
+    parser.add_argument("--phase", type=int, required=True,
+                        help="Phase 1 (2000-2015), Phase 2 (2016-2025) oder eine Phase der Phasentabelle "
+                             "(ab 3 mit --kati-refs, --topics und --out).")
     parser.add_argument("--kati-refs", type=Path, default=None,
                         help="Override: Pfad zur KATI-CSV (UID, UID_ref).")
     parser.add_argument("--topics", type=Path, default=None,
@@ -154,8 +155,12 @@ def main():
                         default=GLOBAL_SAMPLE_SIZE)
     parser.add_argument("--seed", type=int, default=SEED)
     args = parser.parse_args()
+    if args.phase < 1:
+        parser.error("--phase muss 1 oder groesser sein")
+    if args.phase not in DEFAULT_PATHS and not (args.kati_refs and args.topics and args.out):
+        parser.error("ab Phase 3 sind --kati-refs, --topics und --out Pflicht")
 
-    defaults = DEFAULT_PATHS[args.phase]
+    defaults = DEFAULT_PATHS.get(args.phase, {})
     kati_path = args.kati_refs or defaults["kati_refs"]
     topics_path = args.topics or defaults["topics"]
     out_path = args.out or defaults["out"]

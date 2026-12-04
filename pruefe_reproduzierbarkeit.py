@@ -71,12 +71,15 @@ def vergleiche_labels(a: np.ndarray, b: np.ndarray) -> dict:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--phase", type=int, default=1, choices=(1, 2))
+    ap.add_argument("--phase", type=int, default=1,
+                    help="Phase 1 oder 2; ab 3 (Phasentabelle) mit --dir und --out")
     ap.add_argument("--dir", default=None,
                     help="Ordner mit model_results.pkl (Standard: output_phase<N>)")
     ap.add_argument("--out", default=None,
                     help="Ergebnisdatei (Standard: reproduzierbarkeit_phase<N>.json)")
     args = ap.parse_args()
+    if args.phase < 1 or (args.phase > 2 and not (args.dir and args.out)):
+        ap.error("--phase muss 1 oder 2 sein, ab 3 nur mit --dir und --out")
     out_dir = Path(args.dir) if args.dir else BASE_DIR / f"output_phase{args.phase}"
 
     from config import (UMAP_N_COMPONENTS, UMAP_N_NEIGHBORS, UMAP_MIN_DIST,
