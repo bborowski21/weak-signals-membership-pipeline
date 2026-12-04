@@ -9,6 +9,8 @@ temporaeren Ordner.
      die Jahresgrenzen; geschrieben wird nur unter output_v26_wiedergabe/<Lauf>/.
   C  Drei Phasen (synthetisches Feld, Modus test): Fenster, Paare, Lesezugriffe mit Protokoll, Verweigerungen.
   D  Selbstpruefung der Tabelle: fehlerhafte Tabellen werden abgewiesen.
+  E  Modus rechnung (Schritt 2 mit den 18 Fassungen): Eingaben aus der Basis, Ausgabewurzel, Einstellungen wie in der
+     Bestaetigung, DS3 nach der Variante, Register und Protokoll, Verweigerungen; quantum_bisher nur mit eigener Wurzel.
 
 Aufruf (im Pipelineordner):  python3 -I -B phasenschalter/test_phasenschalter.py --original <alte phase.py> [--protokoll D]
 """
@@ -86,6 +88,7 @@ erg["register_datei"] = rel(phs._register_datei()) if phs.REGISTER is not None e
 try:
     import config
     erg["config"] = [config.Y_MIN, config.Y_MAX, config.Y_CUTOFF, config.CURRENT_YEAR]
+    erg["ds3_prior"] = getattr(config, "REVIEW_ABSENCE_PRIOR", None)
 except ImportError:
     erg["config"] = None
 for schritt in aufgaben.get("ablauf", []):
@@ -320,6 +323,130 @@ def teil_d(wurzel):
         ok("gibt es nicht" in str(e), "D unbekanntes Feld abgewiesen")
 
 
+# ---------------------------------------------------------------- E: Modus rechnung
+
+def tabelle_rechnung(wurzel):
+    """Synthetische Tabelle mit drei Feldern: neu (drei Phasen, ohne eingefrorene Ausgaben), neu5 (Variante alpha5),
+    alt (Phase 2 mit urspruenglichem Modus Entwicklung) und eine Kopie von quantum_bisher (echt)."""
+    t = json.loads((HIER / "phasen.json").read_text(encoding="utf-8"))
+    q = t["felder"]["quantum_bisher"]
+
+    def feld(wurzel_name, variante, mit_original):
+        phasen = []
+        for nr, (j0, j1, neu_ab, koh) in enumerate(((1990, 2004, 1993, 2000), (2005, 2014, 2008, 2010),
+                                                   (2015, 2026, 2018, 2022)), start=1):
+            v26 = {"neu_ab": neu_ab, "kohorte_ab": koh}
+            if mit_original and nr == 2:
+                v26["modus_original"] = "entwicklung"
+            phasen.append({"nr": nr, "jahre": [j0, j1], "daten_roh": f"n_p{nr}.csv", "daten_bereinigt": f"n_p{nr}_clean.csv",
+                           "ausgabe": f"output_phase{nr}", "v26": v26})
+        return {"beschreibung": "synthetisch", "synthetisch": True, "wurzel": wurzel_name, "variante": variante,
+                "jahre_feld": {"y_min": 1990, "y_max": 2026, "y_cutoff": 2025, "current_year": 2026},
+                "kati": {"art": "je_feld", "ordner": "N", "tag": "N_1990-2026", "refs": "N_1990-2026 References.csv"},
+                "phasen": phasen, "paare": [{"von": 1, "nach": 2, "ausgabe": "output_paar_1_2"},
+                                            {"von": 2, "nach": 3, "ausgabe": "output_paar_2_3"}]}
+    t["felder"] = {"neu": feld("output_neu", "prior", False), "neu5": feld("output_neu5", "alpha5", False),
+                   "alt": feld("output_alt_feld", "prior", True), "quantum_bisher": q}
+    p = wurzel / "rechnung_tabelle.json"
+    p.write_text(json.dumps(t, ensure_ascii=False, indent=1), encoding="utf-8")
+    for basis in ("output_neu", "output_ziel_neu"):
+        for rel in ("n_p1.csv", "n_p2.csv", "n_p3.csv", "prior/output_phase3/model_results.pkl",
+                    "prior/output_paar_1_2/topic_matches_mutual.csv", "prior/output_paar_2_3/topic_matches_mutual.csv"):
+            f = wurzel / basis / rel
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text("platzhalter " + basis + "\n", encoding="utf-8")
+    return p
+
+
+def teil_e(wurzel):
+    tab = tabelle_rechnung(wurzel)
+    lauf = "R-20991231"
+    basis = {"V26_FELD": "neu", "V26_MODUS": "rechnung", "V26_PHASENTABELLE": str(tab), "V26_LAUF": lauf}
+    aufg = {"ordner": [["x", "batterie"]], "geschuetzt": ["output_neu/n_p2.csv", "output_neu/prior/output_phase2/a.csv",
+                                                       "output_neu/prior/output_paar_1_2/b.csv", "output_ziel_neu/n_p2.csv",
+                                                       "output_neu/n_p1.csv"]}
+    w0 = f"output_neu/prior/v26/{lauf}"
+    for nr, (j0, j1, neu_ab, koh, kreuz) in {1: (1990, 2004, 1993, 2000, "output_neu/prior/output_paar_1_2"),
+                                            2: (2005, 2014, 2008, 2010, "output_neu/prior/output_paar_1_2"),
+                                            3: (2015, 2026, 2018, 2022, "output_neu/prior/output_paar_2_3")}.items():
+        r = sonde(wurzel, "v26_entwicklung", {**basis, "V26_PHASE": str(nr)}, aufg)
+        ist = (r.get("JAHR_MIN"), r.get("JAHR_MAX"), r.get("NEU_AB"), r.get("KOHORTE_AB"), r.get("KREUZ"), r.get("DATA"),
+               r.get("REF"), r.get("LAUF"), r.get("WURZEL"), r.get("REGISTER"), r.get("ordner"))
+        soll = (j0, j1, neu_ab, koh, kreuz, f"output_neu/n_p{nr}.csv", f"output_neu/prior/output_phase{nr}", "output_neu",
+                w0, w0, [f"{w0}/phase{nr}/batterie"])
+        einst = (r.get("ENTWICKLUNG"), r.get("RARE_N"), r.get("K7"), r.get("PRUEFBLATT"), r.get("config"), r.get("ds3_prior"))
+        ok(ist == soll and einst == (False, 0, False, False, [1990, 2026, 2025, 2026], "phase_share"),
+           f"E neu, Phase {nr}: Eingaben aus der Basis, Wurzel <Basis>/prior/v26/<Lauf>, Einstellungen wie in der "
+           f"Bestaetigung, config und DS3 ({ist if ist != soll else ''} {einst})"[:400])
+        if nr == 2:
+            ok(r.get("geschuetzt") == ["phase", "phase", "kreuz", None, None],
+               f"E neu, Phase 2: eigene Eingaben und Paar geschuetzt, fremde Phase und andere Basis nicht ({r.get('geschuetzt')})")
+            b = r.get("beschreibung", {})
+            ok(b.get("modus") == "rechnung" and b.get("basis") == "output_neu" and b.get("ds3_prior") == "phase_share"
+               and b.get("lauf") == lauf, f"E Beschreibung nennt Modus, Basis, Lauf und DS3 ({b})"[:300])
+    r = sonde(wurzel, "v26_entwicklung", {**basis, "V26_PHASE": "2", "V26_BASIS": "output_ziel_neu"}, aufg)
+    w1 = f"output_ziel_neu/prior/v26/{lauf}"
+    ok((r.get("DATA"), r.get("REF"), r.get("KREUZ"), r.get("WURZEL"), r.get("geschuetzt")) ==
+       ("output_ziel_neu/n_p2.csv", "output_ziel_neu/prior/output_phase2", "output_ziel_neu/prior/output_paar_1_2", w1,
+        [None, None, None, "phase", None]), f"E V26_BASIS: Eingaben und Wurzel aus dem Ziel von felder_lauf ({r})"[:300])
+    r = sonde(wurzel, "v26_entwicklung", {**basis, "V26_FELD": "neu5", "V26_PHASE": "1"}, {})
+    ok(r.get("ds3_prior") == "symmetric" and r.get("WURZEL") == f"output_neu5/alpha5/v26/{lauf}",
+       f"E Variante alpha5: DS3 symmetric, Wurzel unter alpha5 ({r.get('ds3_prior')}, {r.get('WURZEL')})")
+    r = sonde(wurzel, "v26_entwicklung", {**basis, "V26_FELD": "alt", "V26_PHASE": "2", "V26_AUSGABE": "output_t1_alt"}, {})
+    t = sonde(wurzel, "v26_entwicklung", {**basis, "V26_FELD": "alt", "V26_PHASE": "2", "V26_MODUS": "test",
+                                          "V26_AUSGABE": "output_t1_alt_test"}, {})
+    ok(r.get("ENTWICKLUNG") is False and r.get("RARE_N") == 0 and t.get("ENTWICKLUNG") is True,
+       "E Phase mit urspruenglichem Modus Entwicklung: im Modus rechnung ohne Rarefaktion, K7 und Pruefblatt (im Modus "
+       "test weiter wie im Original)")
+    # quantum_bisher: nur mit eigener Wurzel; Eingaben aus dem berichteten Lauf; mit fremder Tabelle verweigert
+    q = {"V26_FELD": "quantum_bisher", "V26_MODUS": "rechnung", "V26_LAUF": lauf}
+    r = sonde(wurzel, "v26_entwicklung", {**q, "V26_PHASE": "1", "V26_AUSGABE": "output_t2_probe/rechnung"},
+              {"geschuetzt": ["output_neulauf_v2.5/wos_qc_phase1_2000_2015.csv",
+                              "output_neulauf_v2.5/prior/output_phase1/model_results.pkl"]})
+    ok((r.get("DATA"), r.get("REF"), r.get("WURZEL"), r.get("ENTWICKLUNG"), r.get("geschuetzt")) ==
+       ("output_neulauf_v2.5/wos_qc_phase1_2000_2015.csv", "output_neulauf_v2.5/prior/output_phase1",
+        "output_t2_probe/rechnung", False, ["phase", "phase"]),
+       f"E quantum_bisher mit eigener Wurzel: Eingaben des berichteten Laufs geschuetzt, Phase 1 ohne Entwicklungsumfang "
+       f"({r.get('DATA')}, {r.get('WURZEL')}, {r.get('ENTWICKLUNG')}, {r.get('abbruch', '')})"[:400])
+    for name, env, erwartet in (
+            ("quantum_bisher ohne eigene Wurzel", {**q}, "V26_AUSGABE angeben"),
+            ("quantum_bisher, Wurzel im berichteten Lauf", {**q, "V26_AUSGABE": "output_neulauf_v2.5/x"}, "darf nicht"),
+            ("quantum_bisher mit fremder Tabelle", {**q, "V26_PHASENTABELLE": str(tab), "V26_AUSGABE": "output_t2_x"},
+             "Phasentabelle des Repos"),
+            ("Feld mit urspruenglichem Modus ohne eigene Wurzel", {**basis, "V26_FELD": "alt"}, "V26_AUSGABE angeben"),
+            ("ohne Laufkennung", {**basis, "V26_LAUF": ""}, "V26_LAUF"),
+            ("Laufkennung in falscher Form", {**basis, "V26_LAUF": "r-2026"}, "V26_LAUF"),
+            ("Wurzel in den Eingaben einer Phase", {**basis, "V26_AUSGABE": "output_neu/prior/output_phase1/x"}, "darf nicht"),
+            ("Wurzel ueber den Eingaben", {**basis, "V26_AUSGABE": "output_neu/prior"}, "darf nicht"),
+            ("Wurzel in einem Paar", {**basis, "V26_AUSGABE": "output_neu/prior/output_paar_2_3/x"}, "darf nicht"),
+            ("Wurzel in den Einheiten", {**basis, "V26_AUSGABE": "output_neu/einheiten/x"}, "darf nicht"),
+            ("Wurzel in der Wiedergabe", {**basis, "V26_AUSGABE": "output_v26_wiedergabe/x"}, "darf nicht"),
+            ("Wurzel in den Skripten", {**basis, "V26_AUSGABE": "phasenschalter/x"}, "darf nicht"),
+            ("Wurzel in der Bestaetigung", {**basis, "V26_AUSGABE": "output_v26_bestaetigung/x"}, "darf nicht"),
+            ("Basis ausserhalb", {**basis, "V26_BASIS": "/tmp"}, "innerhalb"),
+            ("V26_BASIS im Modus test", {**basis, "V26_MODUS": "test", "V26_AUSGABE": "output_t1_y",
+                                         "V26_BASIS": "output_ziel_neu"}, "nur im Modus rechnung")):
+        r = sonde(wurzel, "v26_entwicklung", env, {})
+        ok(erwartet in r.get("abbruch", ""), f"E Abbruch {name} ({r.get('abbruch', r)})"[:220])
+    # Ablauf: Start, Lesen mit Protokoll, Paare, zweiter Start
+    r = sonde(wurzel, "v26_entwicklung", {**basis, "V26_PHASE": "3"}, {"ablauf": [
+        ["lies", "output_neu/n_p3.csv"], ["start"], ["lies", "output_neu/n_p3.csv"],
+        ["lies", "output_neu/prior/output_paar_2_3/topic_matches_mutual.csv"],
+        ["lies", "output_neu/prior/output_paar_1_2/topic_matches_mutual.csv"], ["zugriffe"], ["start"]]})
+    ab = r.get("ablauf", [])
+    ok(len(ab) == 7 and ab[0][1] == "abbruch" and ab[1] == ["start", lauf] and ab[2][-1] == "ok" and ab[3][-1] == "ok"
+       and ab[4][1] == "abbruch" and len(ab[5][1]) == 2 and all(z[2] == lauf and z[1] == 3 for z in ab[5][1])
+       and ab[6][1] == "abbruch", f"E Ablauf: ohne Start kein Lesen; nach dem Start Lesen mit Eintrag; fremdes Paar und "
+                                  f"zweiter Start verweigert ({ab})"[:400])
+    prot = wurzel / "output_v26_explorativ" / "zugriffsprotokoll.jsonl"
+    eintraege = [json.loads(z) for z in prot.read_text(encoding="utf-8").splitlines()] if prot.exists() else []
+    eig = [e for e in eintraege if e.get("lauf") == lauf]
+    reg = wurzel / w0 / "lauf.json"
+    ok(len(eig) == 2 and all(e["feld"] == "neu" and e["modus"] == "rechnung" for e in eig) and reg.exists()
+       and json.loads(reg.read_text(encoding="utf-8"))["modus"] == "rechnung",
+       "E Protokoll: zwei Eintraege im explorativen Zugriffsprotokoll; Register in <Wurzel>/lauf.json")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--original", required=True, help="alte v26_entwicklung/phase.py (Sicherung)")
@@ -332,6 +459,7 @@ def main():
         teil_b(w)
         teil_c(w)
         teil_d(w)
+        teil_e(w)
     fehler = [t for b, t in ERGEBNIS if not b]
     zeilen = [f"T1 Phasenschalter: {len(ERGEBNIS)} Pruefungen, {len(fehler)} Fehler"]
     zeilen += [("ok     " if b else "FEHLER ") + t for b, t in ERGEBNIS]

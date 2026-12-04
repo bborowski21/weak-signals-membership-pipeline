@@ -15,6 +15,9 @@ in einen temporaeren Ordner.
   G8  Vergleich mit --gegen: bytegleich, Abweichungen mit Kennzahlen (Ordnernamen, groesste Abweichung, Zeilen,
       JSON-Pfade), Dateien nur in einem Lauf, Aufzeichnungen der Treiber, Urteil, Lesezugriffe im Protokoll.
   G9  Herkunft: ein Lauf vermerkt Python, Betriebssystem und Paketversionen.
+  G10 Stufe schritt2: ruft schritt2_18.py alles fuer das Feld mit Laufkennung und Ziel als Basis auf (Platzhalter), ohne
+      weitere V26-Variablen; Herkunft, Wiederaufnahme ohne zweiten Aufruf, Abbruch bei Fehler; der Schritt 2 von v2.5.2
+      (run_phase_indicators) kommt im Plan nicht mehr vor.
   H   alter_lauf.py mit einem Platzhalter fuer den alten Treiber: Plan, Verweigerungen, drei Aufrufe in fester Folge,
       Eingaben vor jedem Aufruf im Zugriffsprotokoll, Meldung des Waechters, Abbruch des alten Treibers, Gleichlauf
       der Phasendateien mit der Tabelle.
@@ -139,13 +142,15 @@ def teil_g2_g3(w, tab):
     r = lauf(w, tab, ["--feld", "beispiel", "--kati", "/daten/kati", "--ziel", "output_t1_ziel", "--trocken"])
     ids = [z.strip().split()[0] for z in r.stdout.splitlines() if z.startswith("  ") and z.strip()[:2] in ("D.", "E.", "[p")]
     soll = ["D.1", "D.2.1", "D.2.2", "D.2.3", "E.1.1", "E.1.2", "E.1.3", "E.2.12", "E.2.23", "E.3.1", "E.3.2", "E.3.3", "E.4",
-            "E.5.1", "E.5.2", "E.5.3", "[prior]", "[prior]", "[prior]"]
+            "E.5.1", "E.5.2", "E.5.3", "[prior]"]
     ok(r.returncode == 0 and ids == soll, f"G2 Plan fuer drei Phasen in fester Folge ({ids})"[:260])
     ok("--phase1-dir" in r.stdout and "output_phase2 --phase2-dir" in r.stdout and "output_paar_2_3" in r.stdout,
        "G2 Abgleich nur benachbarter Phasen (1 mit 2, 2 mit 3)")
-    ok(r.stdout.count("'3': {'data_csv': 'b3_clean.csv'") == 3 and r.stdout.count("'3': {'data_csv': 'b3.csv'") == 3
-       and "'year_min': 2015, 'year_max': 2026" in r.stdout,
-       "G2 Schritt 1 mit bereinigten, Schritt 2 mit rohen Dateien; Jahre der dritten Phase gesetzt")
+    ok(r.stdout.count("'3': {'data_csv': 'b3_clean.csv'") == 3 and "'year_min': 2015, 'year_max': 2026" in r.stdout
+       and "alles --feld beispiel --lauf <Laufkennung> --basis " + str((w / "output_t1_ziel").resolve()) in r.stdout
+       and "run_phase_indicators" not in r.stdout and "'3': {'data_csv': 'b3.csv'" not in r.stdout,
+       "G2 Schritt 1 mit bereinigten Dateien, Jahre der dritten Phase gesetzt; Schritt 2 ueber schritt2_18.py mit dem Ziel "
+       "als Basis, ohne run_phase_indicators")
     ok("'phase3': {'input_csv': D / 'b3_clean.csv'" in r.stdout and "--phase 3 --kati-refs /daten/kati/Beispiel/B References.csv" in r.stdout,
        "G2 Topic-Qualitaet und Referenzueberlappung fuer alle drei Phasen")
     ok(not (w / "output_t1_ziel").exists(), "G2 trocken schreibt nichts")
@@ -221,6 +226,48 @@ def teil_g5(w, tab):
     ok(s["config"] == [1990, 2026, 2026, 2026, "phase_share"], "G5 Jahresgrenzen des Feldes und Variante in config")
     herk = json.loads((w / "output_t1_g5" / "felder_lauf_herkunft.json").read_text(encoding="utf-8"))
     ok(herk["schritte"][-1]["schritt"] == "G5" and herk["schritte"][-1]["rueckgabe"] == 0, "G5 Schritt in der Herkunft vermerkt")
+
+
+STUB_S18 = r'''
+import json, os, sys
+from pathlib import Path
+a = sys.argv[1:]
+basis = Path(a[a.index("--basis") + 1])
+basis.mkdir(parents=True, exist_ok=True)
+f = basis / "stub_s18.json"
+alt = json.loads(f.read_text()) if f.exists() else {"aufrufe": 0}
+f.write_text(json.dumps({"aufrufe": alt["aufrufe"] + 1, "argv": a, "cwd": os.getcwd(),
+                         "v26": sorted(k for k in os.environ if k.startswith("V26_")), "isoliert": sys.flags.isolated}))
+print("Platzhalter fuer schritt2_18.py")
+sys.exit(int(os.environ.get("STUB_RC", "0")))
+'''
+
+
+def teil_g10(w, tab):
+    (w / "phasenschalter" / "schritt2_18.py").write_text(STUB_S18, encoding="utf-8")
+
+    def fl_lauf(ziel, extra_env=None):
+        env = {k: v for k, v in os.environ.items() if not k.startswith("V26_")}
+        env.update({"V26_PHASENTABELLE": str(tab), "PYTHONDONTWRITEBYTECODE": "1", "V26_FREMD": "x", **(extra_env or {})})
+        return subprocess.run([sys.executable, "-I", "-B", "phasenschalter/felder_lauf.py", "--feld", "beispiel", "--lauf",
+                               "R-20991231", "--ziel", ziel, "--nur", "schritt2"], cwd=w, env=env, capture_output=True, text=True)
+
+    r = fl_lauf("output_t1_g10")
+    z = (w / "output_t1_g10").resolve()
+    s = json.loads((z / "stub_s18.json").read_text()) if (z / "stub_s18.json").exists() else {}
+    ok(r.returncode == 0 and s.get("argv") == ["alles", "--feld", "beispiel", "--lauf", "R-20991231", "--basis", str(z)]
+       and s.get("v26") == ["V26_PHASENTABELLE"] and s.get("isoliert") == 1 and Path(s.get("cwd", "")) == w.resolve(),
+       f"G10 schritt2_18.py alles mit Feld, Laufkennung und Ziel als Basis, isoliert, ohne fremde V26-Variablen ({s})"[:300])
+    herk = json.loads((z / "felder_lauf_herkunft.json").read_text(encoding="utf-8")) if (z / "felder_lauf_herkunft.json").exists() else {}
+    sch = (herk.get("schritte") or [{}])[-1]
+    ok(sch.get("schritt") == "[prior] 2" and sch.get("rueckgabe") == 0 and sch.get("modul") == "phasenschalter/schritt2_18.py",
+       "G10 Schritt in der Herkunft vermerkt")
+    r = fl_lauf("output_t1_g10")
+    s = json.loads((z / "stub_s18.json").read_text()) if (z / "stub_s18.json").exists() else {}
+    ok(r.returncode == 0 and "schon erledigt" in r.stdout and s.get("aufrufe") == 1, "G10 Wiederaufnahme ohne zweiten Aufruf")
+    r = fl_lauf("output_t1_g10b", {"STUB_RC": "3"})
+    ok(r.returncode != 0 and "fehlgeschlagen" in (r.stdout + r.stderr), "G10 Abbruch, wenn schritt2_18.py scheitert")
+    shutil.copy2(HIER / "schritt2_18.py", w / "phasenschalter" / "schritt2_18.py")
 
 
 def teil_g7(w, tab):
@@ -487,6 +534,7 @@ def main():
         teil_g7(w, tab)
         teil_g8(w, tab)
         teil_g9(w, tab)
+        teil_g10(w, tab)
     with tempfile.TemporaryDirectory(prefix="t1_alt_") as tmp:
         teil_h(Path(tmp))
     fehler = [t for b, t in ERGEBNIS if not b]

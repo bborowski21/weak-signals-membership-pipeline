@@ -266,7 +266,7 @@ def main():
     a = ap.parse_args()
     original = Path(a.original).resolve()
     with tempfile.TemporaryDirectory(prefix="t1_gegentest_") as tmp:
-        w = Path(tmp)
+        w = Path(tmp).resolve()  # wie phase.py (V26 aufgeloest); auf dem Mac liegt der Temp-Ordner hinter /var -> /private/var
         baue_baum(w, a.skripte, original)
         teil_k1_k2(w, original)
         teil_k3(w)

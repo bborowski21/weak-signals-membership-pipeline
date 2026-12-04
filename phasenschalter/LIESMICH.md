@@ -1,21 +1,23 @@
-# Phasenschalter (Fahrplan Rang 8, Stufe 1), Stand 4.12.2026
+# Phasenschalter (Fahrplan Rang 8, Stufe 1) und Schritt 2 mit den 18 Fassungen, Stand 4.12.2026
 
 Feld und Phase sind Einträge der Tabelle `phasen.json` statt zweier fest eingebauter Phasen. Mit dem Eintrag `quantum_bisher` läuft alles wie im berichteten Lauf v2.5.2 und in V2.6. Neue Felder (Quantum Computing und PIC mit den Phasen aus den Bruchpunkten) kommen nach Teil 2b und Nachtrag 1 in die Tabelle. Bauplan: `Publikation/Analysen/Phasenschalter/Bauplan_Phasenschalter.md`.
 
 ## Dateien in diesem Ordner
 
 - `phasen.json`, `phasen.py`: Tabelle und Lader. Der Lader prüft beim Laden: Phasen 1, 2, ... ohne Lücke, Jahre lückenlos und ohne Überschneidung, Dateien und Ordner eindeutig, Paare genau die benachbarten, DS2 A3 und IP2 A5 im Fenster ihrer Phase.
-- `felder_lauf.py`: Treiber der Pipeline je Feld und Phase nach dem Muster von `berichteter_lauf/neulauf_voll.py`. Stufen: Aufbereitung, Schritt 1, Abgleich benachbarter Phasen, Referenzüberlappung, Topic-Qualität, Reproduzierbarkeit, Übernahme und Schritt 2. Das Ziel liegt nie in den Ordnern des berichteten Laufs oder von V2.6.
+- `felder_lauf.py`: Treiber der Pipeline je Feld und Phase nach dem Muster von `berichteter_lauf/neulauf_voll.py`. Stufen: Aufbereitung, Schritt 1, Abgleich benachbarter Phasen, Referenzüberlappung, Topic-Qualität, Reproduzierbarkeit, Übernahme und Schritt 2. Schritt 2 rechnet seit dem 4.12. mit den 18 Fassungen über `schritt2_18.py`; der Schritt 2 von v2.5.2 (`run_phase_indicators`, 16 Indikatoren) entfällt. Das Ziel liegt nie in den Ordnern des berichteten Laufs oder von V2.6.
+- `schritt2_18.py`: Schritt 2 mit den 18 Fassungen von V2.6 je Feld und Phase (Bauplan 18 Indikatoren): EO4-Modelllauf, die sieben bestehenden Indikatoren, die zehn Kandidaten, EO4 R3B, Zugehörigkeiten in Grundfassung und Multiversum. Gerechnet werden nur die 18. Ausgaben je Phase: `indicators_18.csv`, `dimension_scores.csv`, `signal_memberships.csv`, `zugehoerigkeiten.csv`, `multiversum_dominant.csv`, `multiversum_varianten.csv`, `schritt2_18_ergebnis.json`.
+- `t2_schritt2.py`: T2 zu `schritt2_18.py` auf `quantum_bisher`: neuer Rechenweg gegen die V2.6-Batterie am selben Tag.
 - `wiedergabe.py`: Wiedergabe der eingefrorenen V2.6-Zugehörigkeiten über den Schalter (T2).
 - `alter_lauf.py`: rechnet für T2 Schritt 1 bis 2 mit dem unveränderten alten Treiber `berichteter_lauf/neulauf_voll.py` in einen neuen Ordner, in drei Aufrufen, vor jedem Aufruf die Eingaben im Zugriffsprotokoll, danach Prüfung der Meldung seines Wächters.
 - `gegentest.py`: rechnet die V2.6-Batterie am selben Tag einmal über den neuen Schalter (Wiedergabe) und einmal über den alten Schalter in einer Schattenkopie und vergleicht bytegenau. So trennt er den Schalter von der Umgebung.
-- `test_phasenschalter.py`, `test_wiedergabe.py`, `test_felder_lauf.py`, `test_gegentest.py`: synthetische Tests (T1). Sie lesen keine Projektdaten und schreiben nur in temporäre Ordner.
+- `test_phasenschalter.py`, `test_wiedergabe.py`, `test_felder_lauf.py`, `test_gegentest.py`, `test_schritt2_18.py`: synthetische Tests (T1). Sie lesen keine Projektdaten und schreiben nur in temporäre Ordner. `test_schritt2_18.py` rechnet ein synthetisches Feld einmal mit der V2.6-Batterie und einmal mit `schritt2_18.py` und vergleicht wie im T2.
 
 ## Geändert außerhalb dieses Ordners
 
 Die Originale liegen in `Publikation/Analysen/Phasenschalter/Originale/`.
 
-- `v26_entwicklung/phase.py`: Felder aus der Tabelle (`V26_FELD`), dazu die Modi `wiedergabe` und `test`. Ohne `V26_FELD` verhält sich der Schalter wie bisher (T1, Teil A).
+- `v26_entwicklung/phase.py`: Felder aus der Tabelle (`V26_FELD`), dazu die Modi `wiedergabe`, `test` und `rechnung`. Der Modus `rechnung` gehört zu `schritt2_18.py`: Eingaben aus der Basis (`V26_BASIS`, sonst `wurzel` der Tabelle), Ausgaben unter `V26_AUSGABE` oder `<Basis>/<variante>/v26/<Laufkennung>/`, Einstellungen wie in der Bestätigung (ohne Rarefaktion, K7 und Prüfblatt), DS3 nach der Variante des Feldes. Für Felder mit eingefrorenen Ausgaben ist `V26_AUSGABE` Pflicht; deren Ordner, die Wiedergabe, die Skriptordner und die Eingaben der Phasen sind als Ausgabe verboten. Ohne `V26_FELD` verhält sich der Schalter wie bisher (T1, Teil A).
 - `step02b_run_with_kati.py`, `pruefe_reproduzierbarkeit.py`: `--phase` ab 3, dann nur mit ausdrücklichen Pfaden. Für die Phasen 1 und 2 bleibt alles gleich.
 
 ## T1, synthetisch
@@ -25,6 +27,7 @@ python3 -I -B phasenschalter/test_phasenschalter.py --original "<Publikation>/An
 python3 -I -B phasenschalter/test_wiedergabe.py --skripte v26_entwicklung
 python3 -I -B phasenschalter/test_felder_lauf.py
 python3 -I -B phasenschalter/test_gegentest.py --skripte v26_entwicklung --original "<Publikation>/Analysen/Phasenschalter/Originale/v26_entwicklung/phase.py"
+python3 -I -B phasenschalter/test_schritt2_18.py --skripte v26_entwicklung
 ```
 
 ## T2, Wiedergabe am alten Material (Pipeline-Umgebung auf dem Mac)
@@ -56,7 +59,28 @@ Bestanden, wenn je Phase die drei Referenzen der Batterie und die drei Dateien d
 
 Jeder Lesezugriff von Wiedergabe und Treibern auf Eingaben (KATI-Exporte, Phasendateien, eingefrorene Ausgaben, Ausgaben des berichteten Laufs) steht vorher mit Laufkennung und Feld im Zugriffsprotokoll der explorativen Auswertungen. Das Register der Bestätigung bleibt unberührt.
 
+## Schritt 2 mit den 18 Fassungen
+
+Für ein neues Feld läuft Schritt 2 als Stufe `schritt2` von `felder_lauf.py` (dieselbe Laufkennung, das Ziel als Basis). Einzeln, etwa nach einem Abbruch (setzt beim fehlenden Teil fort):
+
+```
+caffeinate -i $PY -I -B phasenschalter/schritt2_18.py alles --feld <Feld> --lauf <Laufkennung> --basis <Ziel von felder_lauf>
+$PY -I -B phasenschalter/schritt2_18.py plan --feld <Feld> --lauf <Laufkennung> --basis <Ziel von felder_lauf>
+```
+
+Teile je Phase: `satzwerte` (EO4-Modelllauf mit `zertifiziertheit_mac.py`), `cache`, `vermerke`, `rechnen`. Vor dem ersten Modelllauf eines Feldes schätzt eine Probe die Rechenzeit (eigene Laufkennung): `schritt2_18.py satzprobe --feld <Feld> --lauf <Laufkennung> --basis <Ziel> --abstracts 300`. Lesezugriffe stehen wie in der Wiedergabe im Zugriffsprotokoll der explorativen Auswertungen.
+
+`indicators_18.csv` enthält die 18 Rohwerte so, wie V2.6 sie für die Zugehörigkeiten aus den Zwischendateien liest. Wer daraus nachrechnet, liest mit `float_precision="round_trip"`, sonst können sich die Werte in der letzten Stelle verschieben.
+
+## T2 zum Schritt 2 mit den 18 Fassungen
+
+```
+caffeinate -i $PY -I -B phasenschalter/t2_schritt2.py --lauf R-<Datum>-T2 --satzprobe 300
+```
+
+Rechnet am selben Tag die Wiedergabe der V2.6-Batterie (`W-<Datum>-T2`) und den neuen Rechenweg auf `quantum_bisher` (Eingaben des berichteten Laufs, Satzwerte des eingefrorenen Modelllaufs) und vergleicht je Phase: Werte der sieben bestehenden Indikatoren, der zehn Kandidaten und von EO4 A1B und A2B (Text jeder Zelle gleich), `indicators_18.csv`, `zugehoerigkeiten.csv` (ohne die Spalten zum Wechsel gegenüber v2.5) und das Multiversum (bytegleich), dazu die eingefrorenen Ordner unverändert. Meldet „T2 SCHRITT 2 BESTANDEN“. Die Satzprobe ist nur Information: Rechenzeit des Modells und Abweichung der heutigen Satzwerte von denen vom Oktober. Ergebnis in `output_t2_schritt2_<Laufkennung>/t2_ergebnis.json`.
+
 ## Grenzen
 
-- Stufe 2 folgt nach dem 17.12.: EFA/PCA, externe Validierung, Visualisierungen, Sensitivität, Phasengrenze, Übergänge, Nullmodelle, Abbildungen und Supplement.
-- Für neue Felder ist noch kein V2.6-Modus festgelegt; das regeln Teil 2b und Nachtrag 1.
+- Stufe 2 folgt nach dem 17.12.: EFA/PCA, externe Validierung, Visualisierungen, Sensitivität, Phasengrenze, Übergänge, Nullmodelle, Abbildungen und Supplement, jeweils auf die 18 Fassungen.
+- Phasen der neuen Felder, DS2 A3 und IP2 A5 je Phase und der Umgang mit 2026 kommen mit Teil 2b in die Tabelle; Nachtrag 1 regelt die Fassung zur Bitgleichheit.

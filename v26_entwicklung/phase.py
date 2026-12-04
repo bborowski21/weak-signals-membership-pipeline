@@ -33,7 +33,17 @@ Phasentabelle (Fahrplan Rang 8, Bauplan vom 4.12.2026; ohne V26_FELD gilt alles 
                bleiben unberuehrt. Nur mit der Phasentabelle des Repos.
                test: nur fuer Felder, die in der Tabelle als synthetisch markiert sind; Ausgaben, Register und
                Zugriffsprotokoll unter V26_AUSGABE.
-  V26_LAUF     Laufkennung, im Modus wiedergabe Pflicht (Form W-JJJJMMTT oder W-JJJJMMTT-<Zusatz>).
+               rechnung: Schritt 2 mit den 18 Fassungen (phasenschalter/schritt2_18.py; Bauplan 18 Indikatoren vom
+               4.12.2026). Eingaben aus <Basis> (V26_BASIS, sonst wurzel der Tabelle): <Basis>/<daten_roh>,
+               <Basis>/<variante>/<ausgabe> und die Paare <Basis>/<variante>/<Paar>. Ausgaben, Laufregister (lauf.json)
+               unter V26_AUSGABE oder <Basis>/<variante>/v26/<V26_LAUF>; fuer Felder mit eingefrorenen Ausgaben und
+               Eingaben aus der wurzel der Tabelle ist V26_AUSGABE Pflicht. Einstellungen wie in der Bestaetigung (ohne
+               Rarefaktion, K7 und Pruefblatt), auch in Phasen mit urspruenglichem Modus Entwicklung; DS3 nach der
+               Variante des Feldes (prior: phase_share, alpha5: symmetric). Zugriffsprotokoll wie in der Wiedergabe.
+               Echte Felder nur mit der Phasentabelle des Repos.
+  V26_LAUF     Laufkennung, im Modus wiedergabe Pflicht (Form W-JJJJMMTT oder W-JJJJMMTT-<Zusatz>), im Modus rechnung
+               ebenso (Form <Kennbuchstaben>-JJJJMMTT oder mit Zusatz, etwa R-20261205-T2).
+  V26_BASIS    nur im Modus rechnung: Ordner mit den Eingaben des Feldes (Ziel von felder_lauf.py).
 Die phasenuebergreifenden Paare sind in Phase N nur als Paar (N - 1, N) lesbar.
 
 Nur Standardbibliothek: dieselbe Datei laeuft in der Pipeline-Umgebung auf dem Mac und in der Linux-Umgebung.
@@ -50,6 +60,7 @@ from pathlib import Path
 
 HIER = Path(__file__).resolve().parent
 V26 = HIER.parent
+DS3_PRIOR = {"prior": "phase_share", "alpha5": "symmetric"}  # Modus rechnung: Variante -> REVIEW_ABSENCE_PRIOR (wie felder_lauf)
 
 FELD_NAME = os.environ.get("V26_FELD", "").strip()
 
@@ -100,9 +111,10 @@ else:
     TABELLE = _phasen.lade()
     FELD = TABELLE.feld(FELD_NAME)
     MODUS = os.environ.get("V26_MODUS", "").strip()
-    if MODUS not in ("wiedergabe", "test"):
-        raise SystemExit("Mit V26_FELD muss V26_MODUS wiedergabe oder test sein (den Modus fuer neue Felder legt "
-                         "Teil 2b fest)")
+    if MODUS not in ("wiedergabe", "test", "rechnung"):
+        raise SystemExit("Mit V26_FELD muss V26_MODUS wiedergabe, test oder rechnung sein")
+    if MODUS != "rechnung" and os.environ.get("V26_BASIS", "").strip():
+        raise SystemExit("V26_BASIS gilt nur im Modus rechnung")
     PHASE_T = FELD.phase(os.environ.get("V26_PHASE", "1").strip() or "1")
     PHASE = PHASE_T.nr
     P = f"phase{PHASE}"
@@ -132,7 +144,7 @@ else:
         REGISTER = V26 / "output_v26_wiedergabe" / LAUF_ID
         WURZEL = REGISTER / FELD.name
         PROTOKOLL = V26 / "output_v26_explorativ" / "zugriffsprotokoll.jsonl"
-    else:
+    elif MODUS == "test":
         if not FELD.synthetisch:
             raise SystemExit("Modus test nur fuer Felder, die in der Phasentabelle als synthetisch markiert sind")
         _aus = os.environ.get("V26_AUSGABE", "").strip()
@@ -144,7 +156,42 @@ else:
         REGISTER = WURZEL
         PROTOKOLL = WURZEL / "zugriffsprotokoll.jsonl"
         LAUF_ID = os.environ.get("V26_LAUF", "").strip() or "T-test"
-    ENTWICKLUNG = PHASE_T.modus_original == "entwicklung"
+    else:
+        # rechnung: Schritt 2 mit den 18 Fassungen fuer Felder ohne eingefrorene Ausgaben (und fuer T2 auf quantum_bisher)
+        if not FELD.synthetisch and not _phasen.ist_standard(TABELLE.pfad):
+            raise SystemExit("Modus rechnung fuer echte Felder nur mit der Phasentabelle des Repos "
+                             "(V26_PHASENTABELLE nicht setzen)")
+        if FELD.variante not in DS3_PRIOR:
+            raise SystemExit(f"Variante {FELD.variante} unbekannt; moeglich: {', '.join(DS3_PRIOR)}")
+        LAUF_ID = os.environ.get("V26_LAUF", "").strip()
+        if not re.fullmatch(r"[A-Z]+-\d{8}(-[A-Za-z0-9]+)?", LAUF_ID):
+            raise SystemExit("V26_LAUF fehlt oder hat nicht die Form R-JJJJMMTT (Laufkennung der Rechnung)")
+
+        def _im_baum(roh):
+            p = Path(roh).expanduser()
+            return p if p.is_absolute() else V26 / p
+
+        _basis = os.environ.get("V26_BASIS", "").strip()
+        BASIS = _im_baum(_basis) if _basis else V26 / FELD.wurzel
+        if V26.resolve() not in BASIS.resolve().parents:
+            raise SystemExit("V26_BASIS muss ein Ordner innerhalb des Pipelineordners sein")
+        LAUF = BASIS
+        REF = BASIS / FELD.variante / PHASE_T.ausgabe
+        KREUZ = (BASIS / FELD.variante / _paar.ausgabe) if _paar is not None else None
+        KREUZ_ALLE = [BASIS / FELD.variante / q.ausgabe for q in FELD.paare]
+        REF_ALLE = [BASIS / FELD.variante / ph.ausgabe for ph in FELD.phasen]
+        DATA = BASIS / PHASE_T.daten_roh
+        EINGEFROREN_FELD = any(ph.modus_original is not None or ph.eingefroren for ph in FELD.phasen)
+        _aus = os.environ.get("V26_AUSGABE", "").strip()
+        if _aus:
+            WURZEL = _im_baum(_aus)
+        elif EINGEFROREN_FELD and BASIS.resolve() == (V26 / FELD.wurzel).resolve():
+            raise SystemExit(f"{FELD.name} hat eingefrorene Ausgaben; mit Eingaben aus {FELD.wurzel} V26_AUSGABE angeben")
+        else:
+            WURZEL = BASIS / FELD.variante / "v26" / LAUF_ID
+        REGISTER = WURZEL
+        PROTOKOLL = V26 / "output_v26_explorativ" / "zugriffsprotokoll.jsonl"
+    ENTWICKLUNG = MODUS != "rechnung" and PHASE_T.modus_original == "entwicklung"
     RARE_N = 30 if ENTWICKLUNG else 0
     K7 = ENTWICKLUNG
     PRUEFBLATT = ENTWICKLUNG
@@ -161,6 +208,8 @@ else:
     if _config is not None:
         _config.Y_MIN, _config.Y_MAX = FELD.y_min, FELD.y_max
         _config.Y_CUTOFF, _config.CURRENT_YEAR = FELD.y_cutoff, FELD.current_year
+        if MODUS == "rechnung":
+            _config.REVIEW_ABSENCE_PRIOR = DS3_PRIOR[FELD.variante]
 
 
 def _pruefe_wurzel():
@@ -178,12 +227,24 @@ def _pruefe_wurzel():
 
 def _pruefe_wurzel_tabelle():
     """Wie _pruefe_wurzel fuer die Modi der Phasentabelle: nie in Entwicklung, Bestaetigung, Entblinden, Seeds,
-    Zertifiziertheit, explorativen Auswertungen oder in der Wurzel des Feldes."""
+    Zertifiziertheit, explorativen Auswertungen oder in der Wurzel des Feldes. Im Modus rechnung statt der Wurzel des
+    Feldes: nie in Wiedergabe, berichtetem Lauf, Skriptordnern und den Eingaben der Phasen und Paare; die Wurzel eines
+    Feldes mit eingefrorenen Ausgaben bleibt verboten."""
     w, v = WURZEL.resolve(), V26.resolve()
     if v not in w.parents:
         raise SystemExit("Die Ausgabewurzel muss innerhalb des Pipelineordners liegen")
     verboten = [V26 / x for x in ("output_v26_entwicklung", "output_v26_bestaetigung", "output_v26_entblinden",
-                                  "output_v26_seeds", "output_v26_zertifiziertheit", "output_v26_explorativ")] + [LAUF]
+                                  "output_v26_seeds", "output_v26_zertifiziertheit", "output_v26_explorativ")]
+    if MODUS == "rechnung":
+        # nie in Wiedergabe, berichtetem Lauf und Skriptordnern, nie in oder ueber den Eingaben der Phasen und Paare;
+        # bei Feldern mit eingefrorenen Ausgaben nie in deren wurzel
+        verboten += [V26 / x for x in ("output_v26_wiedergabe", "output_neulauf_v2.5", "berichteter_lauf",
+                                       "v26_entwicklung", "v26_zweitumsetzung", "v26_explorativ", "phasenschalter")]
+        verboten += REF_ALLE + KREUZ_ALLE + [BASIS / "einheiten"]
+        if EINGEFROREN_FELD:
+            verboten.append(V26 / FELD.wurzel)
+    else:
+        verboten.append(LAUF)
     for d in verboten:
         d = d.resolve()
         if w == d or d in w.parents or w in d.parents:
@@ -305,7 +366,7 @@ def _aktiver_lauf_tabelle():
         raise SystemExit(f"Das Register gehoert zu {reg.get('feld')}, Lauf {lauf.get('lauf_id')}; erwartet "
                          f"{FELD.name}, Lauf {LAUF_ID}")
     if lauf.get("abgeschlossen_utc"):
-        raise SystemExit(f"Lauf {LAUF_ID} ist abgeschlossen; eine neue Wiedergabe braucht eine neue Laufkennung")
+        raise SystemExit(f"Lauf {LAUF_ID} ist abgeschlossen; ein neuer Lauf braucht eine neue Laufkennung")
     if "jetzt" not in _SKRIPTE:
         _SKRIPTE["jetzt"] = skript_pruefsummen()
     if _SKRIPTE["jetzt"] != lauf.get("skripte_sha256"):
@@ -346,7 +407,7 @@ def aktiver_lauf():
 
 def _starte_lauf_tabelle(grund=None):
     if lies_register() is not None:
-        raise SystemExit(f"Laufkennung {LAUF_ID} ist schon vergeben ({relativ(REGISTER)}); eine neue Wiedergabe braucht "
+        raise SystemExit(f"Laufkennung {LAUF_ID} ist schon vergeben ({relativ(REGISTER)}); ein neuer Lauf braucht "
                          "eine neue Laufkennung")
     lauf = {"lauf_id": LAUF_ID, "nummer": 1, "start_utc": jetzt(), "grund": (grund or None), "modus": MODUS,
             "wurzel": relativ(WURZEL), "python": platform.python_version(), "plattform": platform.platform(),
@@ -457,6 +518,8 @@ def beschreibung():
          "k7": K7, "pruefblatt": PRUEFBLATT}
     if FELD is not None:
         d.update({"feld": FELD.name, "modus": MODUS, "lauf": LAUF_ID, "tabelle_sha256": TABELLE.sha256[:16]})
+        if MODUS == "rechnung":
+            d.update({"basis": relativ(BASIS), "ds3_prior": DS3_PRIOR[FELD.variante]})
     return d
 
 

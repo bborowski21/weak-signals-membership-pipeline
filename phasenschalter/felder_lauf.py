@@ -13,7 +13,10 @@ Stufen je Feld:
   einheiten  Schritt 1 je Phase (run_phase), Abgleich benachbarter Phasen (step01b), Referenzueberlappung je Phase
              (step02b_run_with_kati), Topic-Qualitaet (step03c), Reproduzierbarkeit je Phase (pruefe_reproduzierbarkeit)
   saat       Uebernahme aus einheiten/ in <Ziel>/<variante>/ mit Pruefsumme (wie neulauf_voll.py)
-  schritt2   Indikatoren und Zugehoerigkeiten v2.5.2 je Phase (run_phase_indicators); DS3-Variante aus der Tabelle
+  schritt2   Schritt 2 mit den 18 Fassungen von V2.6 fuer alle Phasen (schritt2_18.py im Modus rechnung des Phasenschalters:
+             EO4-Modelllauf, 18 Fassungen, Zugehoerigkeiten; Bauplan 18 Indikatoren vom 4.12.2026). Eingaben aus dem Ziel,
+             Ausgaben unter <Ziel>/<variante>/v26/<Laufkennung>/; Laufkennung wie --lauf; DS3 nach der Variante.
+             Der bisherige Schritt 2 von v2.5.2 (run_phase_indicators, 16 Indikatoren) entfaellt.
 Stufe 2 (nach dem 17.12.) ergaenzt die uebrigen Schritte, je mit Wiedergabe am alten Material.
 
 Jeder Lesezugriff auf Eingaben (KATI-Exporte, Phasendateien; beim Vergleich die Dateien des berichteten Laufs) steht
@@ -193,7 +196,8 @@ def protokolliere(ctx, pfad, zweck, phase=None):
 
 
 def phasen_dict(F, datei, basis_ausgabe=True):
-    """Wie PHASES in run_phase.py (datei=daten_bereinigt) und run_phase_indicators.py (datei=daten_roh)."""
+    """Wie PHASES in run_phase.py (datei=daten_bereinigt) und, fuer den Abgleich mit dem bisherigen Schritt 2,
+    run_phase_indicators.py (datei=daten_roh)."""
     return {str(ph.nr): {"data_csv": getattr(ph, datei), "output_dir": ph.ausgabe, "label": ph.label,
                          "year_min": ph.jahr_min, "year_max": ph.jahr_max} for ph in F.phasen}
 
@@ -342,13 +346,34 @@ def stufe_saat(ctx):
 
 
 def stufe_schritt2(ctx):
+    """Schritt 2 mit den 18 Fassungen fuer alle Phasen: schritt2_18.py alles (eigener Lauf des Phasenschalters im Modus
+    rechnung mit derselben Laufkennung; die Lesezugriffe protokolliert phase.py)."""
     F = ctx.F
-    for ph in F.phasen:
-        protokolliere(ctx, ctx.D / ph.daten_roh, "rohe Phasendatei (Schritt 2)", ph.nr)
-    for ph in F.phasen:
-        schritt(ctx, f"[{F.variante}] 2.{ph.nr}", f"Indikatoren und Zugehoerigkeiten v2.5.2, {ph.label}",
-                spec(ctx, "run_phase_indicators", [ph.nr],
-                     vorher=f"m.BASE_DIR = R\nm.PARENT_DIR = D\nm.PHASES = {phasen_dict(F, 'daten_roh')!r}\n"))
+    argv = [str(HIER / "schritt2_18.py"), "alles", "--feld", F.name, "--lauf", ctx.lauf or "<Laufkennung>",
+            "--basis", str(ctx.ziel)]
+    sid = f"[{F.variante}] 2"
+    ctx.log(f"\n{'=' * 78}\n  {sid}  Schritt 2 mit den 18 Fassungen von V2.6, alle Phasen\n{'=' * 78}\n  "
+            + " ".join(argv[1:]))
+    if ctx.trocken:
+        return
+    if any(x["schritt"] == sid and x["rueckgabe"] == 0 for x in ctx.herkunft["schritte"]):
+        ctx.log(f"  schon erledigt: {sid}")
+        return
+    env = {k: v for k, v in os.environ.items() if not k.startswith("V26_") or k == "V26_PHASENTABELLE"}
+    env.update(PYTHONDONTWRITEBYTECODE="1", PYTHONUNBUFFERED="1")
+    t0 = time.time()
+    proc = subprocess.Popen([sys.executable, "-I", "-B"] + argv, cwd=V26, env=env, stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT, text=True, bufsize=1)
+    for zeile in proc.stdout:
+        ctx.log("    " + zeile.rstrip("\n"))
+    rc = proc.wait()
+    ctx.herkunft["schritte"].append({"schritt": sid, "titel": "Schritt 2 mit den 18 Fassungen von V2.6",
+                                     "modul": "phasenschalter/schritt2_18.py", "argv": argv[1:], "ende": jetzt(),
+                                     "sekunden": round(time.time() - t0, 1), "rueckgabe": rc})
+    ctx.speichern()
+    if rc != 0:
+        raise Abbruch(f"Schritt {sid} ist fehlgeschlagen (Rueckgabewert {rc})")
+    ctx.log(f"  OK {sid}")
 
 
 # ---------------------------------------------------------------- Vergleich mit dem berichteten Lauf
