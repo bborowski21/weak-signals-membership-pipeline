@@ -8,10 +8,11 @@ Feld und Phase sind Einträge der Tabelle `phasen.json` statt zweier fest eingeb
 - `felder_lauf.py`: Treiber der Pipeline je Feld und Phase nach dem Muster von `berichteter_lauf/neulauf_voll.py`. Stufen: Aufbereitung, Schritt 1, Abgleich benachbarter Phasen, Referenzüberlappung, Topic-Qualität, Reproduzierbarkeit, Übernahme und Schritt 2. Schritt 2 rechnet seit dem 4.12. mit den 18 Fassungen über `schritt2_18.py`; der Schritt 2 von v2.5.2 (`run_phase_indicators`, 16 Indikatoren) entfällt. Das Ziel liegt nie in den Ordnern des berichteten Laufs oder von V2.6.
 - `schritt2_18.py`: Schritt 2 mit den 18 Fassungen von V2.6 je Feld und Phase (Bauplan 18 Indikatoren): EO4-Modelllauf, die sieben bestehenden Indikatoren, die zehn Kandidaten, EO4 R3B, Zugehörigkeiten in Grundfassung und Multiversum. Gerechnet werden nur die 18. Ausgaben je Phase: `indicators_18.csv`, `dimension_scores.csv`, `signal_memberships.csv`, `zugehoerigkeiten.csv`, `multiversum_dominant.csv`, `multiversum_varianten.csv`, `schritt2_18_ergebnis.json`.
 - `t2_schritt2.py`: T2 zu `schritt2_18.py` auf `quantum_bisher`: neuer Rechenweg gegen die V2.6-Batterie am selben Tag.
+- `eingangspruefung.py`: Eingangsprüfung einer KATI-Lieferung (Fahrplan Rang 10), nur Aufbau und Umfang, vor Teil 2b und Nachtrag 1.
 - `wiedergabe.py`: Wiedergabe der eingefrorenen V2.6-Zugehörigkeiten über den Schalter (T2).
 - `alter_lauf.py`: rechnet für T2 Schritt 1 bis 2 mit dem unveränderten alten Treiber `berichteter_lauf/neulauf_voll.py` in einen neuen Ordner, in drei Aufrufen, vor jedem Aufruf die Eingaben im Zugriffsprotokoll, danach Prüfung der Meldung seines Wächters.
 - `gegentest.py`: rechnet die V2.6-Batterie am selben Tag einmal über den neuen Schalter (Wiedergabe) und einmal über den alten Schalter in einer Schattenkopie und vergleicht bytegenau. So trennt er den Schalter von der Umgebung.
-- `test_phasenschalter.py`, `test_wiedergabe.py`, `test_felder_lauf.py`, `test_gegentest.py`, `test_schritt2_18.py`: synthetische Tests (T1). Sie lesen keine Projektdaten und schreiben nur in temporäre Ordner. `test_schritt2_18.py` rechnet ein synthetisches Feld einmal mit der V2.6-Batterie und einmal mit `schritt2_18.py` und vergleicht wie im T2.
+- `test_phasenschalter.py`, `test_wiedergabe.py`, `test_felder_lauf.py`, `test_gegentest.py`, `test_schritt2_18.py`, `test_eingangspruefung.py`: synthetische Tests (T1). Sie lesen keine Projektdaten und schreiben nur in temporäre Ordner. `test_schritt2_18.py` rechnet ein synthetisches Feld einmal mit der V2.6-Batterie und einmal mit `schritt2_18.py` und vergleicht wie im T2.
 
 ## Geändert außerhalb dieses Ordners
 
@@ -28,6 +29,7 @@ python3 -I -B phasenschalter/test_wiedergabe.py --skripte v26_entwicklung
 python3 -I -B phasenschalter/test_felder_lauf.py
 python3 -I -B phasenschalter/test_gegentest.py --skripte v26_entwicklung --original "<Publikation>/Analysen/Phasenschalter/Originale/v26_entwicklung/phase.py"
 python3 -I -B phasenschalter/test_schritt2_18.py --skripte v26_entwicklung
+python3 -I -B phasenschalter/test_eingangspruefung.py
 ```
 
 ## T2, Wiedergabe am alten Material (Pipeline-Umgebung auf dem Mac)
@@ -79,6 +81,19 @@ caffeinate -i $PY -I -B phasenschalter/t2_schritt2.py --lauf R-<Datum>-T2 --satz
 ```
 
 Rechnet am selben Tag die Wiedergabe der V2.6-Batterie (`W-<Datum>-T2`) und den neuen Rechenweg auf `quantum_bisher` (Eingaben des berichteten Laufs, Satzwerte des eingefrorenen Modelllaufs) und vergleicht je Phase: Werte der sieben bestehenden Indikatoren, der zehn Kandidaten und von EO4 A1B und A2B (Text jeder Zelle gleich), `indicators_18.csv`, `zugehoerigkeiten.csv` (ohne die Spalten zum Wechsel gegenüber v2.5) und das Multiversum (bytegleich), dazu die eingefrorenen Ordner unverändert. Meldet „T2 SCHRITT 2 BESTANDEN“. Die Satzprobe ist nur Information: Rechenzeit des Modells und Abweichung der heutigen Satzwerte von denen vom Oktober. Ergebnis in `output_t2_schritt2_<Laufkennung>/t2_ergebnis.json`.
+
+## Eingangsprüfung einer Lieferung (Rang 10)
+
+Prüft nur Aufbau und Umfang: Dateien, Spalten, Zählungen, Jahre, Referenzen, Edition und Zeitstempel. Ausgegeben werden nur Zahlen, Spalten- und Dateinamen und Dokumenttypen, keine Titel, Abstracts oder UIDs. Jeder Lesezugriff steht vorher mit Laufkennung im Zugriffsprotokoll; die Laufkennung steht vorher im V2.6-Protokoll. In den Lieferordner schreibt die Prüfung nie.
+
+```
+$PY -I -B phasenschalter/test_eingangspruefung.py
+$PY -I -B phasenschalter/eingangspruefung.py --lieferung "<Ordner der Lieferung>" --feld pic --lauf E-<Datum> --plan
+$PY -I -B phasenschalter/eingangspruefung.py --lieferung "<Ordner der Lieferung>" --feld pic --lauf E-<Datum> --fenster <von> <bis>
+$PY -I -B phasenschalter/eingangspruefung.py --lieferung "<Ordner der Lieferung>" --feld quantum --lauf E-<Datum> --fenster <von> <bis> --vergleich "../../Data Kati/Phase 1 2000-2015" --vergleich "../../Data Kati/Phase 2 2016-2025"
+```
+
+`--plan` öffnet keine Datei; es zeigt nur, welche Dateien erkannt sind. Erwartet werden je Export die zehn Dateien der Lieferung vom Mai 2026 (`<Präfix>_<Tag>_01.csv` und neun Zusatzdateien). Ergebnis in `output_eingang_<Laufkennung>/eingang_<Feld>.json` und `.md`; die letzte Zeile meldet „AUFBAU VOLLSTAENDIG“ oder „AUFBAU UNVOLLSTAENDIG“ (gesperrt nur durch fehlende Dateien, fehlende Spalten oder unlesbare Dateien). `--vergleich` zählt die UIDs gegen eine frühere Lieferung, gesamt und je Jahr; `--soll <JSON>` vergleicht mit erwarteten Zahlen, wenn die Lieferung welche nennt (`{"gesamt": n, "je_jahr": {"2020": n}}`). Beginnen die Dateien nicht mit `QC_`, braucht `prepare_kati_data.py` den Präfix aus der Phasentabelle (Befund „Praefix“).
 
 ## Grenzen
 
