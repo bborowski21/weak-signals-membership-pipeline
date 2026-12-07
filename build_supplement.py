@@ -31,8 +31,9 @@ import rp_style as rp
 MEMB = ["m_ws", "m_trend", "m_ec", "m_latent"]
 # 30.09.: Spalte configuration traegt die Namen des Manuskripts (Entscheidung vom 06.09.), nicht mehr
 # "Weak signal", "Emerging concept", "Latent/mixed". 12.10.: Die zweite Konfiguration heisst im Manuskript
-# "Emergent", ihr Formelzeichen m_emergent; intern bleibt die Spalte m_ec.
-MEMB_LABEL = {"m_ws": "Weak Signal", "m_trend": "Trend", "m_ec": "Emergent", "m_latent": "Latent"}
+# "Emergent", ihr Formelzeichen m_emergent; intern bleibt die Spalte m_ec. 7.12.: Die vierte Konfiguration
+# heisst im Manuskript "Complement" (vorher "Latent"); intern bleibt die Spalte m_latent.
+MEMB_LABEL = {"m_ws": "Weak Signal", "m_trend": "Trend", "m_ec": "Emergent", "m_latent": "Complement"}
 OUT_COL = {"m_ec": "m_emergent"}   # Spaltennamen der Datendateien wie im Manuskript
 PHASES = {1: BASE_DIR / "output_phase1", 2: BASE_DIR / "output_phase2"}
 PHASE_YEARS = {1: "2000-2015", 2: "2016-2025"}

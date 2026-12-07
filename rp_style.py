@@ -18,7 +18,7 @@ Palette (validiert mit dem dataviz-Validator, alle Paare, Weissflaeche):
     Emerging Concept #07519d  (Blau, L 0.44)
     Trend            #d6a20a  (Gold, L 0.74; Kontrast auf Weiss 2.3:1, deshalb
                               immer mit dunklem Rand oder Linientyp)
-    Latent           #808080  (Grau, Restklasse)
+    Complement       #808080  (Grau; vierte Konfiguration, bis 7.12.2026 "Latent")
     Schlechtestes CVD-Paar (protan/deutan) Delta E 11.8, Normalsicht >= 16.8;
     Graustufenwerte 100 / 68 / 160 / 128 (0 bis 255), also auch im Druck trennbar.
 Zweitkodierung ist Pflicht: Marker o / s / ^ / D, Linientypen -, --, -., :,
@@ -99,12 +99,13 @@ REF_LINE = "#7a7a7a"
 # --------------------------------------------------------------- Klassen
 CLASS_ORDER = ["Weak Signal", "Emerging Concept", "Trend", "Latent/Mixed"]  # Pipeline-Schluessel
 # Anzeigenamen. Ben schreibt die vier Konfigurationen im Manuskript durchgehend gross
-# (Entscheidung 06.09.), und die vierte heisst dort "Latent", nicht "Latent/mixed";
-# der Schluessel "Latent/Mixed" bleibt der Pipeline-Name und wird nicht angefasst.
+# (Entscheidung 06.09.). Die vierte hiess dort bis 7.12.2026 "Latent"; seit der Entscheidung vom
+# 7.12.2026 heisst sie "Complement", weil ihre Zugehoerigkeit alle fuenf Dimensionen umkehrt.
+# Der Schluessel "Latent/Mixed" bleibt der Pipeline-Name und wird nicht angefasst.
 # Seit 12.10. heisst die zweite Konfiguration im Manuskript "Emergent" (vorher "Emerging Concept");
 # auch dieser Schluessel bleibt Pipeline-Name, geaendert wird nur die Anzeige.
 CLASS_EN = {"Weak Signal": "Weak Signal", "Emerging Concept": "Emergent",
-            "Trend": "Trend", "Latent/Mixed": "Latent"}
+            "Trend": "Trend", "Latent/Mixed": "Complement"}
 CLASS_COLOR = {"Weak Signal": "#bb4717", "Emerging Concept": "#07519d",
                "Trend": "#d6a20a", "Latent/Mixed": "#808080"}
 CLASS_EDGE = {"Weak Signal": "#6e2a0d", "Emerging Concept": "#032f5e",
