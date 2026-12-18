@@ -1,7 +1,7 @@
 {
  "version": 1,
- "stand": "2026-12-04",
- "hinweis": "Phasentabelle fuer den Phasenschalter (Fahrplan Rang 8). Pfade relativ zum Pipelineordner. Der Eintrag quantum_bisher gibt die zwei festen Phasen des berichteten Laufs v2.5.2 wieder; Werte fuer neue Felder legen Teil 2b und Nachtrag 1 fest.",
+ "stand": "2026-12-18",
+ "hinweis": "Phasentabelle fuer den Phasenschalter (Fahrplan Rang 8). Pfade relativ zum Pipelineordner. Der Eintrag quantum_bisher gibt die zwei festen Phasen des berichteten Laufs v2.5.2 wieder; Werte fuer neue Felder legen Teil 2b und Nachtrag 1 fest. Die Eintraege mit _test im Namen gehoeren zu den Funktionstests T-20261217 und T-20261218 auf der Lieferung vom 16.12.2026 und sind kein Teil des Papers.",
  "felder": {
   "quantum_bisher": {
    "beschreibung": "Quantum Computing, berichteter Lauf v2.5.2 mit den Fenstern 2000 bis 2015 und 2016 bis 2025",
@@ -29,6 +29,123 @@
    "paare": [
     {"von": 1, "nach": 2, "ausgabe": "output_cross_phase"}
    ]
+  },
+  "pic_test": {
+   "beschreibung": "Funktionstest T-20261217 (17.12.2026), kein Teil des Papers: PIC, Lieferung vom 16.12.2026, nur Zeitschriftenbeitraege bis 2026. Phasen nach den Bruchpunkten vom 27.11. (2002, 2011, 2023; Bruchjahr in der frueheren Phase); 2012 bis 2023 und 2024 bis 2026 zusammengelegt, weil DS2 A3 Dokumente ab dem vierten Jahr einer Phase zaehlt und eine Phase mit drei Jahren keines hat. Beginn mit dem ersten Jahr mit Abstract (1988)",
+   "synthetisch": false,
+   "wurzel": "output_testlauf_T-20261217_pic",
+   "variante": "prior",
+   "jahre_feld": {"y_min": 1988, "y_max": 2026, "y_cutoff": 2026, "current_year": 2026},
+   "kati": {"art": "je_feld", "ordner": "Testlauf_T-20261217/pic", "tag": "pic", "refs": "QC_pic References.csv"},
+   "phasen": [
+    {"nr": 1, "jahre": [1988, 2002], "label": "PIC Phase 1 (1988-2002)",
+     "daten_roh": "wos_pic_phase1_1988_2002.csv", "daten_bereinigt": "wos_pic_phase1_1988_2002_clean.csv",
+     "ausgabe": "output_phase1", "v26": {"neu_ab": 1991, "kohorte_ab": 1998}},
+    {"nr": 2, "jahre": [2003, 2011], "label": "PIC Phase 2 (2003-2011)",
+     "daten_roh": "wos_pic_phase2_2003_2011.csv", "daten_bereinigt": "wos_pic_phase2_2003_2011_clean.csv",
+     "ausgabe": "output_phase2", "v26": {"neu_ab": 2006, "kohorte_ab": 2007}},
+    {"nr": 3, "jahre": [2012, 2026], "label": "PIC Phase 3 (2012-2026)",
+     "daten_roh": "wos_pic_phase3_2012_2026.csv", "daten_bereinigt": "wos_pic_phase3_2012_2026_clean.csv",
+     "ausgabe": "output_phase3", "v26": {"neu_ab": 2015, "kohorte_ab": 2022}}
+   ],
+   "paare": [
+    {"von": 1, "nach": 2, "ausgabe": "output_cross_phase_12"},
+    {"von": 2, "nach": 3, "ausgabe": "output_cross_phase_23"}
+   ]
+  },
+  "pic_test_b": {
+   "beschreibung": "Funktionstest T-20261217 (17.12.2026), kein Teil des Papers: Ausweichfassung zu pic_test, falls eine kleine Phase scheitert: Phasen 1 und 2 zusammengelegt",
+   "synthetisch": false,
+   "wurzel": "output_testlauf_T-20261217_pic_b",
+   "variante": "prior",
+   "jahre_feld": {"y_min": 1988, "y_max": 2026, "y_cutoff": 2026, "current_year": 2026},
+   "kati": {"art": "je_feld", "ordner": "Testlauf_T-20261217/pic", "tag": "pic", "refs": "QC_pic References.csv"},
+   "phasen": [
+    {"nr": 1, "jahre": [1988, 2011], "label": "PIC Phase 1 (1988-2011)",
+     "daten_roh": "wos_pic_phase1_1988_2011.csv", "daten_bereinigt": "wos_pic_phase1_1988_2011_clean.csv",
+     "ausgabe": "output_phase1", "v26": {"neu_ab": 1991, "kohorte_ab": 2007}},
+    {"nr": 2, "jahre": [2012, 2026], "label": "PIC Phase 2 (2012-2026)",
+     "daten_roh": "wos_pic_phase2_2012_2026.csv", "daten_bereinigt": "wos_pic_phase2_2012_2026_clean.csv",
+     "ausgabe": "output_phase2", "v26": {"neu_ab": 2015, "kohorte_ab": 2022}}
+   ],
+   "paare": [
+    {"von": 1, "nach": 2, "ausgabe": "output_cross_phase"}
+   ]
+  },
+  "quantum_test": {
+   "beschreibung": "Funktionstest T-20261217 (17.12.2026), kein Teil des Papers: Quantum Computing, Lieferung vom 16.12.2026, nur Zeitschriftenbeitraege bis 2026. Phasen nach den Bruchpunkten vom 27.11. (1996, 2018; Bruchjahr in der frueheren Phase). Beginn mit dem ersten Jahr mit Abstract (1989). Referenzliste nur bis Publikationsjahr 2015 vollstaendig",
+   "synthetisch": false,
+   "wurzel": "output_testlauf_T-20261217_quantum",
+   "variante": "prior",
+   "jahre_feld": {"y_min": 1989, "y_max": 2026, "y_cutoff": 2026, "current_year": 2026},
+   "kati": {"art": "je_feld", "ordner": "Testlauf_T-20261217/quantum", "tag": "quantum", "refs": "QC_quantum References.csv"},
+   "phasen": [
+    {"nr": 1, "jahre": [1989, 1996], "label": "QC Phase 1 (1989-1996)",
+     "daten_roh": "wos_qc_phase1_1989_1996.csv", "daten_bereinigt": "wos_qc_phase1_1989_1996_clean.csv",
+     "ausgabe": "output_phase1", "v26": {"neu_ab": 1992, "kohorte_ab": 1992}},
+    {"nr": 2, "jahre": [1997, 2018], "label": "QC Phase 2 (1997-2018)",
+     "daten_roh": "wos_qc_phase2_1997_2018.csv", "daten_bereinigt": "wos_qc_phase2_1997_2018_clean.csv",
+     "ausgabe": "output_phase2", "v26": {"neu_ab": 2000, "kohorte_ab": 2014}},
+    {"nr": 3, "jahre": [2019, 2026], "label": "QC Phase 3 (2019-2026)",
+     "daten_roh": "wos_qc_phase3_2019_2026.csv", "daten_bereinigt": "wos_qc_phase3_2019_2026_clean.csv",
+     "ausgabe": "output_phase3", "v26": {"neu_ab": 2022, "kohorte_ab": 2022}}
+   ],
+   "paare": [
+    {"von": 1, "nach": 2, "ausgabe": "output_cross_phase_12"},
+    {"von": 2, "nach": 3, "ausgabe": "output_cross_phase_23"}
+   ]
+  },
+  "quantum_test_b": {
+   "beschreibung": "Funktionstest T-20261217 (17.12.2026), kein Teil des Papers: Ausweichfassung zu quantum_test, falls die kleine erste Phase scheitert: Phasen 1 und 2 zusammengelegt",
+   "synthetisch": false,
+   "wurzel": "output_testlauf_T-20261217_quantum_b",
+   "variante": "prior",
+   "jahre_feld": {"y_min": 1989, "y_max": 2026, "y_cutoff": 2026, "current_year": 2026},
+   "kati": {"art": "je_feld", "ordner": "Testlauf_T-20261217/quantum", "tag": "quantum", "refs": "QC_quantum References.csv"},
+   "phasen": [
+    {"nr": 1, "jahre": [1989, 2018], "label": "QC Phase 1 (1989-2018)",
+     "daten_roh": "wos_qc_phase1_1989_2018.csv", "daten_bereinigt": "wos_qc_phase1_1989_2018_clean.csv",
+     "ausgabe": "output_phase1", "v26": {"neu_ab": 1992, "kohorte_ab": 2014}},
+    {"nr": 2, "jahre": [2019, 2026], "label": "QC Phase 2 (2019-2026)",
+     "daten_roh": "wos_qc_phase2_2019_2026.csv", "daten_bereinigt": "wos_qc_phase2_2019_2026_clean.csv",
+     "ausgabe": "output_phase2", "v26": {"neu_ab": 2022, "kohorte_ab": 2022}}
+   ],
+   "paare": [
+    {"von": 1, "nach": 2, "ausgabe": "output_cross_phase"}
+   ]
+  },
+  "quantum_test_c": {
+   "beschreibung": "Funktionstest T-20261218 (18.12.2026), kein Teil des Papers: Quantum Computing, Lieferung vom 16.12.2026, nur Zeitschriftenbeitraege. Nur die zwei kleinen Phasen der Fassung mit drei Bruchpunkten aus dem Modul zur Phasenwahl (2002, 2007, 2018; Bruchjahr in der frueheren Phase): 1989 bis 2002 und 2003 bis 2007. Die Jahre ab 2008 bleiben ausserhalb der Phasen. Zweck: Zahl der Topics je Phase; gerechnet wird nur bis vor Schritt 2",
+   "synthetisch": false,
+   "wurzel": "output_testlauf_T-20261218_quantum_c",
+   "variante": "prior",
+   "jahre_feld": {"y_min": 1989, "y_max": 2026, "y_cutoff": 2026, "current_year": 2026},
+   "kati": {"art": "je_feld", "ordner": "Testlauf_T-20261217/quantum", "tag": "quantum", "refs": "QC_quantum References.csv"},
+   "phasen": [
+    {"nr": 1, "jahre": [1989, 2002], "label": "QC Phase 1 (1989-2002)",
+     "daten_roh": "wos_qc_phase1_1989_2002.csv", "daten_bereinigt": "wos_qc_phase1_1989_2002_clean.csv",
+     "ausgabe": "output_phase1", "v26": {"neu_ab": 1992, "kohorte_ab": 1998}},
+    {"nr": 2, "jahre": [2003, 2007], "label": "QC Phase 2 (2003-2007)",
+     "daten_roh": "wos_qc_phase2_2003_2007.csv", "daten_bereinigt": "wos_qc_phase2_2003_2007_clean.csv",
+     "ausgabe": "output_phase2", "v26": {"neu_ab": 2006, "kohorte_ab": 2003}}
+   ],
+   "paare": [
+    {"von": 1, "nach": 2, "ausgabe": "output_cross_phase"}
+   ]
+  },
+  "quantum_test_d": {
+   "beschreibung": "Funktionstest T-20261218 (18.12.2026), kein Teil des Papers: Gegenstueck zu quantum_test_c: nur die erste Phase der Fassung mit zwei Bruchpunkten (2003, 2019): 1989 bis 2003. Die Jahre ab 2004 bleiben ausserhalb der Phasen",
+   "synthetisch": false,
+   "wurzel": "output_testlauf_T-20261218_quantum_d",
+   "variante": "prior",
+   "jahre_feld": {"y_min": 1989, "y_max": 2026, "y_cutoff": 2026, "current_year": 2026},
+   "kati": {"art": "je_feld", "ordner": "Testlauf_T-20261217/quantum", "tag": "quantum", "refs": "QC_quantum References.csv"},
+   "phasen": [
+    {"nr": 1, "jahre": [1989, 2003], "label": "QC Phase 1 (1989-2003)",
+     "daten_roh": "wos_qc_phase1_1989_2003.csv", "daten_bereinigt": "wos_qc_phase1_1989_2003_clean.csv",
+     "ausgabe": "output_phase1", "v26": {"neu_ab": 1992, "kohorte_ab": 1999}}
+   ],
+   "paare": []
   }
  }
 }
