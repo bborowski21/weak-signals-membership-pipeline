@@ -98,3 +98,10 @@ output_*/*
 # Erfasst war bisher nur *.npz. Die Label-Arrays sind dokumentweise
 # Clusterzuordnungen und bleiben wie topic_assignments.csv lokal.
 *.npy
+
+# --- Pipeline V2.7 (ergaenzt 18.12.2026) -----------------------------------
+# Galerie der Abbildungen eines Laufs: liegt neben den output_-Ordnern und
+# enthaelt Abbildungen mit Schlagwoertern aus lizenzierten Daten.
+output_*.html
+# Ablage fuer Dateien, die Ben loescht (die Geraeteanbindung loescht nicht).
+_zu_loeschen/
