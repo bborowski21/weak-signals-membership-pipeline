@@ -1,3 +1,13 @@
+"""Sensitivitaetsanalysen je Phase (Pipeline V2.7, Stand 17.12.2026).
+
+Die Analysen arbeiten mit einem Rechner, der den Datenweg und die Neuberechnung der Indikatoren stellt
+(phasenschalter/rechner18.py: die 18 Fassungen von V2.6 im Modus rechnung des Phasenschalters). Einstieg: analysen().
+Geblieben sind (Bens Entscheidungen vom 17.12.2026, Publikation/Analysen/Pipeline_V2.7/Zuordnung_Sensitivitaet_18.md):
+Prior der Review-Abwesenheit (DS3), Einstellungen der Einheitenbildung, alternative Datenfelder (EO2, IP3), Startwerte von
+UMAP, Indexierungslatenz, Wachstum am rechten Rand (IP1); dazu je Paar benachbarter Phasen das Gewicht im Abgleich
+(step05c_cross_phase_sensitivity). Entfallen sind die Parameter der Zugehoerigkeiten und das Weglassen einzelner
+Indikatoren (beides im Multiversum von Schritt 2) sowie die Zaehlung alternativer Phasengrenzen.
+"""
 
 import pandas as pd
 import numpy as np
@@ -50,6 +60,11 @@ except ImportError:
 
 
 MEMBERSHIP_COLS = ["m_ws", "m_trend", "m_ec", "m_latent"]
+ANALYSEN = ("alpha", "einheiten", "felder", "startwerte", "latenz", "rechtsrand")
+LATENZ_BETROFFEN = "DI4, IP2"          # Plaetze mit Zitationen (in v2.5.2: "DI4, WP2")
+# kleines Raster fuer Proben: je Parameter ein Wert, ein Startwert
+RASTER_KLEIN = {"alpha": [2], "min_cluster": [15], "min_topic": [10], "n_neighbors": [10], "min_samples": [5],
+                "seeds": [0]}
 
 
 def _spearman_per_membership(base_memb: pd.DataFrame,
@@ -102,43 +117,7 @@ def _jaccard_sets(a: set, b: set) -> float:
     return len(a & b) / len(union) if union else 0.0
 
 
-def _compute_memberships_from_dims(
-        dim_scores: pd.DataFrame,
-        indicator_df: pd.DataFrame,
-        k: float = MEMBERSHIP_SIGMOID_K,
-        lambda_wp: float = MEMBERSHIP_LAMBDA_WP,
-        ec_subindicators: list = None) -> pd.DataFrame:
-    from step02_memberships import compute_memberships
-    return compute_memberships(
-        indicator_df=indicator_df,
-        dim_scores=dim_scores,
-        lambda_wp=lambda_wp,
-        k=k,
-        ec_subindicators=ec_subindicators,
-    )
-
-
-def _aggregate_dimensions(indicator_df: pd.DataFrame,
-                           dimensions: dict = None) -> pd.DataFrame:
-    from sklearn.preprocessing import StandardScaler
-    dims = dimensions or INDICATOR_DIMENSIONS
-    scaler = StandardScaler()
-    z = pd.DataFrame(scaler.fit_transform(indicator_df),
-                     index=indicator_df.index, columns=indicator_df.columns)
-    out = pd.DataFrame(index=indicator_df.index)
-    for dim_name, inds in dims.items():
-        valid = [i for i in inds if i in z.columns and indicator_df[i].std() > 0.01]
-        out[dim_name] = z[valid].mean(axis=1) if valid else 0.0
-    return out
-
-
-
-def growth_rate_rightedge(
-        output_dir: Path,
-        baseline_memberships: pd.DataFrame,
-        indicator_df: pd.DataFrame,
-        df: pd.DataFrame,
-        labels: np.ndarray) -> pd.DataFrame:
+def growth_rate_rightedge(output_dir: Path, rechner) -> pd.DataFrame:
     """WP1-Rechtsrand-Bias-Diagnostik (Kap. 3): CAGR-Referenz (step01) gegen
     OLS-Steigung und Half-Split-Median (step01c), jeweils voll vs. mit
     entferntem (unvollstaendig indexiertem) Endjahr, plus Durchgriff auf die
@@ -149,6 +128,8 @@ def growth_rate_rightedge(
     Entscheidungsregel (Methodenteil): rho(OLS, Half-Split) > 0.9 => CAGR
     beibehalten; sonst Half-Split-Fallback.
     """
+    baseline_memberships, indicator_df = rechner.basis(), rechner.indikatoren()
+    df, labels = rechner.df, rechner.labels
     from step01c_tem_robustness import (
         compute_topic_proportions, linear_growth_rate, half_split_growth_rate,
         detect_partial_years,
@@ -208,10 +189,9 @@ def growth_rate_rightedge(
     ind_trim = indicator_df.copy()
     common = R.index.intersection(ind_trim.index)
     # IP1 wie in step02_indicators.compute_growth_rate: (g + 0,5) / 1,5, auf [0, 1] gekappt
-    ind_trim.loc[common, "growth_rate"] = np.clip(
+    ind_trim.loc[common, rechner.spalte_wachstum] = np.clip(
         (R.loc[common, "growth_rate_cagr_trim"] + 0.5) / 1.5, 0, 1)
-    memb_trim = _compute_memberships_from_dims(
-        _aggregate_dimensions(ind_trim), ind_trim)
+    memb_trim = rechner.zugehoerigkeiten(ind_trim)
 
     a_base = baseline_memberships[MEMBERSHIP_COLS].idxmax(axis=1)
     a_trim = memb_trim[MEMBERSHIP_COLS].idxmax(axis=1)
@@ -246,54 +226,21 @@ def growth_rate_rightedge(
     }])
 
 
-def membership_sensitivity_k_lambda(
-        baseline_memberships: pd.DataFrame,
-        indicator_df: pd.DataFrame,
-        dim_scores: pd.DataFrame,
-        k_grid=SENSITIVITY_SIGMOID_K_GRID,
-        lambda_grid=SENSITIVITY_LAMBDA_GRID) -> pd.DataFrame:
-    records = []
-    for k in k_grid:
-        for lam in lambda_grid:
-            new_memb = _compute_memberships_from_dims(
-                dim_scores=dim_scores, indicator_df=indicator_df,
-                k=k, lambda_wp=lam,
-            )
-            rhos = _spearman_per_membership(baseline_memberships, new_memb)
-            mshift = _margin_shift(baseline_memberships, new_memb)
-            records.append({
-                "rule": "membership_k_lambda",
-                "k": k, "lambda_wp": lam,
-                **rhos,
-                **mshift,
-            })
-    return pd.DataFrame(records)
-
-
-
-def parameter_sensitivity_alpha(
-        baseline_memberships: pd.DataFrame,
-        indicator_df: pd.DataFrame,
-        df: pd.DataFrame,
-        labels: np.ndarray,
-        alpha_grid=SENSITIVITY_ALPHA_GRID) -> pd.DataFrame:
-    from step02_indicators import compute_review_absence
-
+def parameter_sensitivity_alpha(rechner, alpha_grid=SENSITIVITY_ALPHA_GRID) -> pd.DataFrame:
+    """Prior der Review-Abwesenheit: der Indikator mit anderem alpha und die Wirkung auf die Zugehoerigkeiten."""
+    baseline_memberships, indicator_df = rechner.basis(), rechner.indikatoren()
+    spalte = rechner.spalte_review
     records = []
     topic_ids = sorted(indicator_df.index.tolist())
-    ref_ep3 = indicator_df["review_absence"].reindex(topic_ids)
+    ref_ep3 = indicator_df[spalte].reindex(topic_ids)
 
     for alpha in alpha_grid:
-        ep3_new = compute_review_absence(df, topic_ids, labels, alpha=alpha)
-        ep3_series = pd.Series(ep3_new).reindex(topic_ids)
+        ep3_series = rechner.review_absence(alpha).reindex(topic_ids)
 
         ind_df_new = indicator_df.copy()
-        ind_df_new["review_absence"] = ep3_series.values
+        ind_df_new[spalte] = ep3_series.values
 
-        dims_new = _aggregate_dimensions(ind_df_new)
-        memb_new = _compute_memberships_from_dims(
-            dim_scores=dims_new, indicator_df=ind_df_new,
-        )
+        memb_new = rechner.zugehoerigkeiten(ind_df_new)
 
         rhos = _spearman_per_membership(baseline_memberships, memb_new)
         mshift = _margin_shift(baseline_memberships, memb_new)
@@ -332,23 +279,6 @@ def _match_topics_by_overlap(baseline_labels: np.ndarray,
     return mapping
 
 
-def _rebuild_indicators(df: pd.DataFrame,
-                         new_labels: np.ndarray,
-                         embeddings_sbert: np.ndarray,
-                         embeddings_reduced: np.ndarray) -> pd.DataFrame:
-    from step01_topic_modeling import compute_tem_metrics
-    from step02_indicators import compute_all_indicators
-
-    tem_metrics, proportions = compute_tem_metrics(df, new_labels)
-    return compute_all_indicators(
-        df=df, labels=new_labels,
-        embeddings_sbert=embeddings_sbert,
-        embeddings_reduced=embeddings_reduced,
-        proportions=proportions,
-        tem_metrics=tem_metrics,
-    )
-
-
 def _spearman_membership_aligned(baseline_memberships: pd.DataFrame,
                                    new_memberships: pd.DataFrame,
                                    mapping: dict) -> dict:
@@ -379,30 +309,44 @@ def _spearman_membership_aligned(baseline_memberships: pd.DataFrame,
     return rhos
 
 
+def umap_reduktion(embeddings: np.ndarray, n_neighbors: int, seed: int, speicher: dict = None) -> np.ndarray:
+    """UMAP wie in Schritt 1 mit n_neighbors und Startwert. Gleiche Einstellungen werden ueber den Zwischenspeicher nur
+    einmal gerechnet (mit festem Startwert ist UMAP deterministisch)."""
+    import umap
+    from config import UMAP_N_COMPONENTS, UMAP_MIN_DIST, UMAP_METRIC
+    key = (int(n_neighbors), int(seed))
+    if speicher is not None and key in speicher:
+        return speicher[key]
+    reducer = umap.UMAP(n_components=UMAP_N_COMPONENTS,
+                         n_neighbors=n_neighbors,
+                         min_dist=UMAP_MIN_DIST,
+                         metric=UMAP_METRIC, random_state=seed)
+    reduced = reducer.fit_transform(embeddings)
+    if speicher is not None:
+        speicher[key] = reduced
+    return reduced
+
+
 def bertopic_hyperparameter_sensitivity(
-        df: pd.DataFrame,
-        baseline_labels: np.ndarray,
-        baseline_indicators: pd.DataFrame,
-        baseline_memberships: pd.DataFrame,
-        embeddings_sbert: np.ndarray,
+        rechner,
         min_cluster_grid=SENSITIVITY_MIN_CLUSTER_GRID,
         min_samples_grid=SENSITIVITY_MIN_SAMPLES_GRID,
         min_topic_size_grid=SENSITIVITY_MIN_TOPIC_SIZE_GRID,
-        n_neighbors_grid=SENSITIVITY_N_NEIGHBORS_GRID) -> pd.DataFrame:
-    import umap
+        n_neighbors_grid=SENSITIVITY_N_NEIGHBORS_GRID,
+        reduktionen: dict = None) -> pd.DataFrame:
+    """Einstellungen der Einheitenbildung: je Variante neue Topics, alle Indikatoren neu (rechner.neu), Rangkorrelation
+    der Zugehoerigkeiten ueber die nach Ueberlappung zugeordneten Topics."""
     import hdbscan
-    from config import (UMAP_N_COMPONENTS, UMAP_N_NEIGHBORS, UMAP_MIN_DIST,
-                         UMAP_METRIC, HDBSCAN_CLUSTER_METHOD)
+    from config import UMAP_N_NEIGHBORS, HDBSCAN_CLUSTER_METHOD
 
+    baseline_labels, baseline_memberships = rechner.labels, rechner.basis()
+    embeddings_sbert = rechner.emb
+    reduktionen = {} if reduktionen is None else reduktionen
     records = []
 
     def _rerun_units(min_cluster: int, n_neigh: int,
                       min_samples: int = HDBSCAN_MIN_SAMPLES) -> tuple:
-        reducer = umap.UMAP(n_components=UMAP_N_COMPONENTS,
-                             n_neighbors=n_neigh,
-                             min_dist=UMAP_MIN_DIST,
-                             metric=UMAP_METRIC, random_state=42)
-        reduced = reducer.fit_transform(embeddings_sbert)
+        reduced = umap_reduktion(embeddings_sbert, n_neigh, 42, reduktionen)
         clusterer = hdbscan.HDBSCAN(min_cluster_size=min_cluster,
                                       min_samples=min_samples,
                                       cluster_selection_method=HDBSCAN_CLUSTER_METHOD)
@@ -418,12 +362,10 @@ def bertopic_hyperparameter_sensitivity(
 
     def _eval_cell(new_labels, reduced, param_name, value):
         mapping = _match_topics_by_overlap(baseline_labels, new_labels)
-        new_ind = _rebuild_indicators(df, new_labels,
-                                        embeddings_sbert, reduced)
-        new_dims = _aggregate_dimensions(new_ind)
-        new_memb = _compute_memberships_from_dims(
-            dim_scores=new_dims, indicator_df=new_ind,
-        )
+        if (new_labels >= 0).any():
+            new_memb = rechner.neu(new_labels, reduced)
+        else:                                   # keine einzige Einheit: nichts zu vergleichen
+            new_memb = pd.DataFrame(columns=MEMBERSHIP_COLS)
         rhos = _spearman_membership_aligned(
             baseline_memberships, new_memb, mapping)
         return {
@@ -443,11 +385,7 @@ def bertopic_hyperparameter_sensitivity(
     for mts in min_topic_size_grid:
         print(f"  [hparam] min_topic_size={mts} …", flush=True)
         new_labels = _apply_min_topic_size_filter(baseline_labels, mts)
-        reducer = umap.UMAP(n_components=UMAP_N_COMPONENTS,
-                             n_neighbors=UMAP_N_NEIGHBORS,
-                             min_dist=UMAP_MIN_DIST,
-                             metric=UMAP_METRIC, random_state=42)
-        reduced = reducer.fit_transform(embeddings_sbert)
+        reduced = umap_reduktion(embeddings_sbert, UMAP_N_NEIGHBORS, 42, reduktionen)
         records.append(_eval_cell(new_labels, reduced,
                                    "bertopic_min_topic_size", mts))
 
@@ -471,81 +409,23 @@ def bertopic_hyperparameter_sensitivity(
 
 
 
-def indicator_ablation(baseline_memberships: pd.DataFrame,
-                        indicator_df: pd.DataFrame) -> pd.DataFrame:
-    from step02_memberships import EC_SUBINDICATORS
-    records = []
-    for ind in indicator_df.columns:
-        ind_df_reduced = indicator_df.drop(columns=[ind])
-        dims_reduced = _aggregate_dimensions(ind_df_reduced)
-        # Ein EC-Subindikator wird auch aus der Emerging-Concept-Membership entfernt
-        # (vorher blieb m_ec unveraendert, rho_m_ec = 1,0).
-        ec_cols = [c for c in EC_SUBINDICATORS if c != ind]
-        new_memb = _compute_memberships_from_dims(
-            dim_scores=dims_reduced, indicator_df=ind_df_reduced,
-            ec_subindicators=ec_cols,
-        )
-        rhos = _spearman_per_membership(baseline_memberships, new_memb)
-        records.append({"indicator_removed": ind, **rhos})
-    return pd.DataFrame(records).sort_values("rho_mean", ascending=True)
-
-
-
-def field_alternative_sensitivity(df: pd.DataFrame,
-                                   labels: np.ndarray) -> pd.DataFrame:
-    from step02_indicators import (compute_disciplinary_entropy,
-                                    compute_field_breadth)
-
-    topic_ids = sorted(set(labels[labels >= 0]))
-    records = []
-
-    if "Research Areas" in df.columns and "WoS Categories" in df.columns:
-        df_wc = df.copy()
-        df_ra = df.copy().rename(columns={"Research Areas": "WoS Categories",
-                                          "WoS Categories": "_orig_wc"})
-        v_wc = compute_disciplinary_entropy(df_wc, topic_ids, labels)
-        v_ra = compute_disciplinary_entropy(df_ra, topic_ids, labels)
-        rho, pval = spearmanr([v_wc[t] for t in topic_ids],
-                               [v_ra[t] for t in topic_ids])
-        records.append({"indicator": "disciplinary_entropy",
-                        "field_A": "WoS Categories",
-                        "field_B": "Research Areas",
-                        "spearman_rho": rho, "p_value": pval})
-
-    if "Author Keywords" in df.columns and "Keywords Plus" in df.columns:
-        df_kw_plus = df.copy()
-        df_kw_auth = df.copy().rename(
-            columns={"Author Keywords": "Keywords Plus",
-                     "Keywords Plus": "_orig_kwp"})
-        v_plus = compute_field_breadth(df_kw_plus, topic_ids, labels)
-        v_auth = compute_field_breadth(df_kw_auth, topic_ids, labels)
-        rho, pval = spearmanr([v_plus[t] for t in topic_ids],
-                               [v_auth[t] for t in topic_ids])
-        records.append({"indicator": "field_breadth",
-                        "field_A": "Keywords Plus",
-                        "field_B": "Author Keywords",
-                        "spearman_rho": rho, "p_value": pval})
-
-    return pd.DataFrame(records)
+def field_alternative_sensitivity(rechner) -> pd.DataFrame:
+    """Alternative Datenfelder: Rangkorrelation eines Indikators mit dem Standardfeld und mit dem alternativen Feld
+    (mit den 18 Fassungen: EO2 mit Research Areas statt WoS-Kategorien, IP3 mit Author Keywords statt Keywords Plus)."""
+    return rechner.feld_alternativen()
 
 
 
 def random_seed_stability(embeddings_sbert: np.ndarray,
                             baseline_labels: np.ndarray,
-                            seeds=SENSITIVITY_SEEDS) -> pd.DataFrame:
-    import umap
+                            seeds=SENSITIVITY_SEEDS,
+                            reduktionen: dict = None) -> pd.DataFrame:
     import hdbscan
-    from config import (UMAP_N_COMPONENTS, UMAP_N_NEIGHBORS, UMAP_MIN_DIST,
-                        UMAP_METRIC, HDBSCAN_CLUSTER_METHOD)
+    from config import UMAP_N_NEIGHBORS, HDBSCAN_CLUSTER_METHOD
 
     records = []
     for seed in seeds:
-        reducer = umap.UMAP(n_components=UMAP_N_COMPONENTS,
-                            n_neighbors=UMAP_N_NEIGHBORS,
-                            min_dist=UMAP_MIN_DIST,
-                            metric=UMAP_METRIC,
-                            random_state=seed)
-        reduced = reducer.fit_transform(embeddings_sbert)
+        reduced = umap_reduktion(embeddings_sbert, UMAP_N_NEIGHBORS, seed, reduktionen)
         clusterer = hdbscan.HDBSCAN(min_cluster_size=HDBSCAN_MIN_CLUSTER_SIZE,
                                      min_samples=HDBSCAN_MIN_SAMPLES,
                                      cluster_selection_method=HDBSCAN_CLUSTER_METHOD)
@@ -559,32 +439,11 @@ def random_seed_stability(embeddings_sbert: np.ndarray,
 
 
 
-def phase_alternative(df: pd.DataFrame,
-                       split_years=SENSITIVITY_PHASE_SPLITS) -> pd.DataFrame:
-    if "Year" not in df.columns:
-        return pd.DataFrame([{"error": "No Year column"}])
-
-    records = []
-    for sy in split_years:
-        n_p1 = int((df["Year"] <= sy).sum())
-        n_p2 = int((df["Year"] > sy).sum())
-        records.append({
-            "alt_split_year": sy,
-            "n_phase1_alt": n_p1,
-            "n_phase2_alt": n_p2,
-            "ratio_p2_p1": (n_p2 / n_p1) if n_p1 > 0 else np.nan,
-            "note": ("Referenzwahl 2015/2016" if sy == 2015 else
-                     "Splitjahr ±1" if sy in (2014, 2016, 2017) else
-                     "Doubling-Time-Referenz (Scheidsteger 2021)"),
-        })
-    return pd.DataFrame(records)
-
-
-
 def indexing_latency_variant(
         df: pd.DataFrame,
         labels: np.ndarray,
-        cutoff_months: int = SENSITIVITY_INDEXING_CUTOFF_MONTHS) -> pd.DataFrame:
+        cutoff_months: int = SENSITIVITY_INDEXING_CUTOFF_MONTHS,
+        betroffen: str = None) -> pd.DataFrame:
     if "Year" not in df.columns:
         return pd.DataFrame([{"error": "No Year column"}])
 
@@ -604,7 +463,7 @@ def indexing_latency_variant(
         "n_excluded": n_excluded,
         "n_total": n_total,
         "share_excluded": n_excluded / n_total if n_total else np.nan,
-        "affected_indicators": "DI4, WP2",
+        "affected_indicators": betroffen or LATENZ_BETROFFEN,
         "note": ("Master-Batch: Re-Run dieser zwei Indikatoren unter "
                  "Maske (Year <= cutoff_boundary); Spearman-Vergleich."),
     }])
@@ -713,140 +572,97 @@ def step05c_cross_phase_sensitivity(
 
 
 
-def write_report(output_dir: Path, results: dict):
-    md = ["# Sensitivitätsanalyse F3 — Konsolidierter Bericht (Pipeline V2)\n",
-          f"Ausgabeordner: `{output_dir}`\n",
-          "Stabilitätsmaß: Spearman-ρ pro Membership-Spalte (m_ws, m_trend, "
-          "m_ec, m_latent) plus Margin-Verschiebung. ρ > 0.9 robust; ρ < 0.7 "
-          "Reflexion erforderlich.\n"]
+def _tabelle(df: pd.DataFrame) -> str:
+    try:
+        return df.to_markdown(index=False)
+    except ImportError:                          # ohne das Paket tabulate
+        return "```\n" + df.to_string(index=False) + "\n```"
 
-    md.append("## 1a. Membership-Hyperparameter — 2D-Grid (k × λ)\n")
-    md.append("Variation Sigmoid-k und WP-Gewicht λ. ρ pro Membership-Spalte "
-              "gegen Referenzlauf (k=1.0, λ=0.5).\n")
-    md.append(results["membership_kl"].to_markdown(index=False) + "\n")
 
-    md.append("## 1b. Bayes-Prior α (EP3) — Vollständiger Re-Run\n")
-    md.append("α ∈ {2, 5, 10}: schwache vs. starke Regularisierung der "
-              "Review-Absenz; Spearman-ρ pro Membership-Spalte sowie für "
-              "EP3-Werte selbst.\n")
-    md.append(results["parameter_alpha"].to_markdown(index=False) + "\n")
-
-    md.append("## 1c. Einheitenbildung — BERTopic-Hyperparameter\n")
-    md.append("Grid über min_cluster_size, min_topic_size, n_neighbors, "
-              "min_samples. Membership-Spearman über gematchte Topic-Paare.\n")
-    md.append(results["parameter_hparam"].to_markdown(index=False) + "\n")
-
-    md.append("## 2. Indikator-Ablation (Leave-One-Out)\n")
-    md.append("16 Durchläufe, je ein Indikator entfernt. Niedrige ρ_mean-"
-              "Werte identifizieren Indikatoren mit hohem Einfluss auf die "
-              "Membership-Struktur.\n")
-    md.append(results["ablation"].to_markdown(index=False) + "\n")
-
-    md.append("## 3. Feld-Alternativen\n")
-    md.append("Spearman-Korrelationen für EO2 (WC vs. Research Areas) und "
-              "WP3 (Keywords Plus vs. Author Keywords).\n")
-    md.append(results["fields"].to_markdown(index=False) + "\n")
-
-    md.append("## 4. Seed-Stabilität (UMAP-Stochastik)\n")
-    md.append("UMAP + HDBSCAN über fünf Seeds; ARI und V-Measure auf "
-              "Clustering-Ebene (vor Membership-Berechnung).\n")
-    md.append(results["seeds"].to_markdown(index=False) + "\n")
-
-    md.append("## 5. Phasen-Alternativen (Splitjahr ±1 + Doubling-Time)\n")
-    md.append("Referenzgrenze 2015/2016, Variation ±1 Jahr sowie "
-              "Doubling-Time-Referenz (Scheidsteger 2021).\n")
-    md.append(results["phase"].to_markdown(index=False) + "\n")
-
-    md.append("## 6. Indexierungs-/Rezeptionslatenz\n")
-    md.append("Variante mit Exklusion der letzten 12 Monate für DI4, WP2.\n")
-    md.append(results["latency"].to_markdown(index=False) + "\n")
-
-    if "growth_rightedge" in results:
-        md.append("## 7. WP1-Rechtsrand-Bias (Wachstumsraten-Schätzung)\n")
-        md.append("CAGR (Referenz, step01) gegen OLS-Steigung und "
-                  "Half-Split-Median (step01c), full vs. Endjahr-Trim. "
-                  "Entscheidungsregel: ρ(OLS, Half-Split) > 0.9 ⇒ CAGR "
-                  "beibehalten. 'argmax_stable_pct' misst den Durchgriff auf "
-                  "die Membership-Klassifikation unter de-biased WP1. "
-                  "Artefakte: growth_rate_comparison.csv, "
-                  "wp1_membership_stability.csv.\n")
-        md.append(results["growth_rightedge"].to_markdown(index=False) + "\n")
+def write_report(output_dir: Path, results: dict, rechner=None):
+    name = getattr(rechner, "name", "")
+    md = ["# Sensitivitätsanalyse: Bericht (Pipeline V2.7)\n",
+          f"Ausgabeordner: `{output_dir}`\n"]
+    if name:
+        md.append(f"Indikatoren: {name}.\n")
+    md.append("Stabilitätsmaß: Spearman-ρ je Zugehörigkeit (m_ws, m_trend, m_ec, m_latent) und Verschiebung der Margin. "
+              "ρ über 0,9 gilt als robust, ρ unter 0,7 braucht eine Einordnung. Die Parameter der Zugehörigkeiten und das "
+              "Weglassen einzelner Plätze stehen im Multiversum von Schritt 2.\n")
+    teile = [
+        ("parameter_alpha", "## Prior der Review-Abwesenheit\n",
+         "Der Indikator mit anderem Prior α; Spearman-ρ je Zugehörigkeit gegen den Lauf und für die Werte des "
+         "Indikators selbst.\n"),
+        ("parameter_hparam", "## Einstellungen der Einheitenbildung\n",
+         "Raster über min_cluster_size, min_topic_size, n_neighbors und min_samples. Je Variante neue Topics und alle "
+         "Indikatoren neu; Spearman-ρ der Zugehörigkeiten über die nach Überlappung zugeordneten Topics.\n"),
+        ("fields", "## Alternative Datenfelder\n",
+         "Spearman-ρ zwischen dem Indikator mit dem Standardfeld und dem mit dem alternativen Feld.\n"),
+        ("seeds", "## Startwerte von UMAP\n",
+         "UMAP und HDBSCAN mit anderen Startwerten; ARI und V-Maß der Zuordnung der Dokumente gegen den Lauf.\n"),
+        ("latency", "## Indexierungslatenz\n",
+         "Anteil der Dokumente der letzten zwölf Monate; betroffen sind die Indikatoren mit Zitationen.\n"),
+        ("growth_rightedge", "## Wachstum am rechten Rand\n",
+         "Wachstumsrate (CAGR) gegen OLS-Steigung und Median zweier Hälften, mit und ohne letztes Jahr. Regel: "
+         "ρ(OLS, Hälften) über 0,9 heißt CAGR beibehalten. argmax_stable_pct misst die Wirkung auf die stärkste "
+         "Konfiguration. Dazu growth_rate_comparison.csv und wp1_membership_stability.csv.\n"),
+    ]
+    for key, kopf, erklaerung in teile:
+        if key in results:
+            md += [kopf, erklaerung, _tabelle(results[key]) + "\n"]
 
     report_path = output_dir / "sensitivity_report.md"
     report_path.write_text("\n".join(md), encoding="utf-8")
     print(f"  [step05] Bericht gespeichert: {report_path}")
 
 
+def analysen(rechner, output_dir, nur=None, raster=None, melde=print) -> dict:
+    """Die Analysen einer Phase mit einem Rechner (Datenweg und Neuberechnung der Indikatoren, etwa
+    phasenschalter/rechner18.py). nur: Auswahl aus ANALYSEN; raster: None oder "voll" fuer die Raster aus config,
+    "klein" fuer eine Probe mit einem Wert je Parameter."""
+    output_dir = Path(output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    unbekannt = [n for n in (nur or []) if n not in ANALYSEN]
+    if unbekannt:
+        raise SystemExit("Unbekannte Analyse: " + ", ".join(unbekannt) + " (moeglich: " + ", ".join(ANALYSEN) + ")")
+    if raster not in (None, "voll", "klein"):
+        raise SystemExit("raster ist voll oder klein")
+    g = RASTER_KLEIN if raster == "klein" else {
+        "alpha": SENSITIVITY_ALPHA_GRID, "min_cluster": SENSITIVITY_MIN_CLUSTER_GRID,
+        "min_topic": SENSITIVITY_MIN_TOPIC_SIZE_GRID, "n_neighbors": SENSITIVITY_N_NEIGHBORS_GRID,
+        "min_samples": SENSITIVITY_MIN_SAMPLES_GRID, "seeds": SENSITIVITY_SEEDS}
 
-def run(output_dir: Path = None):
-    output_dir = Path(output_dir or OUTPUT_DIR)
+    def will(n):
+        return nur is None or n in nur
 
-    with open(output_dir / "step1_artifacts.pkl", "rb") as f:
-        art1 = pickle.load(f)
-
-    df = art1["df"]
-    labels = art1["labels"]
-    emb_sbert = art1["embeddings_sbert"]
-
-    indicator_df = pd.read_csv(output_dir / "indicators_16.csv", index_col=0)
-    dim_scores = pd.read_csv(output_dir / "dimension_scores.csv", index_col=0)
-    baseline_memberships = pd.read_csv(
-        output_dir / "signal_memberships.csv", index_col=0)
-
-    print("\n=== SCHRITT 5: Sensitivitätsanalyse (Pipeline V2) ===")
+    reduktionen = {}                             # UMAP-Laeufe, von Einheitenbildung und Startwerten geteilt
     results = {}
-
-    print("  (1a/7) Membership-Hyperparameter — 2D-Grid (k × λ) …")
-    results["membership_kl"] = membership_sensitivity_k_lambda(
-        baseline_memberships, indicator_df, dim_scores)
-    results["membership_kl"].to_csv(
-        output_dir / "sensitivity_membership_kl.csv", index=False)
-
-    print("  (1b/7) Bayes-Prior α (EP3) …")
-    results["parameter_alpha"] = parameter_sensitivity_alpha(
-        baseline_memberships, indicator_df, df, labels)
-    results["parameter_alpha"].to_csv(
-        output_dir / "sensitivity_parameter_alpha.csv", index=False)
-
-    print("  (1c/7) BERTopic-Hyperparameter (vollständige Re-Indikator-Läufe) …")
-    results["parameter_hparam"] = bertopic_hyperparameter_sensitivity(
-        df=df, baseline_labels=labels,
-        baseline_indicators=indicator_df,
-        baseline_memberships=baseline_memberships,
-        embeddings_sbert=emb_sbert)
-    results["parameter_hparam"].to_csv(
-        output_dir / "sensitivity_parameter_hparam.csv", index=False)
-
-    print("  (2/7) Indikator-Ablation …")
-    results["ablation"] = indicator_ablation(baseline_memberships, indicator_df)
-    results["ablation"].to_csv(output_dir / "sensitivity_ablation.csv", index=False)
-
-    print("  (3/7) Feld-Alternativen …")
-    results["fields"] = field_alternative_sensitivity(df, labels)
-    results["fields"].to_csv(output_dir / "sensitivity_fields.csv", index=False)
-
-    print("  (4/7) Seed-Stabilität …")
-    results["seeds"] = random_seed_stability(emb_sbert, labels)
-    results["seeds"].to_csv(output_dir / "sensitivity_seeds.csv", index=False)
-
-    print("  (5/7) Phasen-Alternativen …")
-    results["phase"] = phase_alternative(df)
-    results["phase"].to_csv(output_dir / "sensitivity_phase.csv", index=False)
-
-    print("  (6/7) Indexierungs-/Rezeptionslatenz …")
-    results["latency"] = indexing_latency_variant(df, labels)
-    results["latency"].to_csv(output_dir / "sensitivity_latency.csv", index=False)
-
-    print("  (7/7) WP1-Rechtsrand-Bias (CAGR vs. OLS/Half-Split) …")
-    results["growth_rightedge"] = growth_rate_rightedge(
-        output_dir, baseline_memberships, indicator_df, df, labels)
-    results["growth_rightedge"].to_csv(
-        output_dir / "sensitivity_growth_rightedge.csv", index=False)
-
-    write_report(output_dir, results)
-    print("=== SCHRITT 5 abgeschlossen (Pipeline V2) ===")
+    if will("alpha"):
+        melde("Prior der Review-Abwesenheit ...")
+        results["parameter_alpha"] = parameter_sensitivity_alpha(rechner, alpha_grid=g["alpha"])
+        results["parameter_alpha"].to_csv(output_dir / "sensitivity_parameter_alpha.csv", index=False)
+    if will("einheiten"):
+        melde("Einstellungen der Einheitenbildung (alle Indikatoren je Variante neu) ...")
+        results["parameter_hparam"] = bertopic_hyperparameter_sensitivity(
+            rechner, min_cluster_grid=g["min_cluster"], min_samples_grid=g["min_samples"],
+            min_topic_size_grid=g["min_topic"], n_neighbors_grid=g["n_neighbors"], reduktionen=reduktionen)
+        results["parameter_hparam"].to_csv(output_dir / "sensitivity_parameter_hparam.csv", index=False)
+    if will("felder"):
+        melde("Alternative Datenfelder ...")
+        results["fields"] = field_alternative_sensitivity(rechner)
+        results["fields"].to_csv(output_dir / "sensitivity_fields.csv", index=False)
+    if will("startwerte"):
+        melde("Startwerte von UMAP ...")
+        results["seeds"] = random_seed_stability(rechner.emb, rechner.labels, seeds=g["seeds"], reduktionen=reduktionen)
+        results["seeds"].to_csv(output_dir / "sensitivity_seeds.csv", index=False)
+    if will("latenz"):
+        melde("Indexierungslatenz ...")
+        results["latency"] = indexing_latency_variant(rechner.df, rechner.labels,
+                                                      betroffen=getattr(rechner, "latenz_betroffen", None))
+        results["latency"].to_csv(output_dir / "sensitivity_latency.csv", index=False)
+    if will("rechtsrand"):
+        melde("Wachstum am rechten Rand ...")
+        results["growth_rightedge"] = growth_rate_rightedge(output_dir, rechner)
+        results["growth_rightedge"].to_csv(output_dir / "sensitivity_growth_rightedge.csv", index=False)
+    write_report(output_dir, results, rechner)
+    melde("Sensitivitaet abgeschlossen: " + ", ".join(results))
     return results
-
-
-if __name__ == "__main__":
-    run()

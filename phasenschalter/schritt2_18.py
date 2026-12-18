@@ -42,6 +42,15 @@ Aufruf (Pipeline-Umgebung, im Pipelineordner):
   python3 -I -B phasenschalter/schritt2_18.py satzprobe --feld <Feld> --lauf <eigene Laufkennung> --abstracts 300 [--phase N]
           (nur die Probe des Modelllaufs, eigener Lauf; fuer die Planung der Rechenzeit vor dem vollen Lauf)
 Ein abgebrochener Lauf setzt mit demselben Aufruf beim fehlenden Teil fort.
+
+Pipeline V2.7 (Bauplan Sensitivitaet vom 17.12.2026), zwei Schalter fuer "alles":
+  --sensitivitaet        weiterer Teil je Phase nach rechnen: Sensitivitaet mit den 18 Fassungen (step05_sensitivity.analysen
+                         mit dem Rechner aus rechner18.py); Ausgaben unter <Wurzel>/phase<N>/sensitivitaet/. Der Teil prueft
+                         zuerst, ob der Rechner die Ausgaben des Teils rechnen wiedergibt. --sens-nur waehlt Analysen,
+                         --sens-raster klein rechnet je Parameter nur einen Wert (fuer Proben)
+  --satzwerte-von LAUF   der Teil satzwerte uebernimmt die Satzwerte eines abgeschlossenen Laufs desselben Feldes und
+                         derselben Basis (Kopie mit Pruefsumme, Lesezugriff vorher im Zugriffsprotokoll). So faellt der
+                         Modelllauf nicht erneut an, wenn die Sensitivitaet zu einem abgeschlossenen Lauf nachgerechnet wird
 """
 import argparse
 import contextlib
@@ -381,6 +390,62 @@ def teil_rechnen():
                      ensure_ascii=False))
 
 
+def teil_sensitivitaet(nur=None, raster=None):
+    """Laeuft als eigener Prozess im Modus rechnung, nach dem Teil rechnen: Sensitivitaet einer Phase mit den 18
+    Fassungen (step05_sensitivity.analysen mit dem Rechner aus rechner18.py)."""
+    import pandas as pd
+    sys.path.insert(0, str(SKRIPTE))
+    import entblinden as eb
+    phs = eb.bt.phs
+    if phs.MODUS != "rechnung":
+        raise SystemExit("_sensitivitaet nur im Modus rechnung des Phasenschalters")
+    phs.aktiver_lauf()
+    pruefe_auswahl(eb, eb.opt, eb.bt, eb.bk)
+    t0 = time.time()
+    W = phs.WURZEL / phs.P
+    if not (W / "indicators_18.csv").exists():
+        raise SystemExit("Die 18 Fassungen der Phase fehlen: zuerst den Teil rechnen")
+    sys.path.insert(0, str(HIER))
+    sys.path.insert(0, str(V26))
+    import rechner18
+    import step05_sensitivity as s5
+    R = rechner18.Rechner18(eb)
+    uhr(t0, f"Rechner bereit: {len(R.labels)} Dokumente, {len(R.X0)} Topics, {len(R.gueltig0)} gueltige Plaetze")
+    endlich = lambda d: {k: (None if isinstance(v, float) and v != v or v in (float("inf"),) else v) for k, v in d.items()}
+    probe = endlich(R.selbsttest(W))
+    uhr(t0, "Selbsttest des Rechners: " + json.dumps(probe, ensure_ascii=False))
+    if not probe["bestanden"]:
+        raise SystemExit("Der Rechner gibt die 18 Fassungen oder die Zugehoerigkeiten des Teils rechnen nicht wieder")
+    # Nach einer Uebernahme der Satzwerte: gibt dieser Lauf die Ausgaben des frueheren Laufs wieder?
+    frueher = None
+    ueb = eb.ak.ZERT / "uebernommen.json"
+    if ueb.exists() and json.loads(ueb.read_text(encoding="utf-8")).get("lauf"):
+        alt = json.loads(ueb.read_text(encoding="utf-8"))["lauf"]
+        Wa = phs.WURZEL.parent / alt / phs.P
+        frueher = {"lauf": alt}
+        for name in ("indicators_18.csv", "signal_memberships.csv"):
+            if (Wa / name).exists():
+                x = pd.read_csv(W / name, index_col=0, float_precision="round_trip")
+                y = pd.read_csv(Wa / name, index_col=0, float_precision="round_trip")
+                gleich = sha(W / name) == sha(Wa / name)
+                d = rechner18._abstand(x.to_numpy(float), y.to_numpy(float)) if x.shape == y.shape else float("inf")
+                frueher[name] = {"bytegleich": gleich, "max_abweichung": None if d == float("inf") else d}
+            else:
+                frueher[name] = None
+        uhr(t0, "Vergleich mit dem frueheren Lauf: " + json.dumps(frueher, ensure_ascii=False))
+    out = W / "sensitivitaet"
+    out.mkdir(parents=True, exist_ok=True)
+    auswahl = [x.strip() for x in (nur or "").split(",") if x.strip()] or None
+    erg = s5.analysen(R, out, nur=auswahl, raster=raster, melde=lambda text: uhr(t0, text))
+    dateien = {f.name: sha(f)[:16] for f in sorted(out.iterdir()) if f.is_file() and f.name != "sensitivitaet_ergebnis.json"}
+    bericht = {"feld": phs.FELD.name, "phase": phs.PHASE, "lauf": phs.LAUF_ID, "rechner": R.name,
+               "analysen": sorted(erg), "auswahl": auswahl, "raster": raster or "voll", "selbsttest": probe,
+               "frueherer_lauf": frueher, "dateien": dateien, "schalter": phs.beschreibung(),
+               "sekunden": round(time.time() - t0, 1)}
+    (out / "sensitivitaet_ergebnis.json").write_text(json.dumps(bericht, ensure_ascii=False, indent=1), encoding="utf-8")
+    print(json.dumps({k: bericht[k] for k in ("phase", "analysen", "raster", "sekunden")}, ensure_ascii=False))
+
+
 def teil_satzprobe(abstracts):
     """Laeuft als eigener Prozess im Modus rechnung: zertifiziertheit_mac.main unveraendert auf den ersten N Abstracts der
     Phase (Ausgaben in satzprobe/). Laufzeit und Schaetzung fuer alle Saetze der Phase; hat die Phase eingefrorene
@@ -476,10 +541,15 @@ def ort(a, nr):
 
 def schritte(a, ph):
     s = [("satzprobe", [str(HIER / "schritt2_18.py"), "_satzprobe", "--abstracts", str(a.satzprobe)])] if a.satzprobe else []
-    s += [("satzwerte", None if a.satzwerte_eingefroren else ["zertifiziertheit_mac.py"]),
+    uebernahme = a.satzwerte_eingefroren or getattr(a, "satzwerte_von", None)
+    s += [("satzwerte", None if uebernahme else ["zertifiziertheit_mac.py"]),
           ("cache", ["backtest_kandidaten.py", "cache"]),
           ("vermerke", ["auswertung_eo4_k3.py", "vermerke"]),
           ("rechnen", [str(HIER / "schritt2_18.py"), "_rechnen"])]
+    if getattr(a, "sensitivitaet", False):
+        s.append(("sensitivitaet", [str(HIER / "schritt2_18.py"), "_sensitivitaet"]
+                  + (["--sens-nur", a.sens_nur] if a.sens_nur else [])
+                  + (["--sens-raster", a.sens_raster] if a.sens_raster else [])))
     return s
 
 
@@ -530,6 +600,35 @@ def satzwerte_kopie(a, ph, ziel):
                                            encoding="utf-8")
 
 
+def satzwerte_von_lauf(a, ph, ziel):
+    """Uebernahme der Satzwerte eines abgeschlossenen Laufs desselben Feldes und derselben Basis (Lesezugriff vorher im
+    Zugriffsprotokoll). Fuer einen neuen Lauf, der zu einem abgeschlossenen etwas nachrechnet, etwa die Sensitivitaet."""
+    import copy
+    b = copy.copy(a)
+    b.lauf = a.satzwerte_von
+    o = ort(b, ph.nr)
+    reg = Path(o["wurzel"]) / "lauf.json"
+    if not reg.exists():
+        raise Abbruch(f"Lauf {a.satzwerte_von} nicht gefunden ({os.path.relpath(reg, V26)})")
+    lauf = json.loads(reg.read_text(encoding="utf-8"))["laeufe"][-1]
+    if lauf.get("lauf_id") != a.satzwerte_von or not lauf.get("abgeschlossen_utc"):
+        raise Abbruch(f"Lauf {a.satzwerte_von} ist nicht abgeschlossen; Satzwerte werden nur aus abgeschlossenen Laeufen "
+                      "uebernommen")
+    quelle = Path(o["zert"])
+    ziel.mkdir(parents=True, exist_ok=True)
+    kopiert = {}
+    for d in ZERT_DATEIEN:
+        name = d.format(p=ph.p)
+        protokolliere(quelle / name, f"Satzwerte des Laufs {a.satzwerte_von} (Uebernahme in einen neuen Lauf von Schritt 2)",
+                      a.lauf, a.feld, ph.nr)
+        shutil.copy2(quelle / name, ziel / name)
+        if sha(quelle / name) != sha(ziel / name):
+            raise Abbruch(f"Kopie weicht ab: {name}")
+        kopiert[name] = sha(ziel / name)[:16]
+    (ziel / "uebernommen.json").write_text(json.dumps({"lauf": a.satzwerte_von, "quelle": os.path.relpath(quelle, V26),
+                                                       "dateien": kopiert}, ensure_ascii=False, indent=1), encoding="utf-8")
+
+
 def lauf_sichern(a, F):
     """Startet den Lauf oder setzt den offenen Lauf derselben Kennung fort. Rueckgabe: 'gestartet', 'fortgesetzt' oder
     'abgeschlossen'."""
@@ -577,7 +676,7 @@ def teil_alles(a, F):
             print(f"Phase {ph.nr}: {name} ...", flush=True)
             t0 = time.time()
             if argv is None:
-                satzwerte_kopie(a, ph, Path(o["zert"]))
+                (satzwerte_von_lauf if getattr(a, "satzwerte_von", None) else satzwerte_kopie)(a, ph, Path(o["zert"]))
                 rc = 0
             else:
                 rc = fuehre_aus(env, argv, W / "logs" / f"{name}.log")
@@ -641,7 +740,7 @@ def teil_satzprobe_lauf(a, F):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("teil", choices=["plan", "alles", "satzprobe", "_rechnen", "_satzprobe"])
+    ap.add_argument("teil", choices=["plan", "alles", "satzprobe", "_rechnen", "_satzprobe", "_sensitivitaet"])
     ap.add_argument("--feld", default=None)
     ap.add_argument("--lauf", default=None)
     ap.add_argument("--basis", default=None, help="Ordner mit den Eingaben des Feldes (Ziel von felder_lauf.py)")
@@ -651,9 +750,16 @@ def main():
     ap.add_argument("--satzprobe", type=int, default=0, help="Probe des Modelllaufs auf so vielen Abstracts je Phase")
     ap.add_argument("--abstracts", type=int, default=300)
     ap.add_argument("--grund", default=None)
+    ap.add_argument("--satzwerte-von", default=None, help="Satzwerte eines abgeschlossenen Laufs desselben Feldes uebernehmen")
+    ap.add_argument("--sensitivitaet", action="store_true", help="nach rechnen die Sensitivitaet der Phase rechnen")
+    ap.add_argument("--sens-nur", default=None, help="kommagetrennte Analysen der Sensitivitaet (Standard: alle)")
+    ap.add_argument("--sens-raster", default=None, choices=["voll", "klein"])
     a = ap.parse_args()
     if a.teil == "_rechnen":
         teil_rechnen()
+        return 0
+    if a.teil == "_sensitivitaet":
+        teil_sensitivitaet(a.sens_nur, a.sens_raster)
         return 0
     if a.teil == "_satzprobe":
         teil_satzprobe(a.abstracts)
@@ -663,6 +769,11 @@ def main():
     a.lauf = a.lauf.strip()
     if a.satzprobe < 0 or a.abstracts < 1:
         raise Abbruch("--satzprobe und --abstracts muessen positiv sein")
+    if a.satzwerte_von:
+        a.satzwerte_von = a.satzwerte_von.strip()
+        if a.satzwerte_eingefroren or not re.fullmatch(LAUF_MUSTER, a.satzwerte_von) or a.satzwerte_von == a.lauf:
+            raise Abbruch("--satzwerte-von braucht die Kennung eines anderen, abgeschlossenen Laufs und schliesst "
+                          "--satzwerte-eingefroren aus")
     F = phasen.lade().feld(a.feld)
     if a.phase is not None:
         F.phase(a.phase)
