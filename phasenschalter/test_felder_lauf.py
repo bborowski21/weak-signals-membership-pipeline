@@ -18,6 +18,9 @@ in einen temporaeren Ordner.
   G10 Stufe schritt2: ruft schritt2_18.py alles fuer das Feld mit Laufkennung und Ziel als Basis auf (Platzhalter), ohne
       weitere V26-Variablen; Herkunft, Wiederaufnahme ohne zweiten Aufruf, Abbruch bei Fehler; der Schritt 2 von v2.5.2
       (run_phase_indicators) kommt im Plan nicht mehr vor.
+  G11 Stufe sensitivitaet: Plan (Schalter an Schritt 2, Uebernahme je Phase, Gewicht im Abgleich je Paar), --ohne-schwer,
+      Nachrechnen in einem neuen Lauf mit --sens-lauf, Haken der Gegenprobe, Verweigerungen; mit Platzhaltern fuer
+      schritt2_18.py und step05c: Uebernahme mit Pruefsumme, fehlende oder veraenderte Ausgaben, gescheiterter Lauf.
   H   alter_lauf.py mit einem Platzhalter fuer den alten Treiber: Plan, Verweigerungen, drei Aufrufe in fester Folge,
       Eingaben vor jedem Aufruf im Zugriffsprotokoll, Meldung des Waechters, Abbruch des alten Treibers, Gleichlauf
       der Phasendateien mit der Tabelle.
@@ -142,13 +145,14 @@ def teil_g2_g3(w, tab):
     r = lauf(w, tab, ["--feld", "beispiel", "--kati", "/daten/kati", "--ziel", "output_t1_ziel", "--trocken"])
     ids = [z.strip().split()[0] for z in r.stdout.splitlines() if z.startswith("  ") and z.strip()[:2] in ("D.", "E.", "[p")]
     soll = ["D.1", "D.2.1", "D.2.2", "D.2.3", "E.1.1", "E.1.2", "E.1.3", "E.2.12", "E.2.23", "E.3.1", "E.3.2", "E.3.3", "E.4",
-            "E.5.1", "E.5.2", "E.5.3"] + ["[prior]"] * 24
+            "E.5.1", "E.5.2", "E.5.3"] + ["[prior]"] * 29
     ok(r.returncode == 0 and ids == soll, f"G2 Plan fuer drei Phasen in fester Folge ({ids})"[:260])
     # Pipeline V2.7: Schritt 2 und die Auswertung ab Schritt 3 mit den 18 Plaetzen, je Phase und je Paar
     ids2 = [z.strip().split()[1] for z in r.stdout.splitlines() if z.startswith("  [prior] ")]
     ok(ids2 == ["2", "2e.1", "2e.2", "2e.3", "3.1", "3.2", "3.3", "3b.1", "3b.2", "3b.3", "4.1", "4.2", "4.3",
-                "6.12", "4b.12", "6.23", "4b.23", "R.1", "R.2", "R.3", "R.4", "A.2.12", "A.2.23", "S"],
-       f"G2 Auswertung ab Schritt 3 je Phase und Paar, Robustheit je Feld ({ids2})"[:260])
+                "6.12", "4b.12", "6.23", "4b.23", "R.1", "R.2", "R.3", "R.4", "5.1", "5.2", "5.3", "5c.12", "5c.23",
+                "A.2.12", "A.2.23", "S"],
+       f"G2 Auswertung ab Schritt 3 je Phase und Paar, Robustheit und Sensitivitaet je Feld ({ids2})"[:260])
     ok("m.PHASES = {1: R / 'output_phase1', 2: R / 'output_phase2', 3: R / 'output_phase3'}" in r.stdout
        and "3: '2015-2026'}" in r.stdout, "G2 Supplement einmal je Feld ueber alle drei Phasen")
     ok(r.stdout.count("--phasen 1,2,3") == 4 and "klassenanteile_null.csv --phasen 1,2,3" in r.stdout,
@@ -290,6 +294,181 @@ def teil_g10(w, tab):
     ok(r.returncode == 0 and "schon erledigt" in r.stdout and s.get("aufrufe") == 1, "G10 Wiederaufnahme ohne zweiten Aufruf")
     r = fl_lauf("output_t1_g10b", {"STUB_RC": "3"})
     ok(r.returncode != 0 and "fehlgeschlagen" in (r.stdout + r.stderr), "G10 Abbruch, wenn schritt2_18.py scheitert")
+    shutil.copy2(HIER / "schritt2_18.py", w / "phasenschalter" / "schritt2_18.py")
+
+
+STUB_S18_SENS = r'''
+import hashlib, json, os, sys
+from pathlib import Path
+a = sys.argv[1:]
+basis = Path(a[a.index("--basis") + 1])
+lauf = a[a.index("--lauf") + 1]
+basis.mkdir(parents=True, exist_ok=True)
+f = basis / "stub_s18.json"
+alt = json.loads(f.read_text()) if f.exists() else {"aufrufe": []}
+alt["aufrufe"].append(a)
+f.write_text(json.dumps(alt))
+rc = int(os.environ.get("STUB_RC", "0"))
+if "--sensitivitaet" in a and rc == 0:
+    for nr in (1, 2, 3):
+        out = basis / "prior" / "v26" / lauf / f"phase{nr}" / "sensitivitaet"
+        out.mkdir(parents=True, exist_ok=True)
+        inhalt = {"sensitivity_parameter_alpha.csv": f"param,value\nreview_absence_alpha,{nr}\n",
+                  "sensitivity_report.md": f"# Bericht Phase {nr}, Lauf {lauf}\n"}
+        summen = {}
+        for name, text in inhalt.items():
+            (out / name).write_text(text, encoding="utf-8")
+            summen[name] = hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+        if os.environ.get("STUB_SENS_KAPUTT") == str(nr):
+            (out / "sensitivity_parameter_alpha.csv").write_text("veraendert\n", encoding="utf-8")
+        (out / "sensitivitaet_ergebnis.json").write_text(json.dumps(
+            {"lauf": lauf, "phase": nr, "raster": "klein", "analysen": ["parameter_alpha"], "dateien": summen}))
+print("Platzhalter fuer schritt2_18.py")
+sys.exit(rc)
+'''
+
+STUB_S5C = r'''
+import json, sys
+from pathlib import Path
+def main():
+    a = sys.argv[1:]
+    out = Path(a[a.index("--out-dir") + 1])
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "sensitivity_hybrid_alpha.csv").write_text("alpha_hybrid\n0.6\n", encoding="utf-8")
+    (out / "stub_s5c.json").write_text(json.dumps(a))
+    return 0
+'''
+
+
+def teil_g11(w, tab):
+    import hashlib
+    b = ["--feld", "beispiel", "--kati", "/daten/kati", "--ziel", "output_t1_ziel", "--trocken"]
+    wz = str((w / "output_t1_ziel").resolve())
+    # Plan: Schalter an Schritt 2, Uebernahme aus demselben Lauf, Gewicht im Abgleich je Paar
+    r = lauf(w, tab, b)
+    ok(r.returncode == 0 and f"alles --feld beispiel --lauf <Laufkennung> --basis {wz} --sensitivitaet\n" in r.stdout,
+       "G11 Plan: Steht die Stufe sensitivitaet an, ruft Schritt 2 den Schalter --sensitivitaet mit")
+    ok(all(f"aufruf: m.uebernimm_sensitivitaet(R / 'v26' / '<Laufkennung>' / 'phase{n}' / 'sensitivitaet', "
+           f"R / 'output_phase{n}')" in r.stdout for n in (1, 2, 3)),
+       "G11 Plan: Uebernahme je Phase aus dem Lauf von Schritt 2 in den Ergebnisordner")
+    ok(r.stdout.count("step05c_cross_phase_sensitivity --phase1-dir") == 2
+       and f"--phase2-dir {wz}/prior/output_phase3 --out-dir {wz}/prior/output_paar_2_3" in r.stdout,
+       "G11 Plan: Gewicht im Abgleich je Paar benachbarter Phasen (step05c)")
+    r = lauf(w, tab, b + ["--nur", "schritt2,sensitivitaet", "--ohne-schwer"])
+    ok(r.returncode == 0 and "--sensitivitaet" not in r.stdout and "ausgelassen (--ohne-schwer)" in r.stdout
+       and "uebernimm_sensitivitaet" not in r.stdout and r.stdout.count("5c.") == 2,
+       "G11 --ohne-schwer: Schritt 2 ohne den Schalter, keine Uebernahme je Phase, das Gewicht im Abgleich bleibt")
+    r = lauf(w, tab, b + ["--nur", "ergebnis,efa"])
+    ok(r.returncode == 0 and "sensitivitaet" not in r.stdout, "G11 ohne die Stufe im Aufruf kommt sie im Plan nicht vor")
+    r = lauf(w, tab, b + ["--nur", "schritt2"])
+    ok(r.returncode == 0 and "--sensitivitaet" not in r.stdout, "G11 Schritt 2 allein laeuft ohne den Schalter")
+    # Nachrechnen in einem neuen Lauf
+    r = lauf(w, tab, b + ["--nur", "sensitivitaet", "--lauf", "T-20991231", "--sens-lauf", "T-20991231-s",
+                          "--sens-raster", "klein", "--sens-nur", "alpha,latenz"])
+    ok(r.returncode == 0 and f"alles --feld beispiel --lauf T-20991231-s --basis {wz} --satzwerte-von T-20991231 "
+       "--sensitivitaet --sens-raster klein --sens-nur alpha,latenz\n" in r.stdout
+       and "m.uebernimm_sensitivitaet(R / 'v26' / 'T-20991231-s' / 'phase2' / 'sensitivitaet'" in r.stdout
+       and "'T-20991231' / 'phase" not in r.stdout,
+       "G11 --sens-lauf: neuer Lauf von Schritt 2 mit den Satzwerten des Laufs von --lauf, Raster und Auswahl gehen "
+       "weiter, Uebernahme aus dem neuen Lauf")
+    # Haken der Gegenprobe
+    gp = w / "gegenprobe_sens.json"
+    gp.write_text(json.dumps({"sensitivitaet": {"rechner": "_r.Rechner(R / {ausgabe}, D / {daten}, {jahr_min}, {jahr_max}, {nr})"},
+                              "vorher": {"step05_sensitivity": "import _r\n"}}), encoding="utf-8")
+    r = lauf(w, tab, b + ["--nur", "schritt2,sensitivitaet", "--gegenprobe", str(gp)])
+    ok(r.returncode == 0 and "--sensitivitaet" not in r.stdout and "uebernimm_sensitivitaet" not in r.stdout
+       and "aufruf: m.analysen(_r.Rechner(R / 'output_phase3', D / 'b3.csv', 2015, 2026, 3), R / 'output_phase3')" in r.stdout
+       and r.stdout.count("vorher: import _r") == 3 and r.stdout.count("5c.") == 2,
+       "G11 Gegenprobe: dieselben Analysen mit dem Rechner der Gegenprobe, ohne Schritt 2 und ohne Uebernahme")
+    for auswahl, phasen_soll, paare_soll in (({"phasen": [2], "paare": False}, ["5.2"], 0),
+                                             ({"phasen": [], "paare": True}, [], 2)):
+        gp.write_text(json.dumps({"sensitivitaet": {"rechner": "_r.Rechner()", **auswahl}}), encoding="utf-8")
+        r = lauf(w, tab, b + ["--nur", "sensitivitaet", "--gegenprobe", str(gp)])
+        ist = [z.strip().split()[1] for z in r.stdout.splitlines() if z.startswith("  [prior] 5.")]
+        ok(r.returncode == 0 and ist == phasen_soll and r.stdout.count("  [prior] 5c.") == paare_soll,
+           f"G11 Gegenprobe verteilt Phasen und Paare auf getrennte Aufrufe ({auswahl}: {ist})")
+    for name, argv, erwartet in (
+            ("--sens-lauf zusammen mit der Stufe schritt2", ["--sens-lauf", "T-20991231-s"], "nicht zusammen"),
+            ("--sens-lauf gleich --lauf", ["--nur", "sensitivitaet", "--lauf", "T-20991231", "--sens-lauf", "T-20991231"],
+             "eigene Laufkennung"),
+            ("--sens-lauf in falscher Form", ["--nur", "sensitivitaet", "--sens-lauf", "lauf zwei"], "eigene Laufkennung"),
+            ("--sens-raster ohne die Stufe", ["--nur", "kreuz", "--sens-raster", "klein"], "nur zusammen mit der Stufe"),
+            ("unbekanntes Raster", ["--nur", "sensitivitaet", "--sens-raster", "mittel"], "voll oder klein")):
+        r = lauf(w, tab, b + argv)
+        ok(r.returncode != 0 and erwartet in (r.stdout + r.stderr), f"G11 verweigert: {name}")
+
+    # Laeufe mit Platzhaltern fuer schritt2_18.py und step05c
+    (w / "phasenschalter" / "schritt2_18.py").write_text(STUB_S18_SENS, encoding="utf-8")
+    (w / "step05c_cross_phase_sensitivity.py").write_text(STUB_S5C, encoding="utf-8")
+    for f in ("ergebnis18.py", "indikatoren.py"):
+        shutil.copy2(V26_ECHT / f, w / f)
+
+    def fl_lauf(ziel, nur, extra=None, env=None):
+        umg = {k: v for k, v in os.environ.items() if not k.startswith("V26_")}
+        umg.update({"V26_PHASENTABELLE": str(tab), "PYTHONDONTWRITEBYTECODE": "1", **(env or {})})
+        return subprocess.run([sys.executable, "-I", "-B", "phasenschalter/felder_lauf.py", "--feld", "beispiel", "--lauf",
+                               "R-20991231", "--ziel", ziel, "--nur", nur] + (extra or []), cwd=w, env=umg,
+                              capture_output=True, text=True)
+
+    def summe(p):
+        return hashlib.sha256(p.read_bytes()).hexdigest()
+
+    r = fl_lauf("output_t1_g11", "schritt2,sensitivitaet")
+    z = (w / "output_t1_g11").resolve()
+    st = json.loads((z / "stub_s18.json").read_text()) if (z / "stub_s18.json").exists() else {"aufrufe": []}
+    ok(r.returncode == 0 and st["aufrufe"] == [["alles", "--feld", "beispiel", "--lauf", "R-20991231", "--basis", str(z),
+                                                "--sensitivitaet"]] and r.stdout.rstrip().endswith("FERTIG"),
+       f"G11 Lauf: ein Aufruf von Schritt 2 mit dem Schalter ({st['aufrufe']})"[:260])
+    gleich = all((z / "prior" / f"output_phase{n}" / name).is_file()
+                 and summe(z / "prior" / f"output_phase{n}" / name)
+                 == summe(z / "prior" / "v26" / "R-20991231" / f"phase{n}" / "sensitivitaet" / name)
+                 for n in (1, 2, 3) for name in ("sensitivity_parameter_alpha.csv", "sensitivity_report.md",
+                                                 "sensitivitaet_ergebnis.json"))
+    ok(gleich and "3 Phasen" in r.stdout and r.stdout.count("2 Dateien der Sensitivitaet uebernommen") == 3,
+       "G11 Lauf: Ausgaben der Sensitivitaet je Phase mit gleicher Pruefsumme im Ergebnisordner, dazu der Bericht des Teils")
+    s5 = [json.loads((z / "prior" / o / "stub_s5c.json").read_text()) if (z / "prior" / o / "stub_s5c.json").exists() else None
+          for o in ("output_paar_1_2", "output_paar_2_3")]
+    ok(s5[0] == ["--phase1-dir", str(z / "prior" / "output_phase1"), "--phase2-dir", str(z / "prior" / "output_phase2"),
+                 "--out-dir", str(z / "prior" / "output_paar_1_2")]
+       and s5[1] is not None and s5[1][1].endswith("output_phase2") and s5[1][3].endswith("output_phase3"),
+       "G11 Lauf: step05c je Paar mit den Ergebnisordnern beider Phasen und dem Ordner des Paars")
+    herk = json.loads((z / "felder_lauf_herkunft.json").read_text(encoding="utf-8"))
+    ok([x["schritt"] for x in herk["schritte"] if x["rueckgabe"] == 0]
+       == ["[prior] 2", "[prior] 5.1", "[prior] 5.2", "[prior] 5.3", "[prior] 5c.12", "[prior] 5c.23"],
+       "G11 Lauf: Schritte in der Herkunft vermerkt")
+    # veraenderte Ausgabe einer Phase: nur diese Uebernahme scheitert
+    r = fl_lauf("output_t1_g11b", "schritt2,sensitivitaet", env={"STUB_SENS_KAPUTT": "2"})
+    zb = (w / "output_t1_g11b").resolve()
+    ok(r.returncode == 1 and "GESCHEITERT [prior] 5.2" in r.stdout and "Pruefsumme weicht vom Bericht des Teils ab" in r.stdout
+       and "FERTIG MIT GESCHEITERTEN SCHRITTEN: [prior] 5.2" in r.stdout
+       and (zb / "prior" / "output_phase3" / "sensitivity_report.md").is_file()
+       and not (zb / "prior" / "output_phase2" / "sensitivity_parameter_alpha.csv").exists(),
+       "G11 veraenderte Ausgabe: die Uebernahme dieser Phase scheitert an der Pruefsumme, die uebrigen laufen weiter")
+    # Schritt 2 lief ohne die Sensitivitaet: Hinweis auf das Nachrechnen
+    r = fl_lauf("output_t1_g11c", "schritt2")
+    r = fl_lauf("output_t1_g11c", "sensitivitaet")
+    zc = (w / "output_t1_g11c").resolve()
+    st = json.loads((zc / "stub_s18.json").read_text())
+    ok(r.returncode == 1 and len(st["aufrufe"]) == 1 and "--sensitivitaet" not in st["aufrufe"][0]
+       and r.stdout.count("--sens-lauf <neue Laufkennung>") == 3 and r.stdout.count("GESCHEITERT [prior] 5.") == 3,
+       "G11 Schritt 2 ohne Sensitivitaet abgeschlossen: Uebernahme scheitert mit dem Hinweis auf --sens-lauf, kein "
+       "zweiter Aufruf von Schritt 2")
+    # ... und das Nachrechnen in einem neuen Lauf
+    r = fl_lauf("output_t1_g11c", "sensitivitaet", ["--sens-lauf", "R-20991231-s", "--sens-raster", "klein", "--erneut"])
+    st = json.loads((zc / "stub_s18.json").read_text())
+    ok(r.returncode == 0 and st["aufrufe"][-1] == ["alles", "--feld", "beispiel", "--lauf", "R-20991231-s", "--basis", str(zc),
+                                                   "--satzwerte-von", "R-20991231", "--sensitivitaet", "--sens-raster", "klein"]
+       and (zc / "prior" / "output_phase1" / "sensitivity_report.md").read_text(encoding="utf-8").endswith("Lauf R-20991231-s\n"),
+       f"G11 --sens-lauf: neuer Lauf mit --satzwerte-von, Uebernahme aus dem neuen Lauf ({st['aufrufe'][-1]})"[:300])
+    r = fl_lauf("output_t1_g11c", "sensitivitaet", ["--sens-lauf", "R-20991231-s", "--sens-raster", "klein", "--erneut"])
+    ok(r.returncode == 0 and len(json.loads((zc / "stub_s18.json").read_text())["aufrufe"]) == 2
+       and "schon erledigt: [prior] 5" in r.stdout, "G11 --sens-lauf: der neue Lauf wird nicht ein zweites Mal aufgerufen")
+    # der neue Lauf scheitert
+    r = fl_lauf("output_t1_g11d", "sensitivitaet", ["--sens-lauf", "R-20991231-s"], env={"STUB_RC": "3"})
+    zd = (w / "output_t1_g11d").resolve()
+    ok(r.returncode == 1 and "GESCHEITERT [prior] 5:" in r.stdout and "die Uebernahme je Phase entfaellt" in r.stdout
+       and "uebernimm_sensitivitaet" not in r.stdout and (zd / "prior" / "output_paar_2_3" / "stub_s5c.json").is_file(),
+       "G11 gescheiterter neuer Lauf: keine Uebernahme, das Gewicht im Abgleich laeuft trotzdem, Rueckgabe 1")
     shutil.copy2(HIER / "schritt2_18.py", w / "phasenschalter" / "schritt2_18.py")
 
 
@@ -558,6 +737,7 @@ def main():
         teil_g8(w, tab)
         teil_g9(w, tab)
         teil_g10(w, tab)
+        teil_g11(w, tab)
     with tempfile.TemporaryDirectory(prefix="t1_alt_") as tmp:
         teil_h(Path(tmp))
     fehler = [t for b, t in ERGEBNIS if not b]

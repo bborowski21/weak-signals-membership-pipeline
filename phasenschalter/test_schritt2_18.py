@@ -22,6 +22,12 @@ mit schritt2_18.py im Modus rechnung.
       und Abgleich gegen die eingefrorenen Satzwerte (im Zugriffsprotokoll), Teil satzwerte ueber zertifiziertheit_mac.py
       mit denselben Werten wie die Probe; ein Fehler der Probe haelt die uebrigen Teile nicht auf; eigener Probelauf.
   S6  DS3 nach der Variante des Feldes: mit alpha5 andere DS3-Werte als mit prior, uebrige Fassungen gleich.
+  S7  Sensitivitaet in Schritt 2 (--sensitivitaet) und Uebernahme der Satzwerte eines abgeschlossenen Laufs
+      (--satzwerte-von), mit eigener Basis und Ordnern je Lauf: Lauf B uebernimmt die Satzwerte von Lauf A und rechnet
+      dieselben Ausgaben (bytegleich), dazu die gewaehlten Analysen; der Bericht des Teils nennt Auswahl, Raster,
+      Selbsttest des Rechners, Vergleich mit Lauf A und Pruefsummen; plan zeigt den Teil; die Uebernahme in einen
+      Ergebnisordner (ergebnis18.uebernimm_sensitivitaet) prueft die Pruefsummen und erkennt eine veraenderte Datei.
+      Verweigert: Satzwerte eines unbekannten oder offenen Laufs, ein unbekanntes Raster.
 
 Aufruf (im Pipelineordner, braucht numpy, pandas, scipy, scikit-learn):
   python3 -I -B phasenschalter/test_schritt2_18.py --skripte <V2.6-Skripte> [--protokoll D]
@@ -159,9 +165,10 @@ def baue_baum(w, skripte):
             shutil.copy2(f, w / "v26_entwicklung" / f.name)
     shutil.copy2(V26_ECHT / "v26_entwicklung" / "phase.py", w / "v26_entwicklung" / "phase.py")
     (w / "phasenschalter").mkdir()
-    for f in ("phasen.py", "phasen.json", "schritt2_18.py", "t2_schritt2.py", "wiedergabe.py", "felder_lauf.py"):
+    for f in ("phasen.py", "phasen.json", "schritt2_18.py", "t2_schritt2.py", "wiedergabe.py", "felder_lauf.py",
+              "rechner18.py"):
         shutil.copy2(HIER / f, w / "phasenschalter" / f)
-    for f in ("config.py", "step02_indicators.py"):
+    for f in ("config.py", "step02_indicators.py", "step05_sensitivity.py", "step01c_tem_robustness.py"):
         shutil.copy2(V26_ECHT / f, w / f)
     tab = json.loads((HIER / "phasen.json").read_text(encoding="utf-8"))
     f5 = json.loads(json.dumps(FELD_JSON))
@@ -515,6 +522,102 @@ def teil_s6(w):
        f"S6 DS3 nach der Variante: alpha5 rechnet andere DS3-Werte, alle uebrigen Fassungen gleich ({andere})")
 
 
+S7_DATEIEN = {"sensitivity_parameter_alpha.csv", "sensitivity_fields.csv", "sensitivity_latency.csv",
+              "sensitivity_growth_rightedge.csv", "growth_rate_comparison.csv", "wp1_membership_stability.csv",
+              "sensitivity_report.md"}
+
+
+def uebernahme_ergebnis(quelle, ziel):
+    """ergebnis18.uebernimm_sensitivitaet aus dem Pipelineordner, als eigener Prozess."""
+    prog = ("import sys\nsys.path.insert(0, %r)\nimport ergebnis18 as e\nsys.exit(e.uebernimm_sensitivitaet(%r, %r))\n"
+            % (str(V26_ECHT), str(quelle), str(ziel)))
+    return subprocess.run([sys.executable, "-I", "-B", "-c", prog], cwd=V26_ECHT, capture_output=True, text=True)
+
+
+def teil_s7(w):
+    """Lauf A rechnet mit den eingefrorenen Satzwerten, Lauf B uebernimmt sie von A und rechnet die Sensitivitaet mit.
+    Eigene Basis (Kopie der Eingaben), damit die Ausgaben je Lauf unter <Basis>/prior/v26/<Lauf> liegen."""
+    import hashlib
+    basis = w / "output_s7_basis"
+    for ph in FELD_JSON["phasen"]:
+        (basis / "prior" / ph["ausgabe"]).mkdir(parents=True, exist_ok=True)
+        shutil.copy2(w / "output_s18" / ph["daten_roh"], basis / ph["daten_roh"])
+        for f in ("model_results.pkl", "indicators_16.csv", "signal_memberships.csv"):
+            shutil.copy2(w / "output_s18" / "prior" / ph["ausgabe"] / f, basis / "prior" / ph["ausgabe"] / f)
+    A, B = "R-20991231-S7A", "R-20991231-S7B"
+    g = ["--feld", "s18", "--basis", "output_s7_basis"]
+    nur = "alpha,felder,latenz,rechtsrand"
+    r = s18(w, ["alles", "--lauf", A, "--satzwerte-eingefroren"] + g)
+    if not ok(r.returncode == 0, "S7 Lauf A mit eigener Basis und Ordner je Lauf durchgelaufen"
+              + ("" if r.returncode == 0 else f" ({(r.stdout + r.stderr)[-600:]})")):
+        return
+    r = s18(w, ["alles", "--lauf", B, "--satzwerte-von", A, "--sensitivitaet", "--sens-nur", nur] + g)
+    if not ok(r.returncode == 0, "S7 Lauf B mit den Satzwerten von A und der Sensitivitaet durchgelaufen"
+              + ("" if r.returncode == 0 else f" ({(r.stdout + r.stderr)[-900:]})")):
+        return
+    WA, WB = basis / "prior" / "v26" / A, basis / "prior" / "v26" / B
+    for ph in FELD_JSON["phasen"]:
+        nr = ph["nr"]
+        pa, pb = WA / f"phase{nr}", WB / f"phase{nr}"
+        gleich = [f for f in ("indicators_18.csv", "signal_memberships.csv", "zugehoerigkeiten.csv",
+                              "multiversum_varianten.csv") if (pa / f).read_bytes() == (pb / f).read_bytes()]
+        satz = all((pa / "zertifiziertheit" / d).read_bytes() == (pb / "zertifiziertheit" / d).read_bytes()
+                   for d in ("werte.npy", "saetze_meta.npz"))
+        ueb = json.loads((pb / "zertifiziertheit" / "uebernommen.json").read_text(encoding="utf-8"))
+        ok(len(gleich) == 4 and satz and ueb.get("lauf") == A,
+           f"S7 Phase {nr}: Lauf B uebernimmt die Satzwerte von A ({ueb.get('lauf')}) und rechnet dieselben Ausgaben "
+           f"(bytegleich: {len(gleich)} von 4)")
+        out = pb / "sensitivitaet"
+        dateien = {p.name for p in out.iterdir()} if out.is_dir() else set()
+        f_ber = out / "sensitivitaet_ergebnis.json"
+        ber = json.loads(f_ber.read_text(encoding="utf-8")) if f_ber.exists() else {}
+        summen = all(hashlib.sha256((out / n).read_bytes()).hexdigest()[:16] == s for n, s in (ber.get("dateien") or {}).items())
+        ok(dateien == S7_DATEIEN | {"sensitivitaet_ergebnis.json"} and set(ber.get("dateien") or {}) == S7_DATEIEN and summen
+           and ber.get("analysen") == ["fields", "growth_rightedge", "latency", "parameter_alpha"]
+           and ber.get("auswahl") == nur.split(",") and ber.get("raster") == "voll" and ber.get("lauf") == B,
+           f"S7 Phase {nr}: Sensitivitaet mit den gewaehlten Analysen; Bericht mit Auswahl, Raster und Pruefsummen "
+           f"({sorted(dateien ^ (S7_DATEIEN | {'sensitivitaet_ergebnis.json'}))})")
+        st, fr = ber.get("selbsttest") or {}, ber.get("frueherer_lauf") or {}
+        ok(st.get("bestanden") and st.get("indikatoren_bitgleich") and st.get("zugehoerigkeiten_bitgleich")
+           and fr.get("lauf") == A and all((fr.get(n) or {}).get("bytegleich")
+                                           for n in ("indicators_18.csv", "signal_memberships.csv")),
+           f"S7 Phase {nr}: Selbsttest des Rechners bitgleich, Vergleich mit Lauf A bytegleich")
+        kf, zf = zellen(out / "sensitivity_fields.csv")
+        zeile = {z[kf.index("indicator")]: dict(zip(kf, z)) for z in zf}
+        kl, zl = zellen(out / "sensitivity_latency.csv")
+        ok("Research Areas" in zeile.get("EO2", {}).get("note", "") and zeile.get("IP3", {}).get("spearman_rho", "") != ""
+           and zeile.get("IP3", {}).get("n_topics") == "6" and zl[0][kl.index("affected_indicators")] == "DI4, IP2",
+           f"S7 Phase {nr}: Datenfelder (EO2 ohne Research Areas mit Vermerk, IP3 gerechnet), Latenz mit DI4 und IP2")
+        ziel = w / "output_s7_ergebnis" / f"output_phase{nr}"
+        r = uebernahme_ergebnis(out, ziel)
+        kopiert = {p.name for p in ziel.iterdir()} if ziel.is_dir() else set()
+        ok(r.returncode == 0 and kopiert == S7_DATEIEN | {"sensitivitaet_ergebnis.json"}
+           and all((ziel / n).read_bytes() == (out / n).read_bytes() for n in kopiert),
+           f"S7 Phase {nr}: Uebernahme in den Ergebnisordner mit ergebnis18 ({(r.stdout + r.stderr).strip()[-200:]})")
+    # Eine veraenderte Datei faellt bei der Uebernahme auf
+    kaputt = w / "output_s7_kaputt"
+    shutil.copytree(WB / "phase1" / "sensitivitaet", kaputt)
+    with open(kaputt / "sensitivity_latency.csv", "a", encoding="utf-8") as f:
+        f.write("\n")
+    r = uebernahme_ergebnis(kaputt, w / "output_s7_ergebnis_kaputt")
+    ok(r.returncode != 0 and "Pruefsumme weicht" in (r.stdout + r.stderr),
+       f"S7 Uebernahme erkennt eine veraenderte Datei ({(r.stdout + r.stderr).strip()[-160:]})")
+    r = s18(w, ["plan", "--lauf", B, "--satzwerte-von", A, "--sensitivitaet", "--sens-nur", nur] + g)
+    ok(r.returncode == 0 and sum(1 for z in r.stdout.splitlines() if z.split()[:2] == ["fertig", "sensitivitaet"]) == 2,
+       "S7 plan zeigt den Teil sensitivitaet in beiden Phasen als fertig")
+    r = s18(w, ["alles", "--lauf", "R-20991231-S7E", "--satzwerte-eingefroren", "--phase", "1"] + g)
+    offen = r.returncode == 0 and "bleibt offen" in r.stdout
+    for name, argv, wort in (
+            ("unbekannter Lauf", ["alles", "--lauf", "R-20991231-S7C", "--satzwerte-von", "R-20991231-NIX"] + g, "nicht gefunden"),
+            ("offener Lauf", ["alles", "--lauf", "R-20991231-S7F", "--satzwerte-von", "R-20991231-S7E"] + g,
+             "nicht abgeschlossen"),
+            ("Raster, das es nicht gibt", ["alles", "--lauf", "R-20991231-S7D", "--satzwerte-von", A, "--sensitivitaet",
+                                           "--sens-raster", "gross"] + g, "--sens-raster")):
+        r = s18(w, argv)
+        ok(r.returncode != 0 and wort in (r.stdout + r.stderr) and (offen or name != "offener Lauf"),
+           f"S7 Abbruch: {name} ({(r.stdout + r.stderr).strip()[-140:]})")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--skripte", required=True, help="Ordner mit den V2.6-Skripten (v26_entwicklung, phase.py wird ersetzt)")
@@ -542,6 +645,7 @@ def main():
             teil_s4(w, erster, zweiter, nach_erstem)
             teil_s5(w)
             teil_s6(w)
+            teil_s7(w)
     fehler = [t for b, t in ERGEBNIS if not b]
     zeilen = [f"T1 Schritt 2 mit 18 Fassungen: {len(ERGEBNIS)} Pruefungen, {len(fehler)} Fehler"]
     zeilen += [("ok     " if b else "FEHLER ") + t for b, t in ERGEBNIS]
