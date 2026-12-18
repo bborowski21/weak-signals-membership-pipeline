@@ -13,6 +13,10 @@ die Dateien aus Schritt 1 liegen. Diese Stufe schreibt dorthin:
 
 Geprueft wird dabei: Jeder vorhandene Rohwert einer Fassung steht unveraendert in der Matrix, jeder fehlende ist als
 ersetzt vermerkt, und die geschriebene Matrix liest sich bitgleich wieder ein.
+
+Stufe sensitivitaet: uebernimm_sensitivitaet legt die Ausgaben der Sensitivitaet einer Phase (Teil sensitivitaet von
+schritt2_18.py, <Laufkennung>/phase<N>/sensitivitaet/) in denselben Ergebnisordner. Kopiert werden genau die Dateien,
+die der Bericht des Teils nennt (sensitivitaet_ergebnis.json), jede gegen die dort vermerkte Pruefsumme.
 """
 import hashlib
 import json
@@ -66,4 +70,36 @@ def uebernimm(quelle, ziel) -> int:
              "topics": int(len(x)), "plaetze": int(x.shape[1]), "ersetzte_werte": ersetzt, "kopien": kopiert}
     (ziel / "ergebnis_herkunft.json").write_text(json.dumps(beleg, ensure_ascii=False, indent=1), encoding="utf-8")
     print(f"  {ziel.name}: {len(x)} Topics mal {x.shape[1]} Plaetze, {ersetzt} ersetzte Werte, {len(kopiert)} Kopien")
+    return 0
+
+
+SENS_BERICHT = "sensitivitaet_ergebnis.json"
+
+
+def uebernimm_sensitivitaet(quelle, ziel) -> int:
+    """Ausgaben der Sensitivitaet einer Phase in den Ergebnisordner: die Dateien aus dem Bericht des Teils, jede Quelle
+    und jede Kopie gegen die dort vermerkte Pruefsumme, dazu der Bericht selbst."""
+    quelle, ziel = Path(quelle), Path(ziel)
+    f = quelle / SENS_BERICHT
+    if not f.is_file():
+        raise SystemExit(f"Sensitivitaet fehlt in {quelle}: Schritt 2 lief ohne sie. In einem neuen Lauf nachrechnen "
+                         "(felder_lauf.py --nur sensitivitaet --sens-lauf <neue Laufkennung>)")
+    bericht = json.loads(f.read_text(encoding="utf-8"))
+    dateien = bericht.get("dateien") or {}
+    if not dateien:
+        raise SystemExit(f"Der Bericht der Sensitivitaet nennt keine Dateien: {f}")
+    ziel.mkdir(parents=True, exist_ok=True)
+    for name, soll in sorted(dateien.items()):
+        if Path(name).name != name or not (quelle / name).is_file():
+            raise SystemExit(f"Datei der Sensitivitaet fehlt: {name}")
+        if _sha(quelle / name)[:16] != soll:
+            raise SystemExit(f"{name}: Pruefsumme weicht vom Bericht des Teils ab")
+        shutil.copy2(quelle / name, ziel / name)
+        if _sha(ziel / name)[:16] != soll:
+            raise SystemExit(f"Kopie weicht ab: {name}")
+    shutil.copy2(f, ziel / SENS_BERICHT)
+    if _sha(f) != _sha(ziel / SENS_BERICHT):
+        raise SystemExit(f"Kopie weicht ab: {SENS_BERICHT}")
+    print(f"  {ziel.name}: {len(dateien)} Dateien der Sensitivitaet uebernommen (Lauf {bericht.get('lauf')}, Raster "
+          f"{bericht.get('raster')}, Analysen: {', '.join(bericht.get('analysen') or [])})")
     return 0

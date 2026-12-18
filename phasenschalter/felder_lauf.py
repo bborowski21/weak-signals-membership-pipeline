@@ -27,6 +27,13 @@ Stufen der Auswertung (Pipeline V2.7, Umstellung der Schritte ab 3 auf die 18 Pl
                Paar (step04b)
   robustheit   einmal je Feld ueber alle Phasen: Perturbation (R.1), Nullmodelle (R.2), Klassenanteile unter den
                Nullmodellen (R.3), Standardisierungsvarianten (R.4); Zugehoerigkeiten mit schicht18.py
+  sensitivitaet  je Phase: Ausgaben der Sensitivitaet mit den 18 Fassungen in den Ergebnisordner (ergebnis18.py). Gerechnet
+               wird sie im Lauf von Schritt 2 (schritt2_18.py --sensitivitaet): Steht diese Stufe an, ruft die Stufe
+               schritt2 den Schalter mit. Ist Schritt 2 schon ohne sie abgeschlossen, rechnet --sens-lauf <neue
+               Laufkennung> sie in einem neuen Lauf nach, der die Satzwerte des Laufs von --lauf uebernimmt
+               (--satzwerte-von). Dazu je Paar benachbarter Phasen das Gewicht im Abgleich (step05c). --ohne-schwer
+               laesst den Teil je Phase aus. --sens-raster klein und --sens-nur <Analysen> gehen an Schritt 2 weiter
+               (Proben)
   manuskript   je Paar benachbarter Phasen: Abbildungen des Manuskripts (paper_figures_rp.py) in figures_rp...;
                braucht die Stufen efa, kreuz und robustheit
   supplement   einmal je Feld ueber alle Phasen: Datendateien des Supplements (build_supplement.py) in supplement_rp
@@ -37,8 +44,7 @@ und ergaenzt je Modul Zeilen vor dem Aufruf. So rechnet der umgestellte Code noc
 v2.5.2 auf den Eingaben des berichteten Laufs (Publikation/Analysen/Pipeline_V2.7/gegenprobe.py).
 --erneut rechnet die mit --nur genannten Stufen der Auswertung noch einmal, auch wenn sie schon erledigt sind (etwa nach
 einer Aenderung an den Abbildungen); die Dateien dieser Stufen werden ueberschrieben.
-Die uebrigen Schritte (Sensitivitaet, Nullmodelle, Perturbation, Phasengrenze, Abbildungen und Tabellen des Manuskripts)
-folgen in weiteren Etappen.
+Die uebrigen Schritte (Stabilitaet gegenueber der Phasengrenze, Tabellen des Manuskripts) folgen in weiteren Etappen.
 
 Jeder Lesezugriff auf Eingaben (KATI-Exporte, Phasendateien; beim Vergleich die Dateien des berichteten Laufs) steht
 vorher mit Laufkennung (--lauf) und Feld im Zugriffsprotokoll der explorativen Auswertungen
@@ -51,6 +57,7 @@ so rechnet die Wiedergabe in einen neuen Ordner; der Vergleich mit dem berichtet
 Aufruf (Pipeline-Umgebung, im Pipelineordner):
   python3 -I -B phasenschalter/felder_lauf.py --feld <Feld> --lauf <Laufkennung> --kati <KATI-Ordner> [--ziel <Ordner>]
           [--nur daten,einheiten,saat,schritt2] [--ohne-schwer] [--trocken]
+          [--sens-lauf <neue Laufkennung>] [--sens-raster klein] [--sens-nur <Analysen>]
   python3 -I -B phasenschalter/felder_lauf.py --feld quantum_bisher --lauf <Laufkennung> --ziel <Ordner> --vergleich
           [--gegen <Ordner von alter_lauf.py>]
           Datenausgaben (CSV, JSON, TXT) des Ziels gegen den berichteten Lauf (output_neulauf_v2.5) und, mit --gegen,
@@ -76,7 +83,8 @@ import phasen  # noqa: E402
 
 VARIANTEN = {"alpha5": "symmetric", "prior": "phase_share"}
 STUFEN = ("daten", "einheiten", "saat", "schritt2", "ergebnis", "efa", "validierung", "abbildungen", "kreuz",
-          "robustheit", "manuskript", "supplement")
+          "robustheit", "sensitivitaet", "manuskript", "supplement")
+LAUF_MUSTER = r"[A-Z]+-\d{8}(-[A-Za-z0-9]+)?"
 SAAT_PHASE = ["model_results.pkl", "tem_metrics.csv", "topic_proportions_yearly.csv", "topic_keywords.csv",
               "topic_assignments.csv", "reference_overlap_p{nr}.csv", "topic_quality_per_topic.csv",
               "topic_quality_summary.json"]
@@ -177,7 +185,7 @@ class Ctx:
         self.kati = Path(a.kati).expanduser().resolve() if a.kati else None
         self.trocken = a.trocken
         self.lauf = (a.lauf or "").strip()
-        if not self.trocken and not re.fullmatch(r"[A-Z]+-\d{8}(-[A-Za-z0-9]+)?", self.lauf):
+        if not self.trocken and not re.fullmatch(LAUF_MUSTER, self.lauf):
             raise Abbruch("--lauf <Laufkennung> angeben (wie im V2.6-Protokoll, etwa W-20261204)")
         self.ohne_schwer = a.ohne_schwer
         self.erneut = bool(getattr(a, "erneut", False))
@@ -193,6 +201,19 @@ class Ctx:
             raise Abbruch("--erneut gilt nur zusammen mit --nur und nur fuer die Stufen der Auswertung ab ergebnis")
         if self.F.variante not in VARIANTEN:
             raise Abbruch(f"Variante {self.F.variante} unbekannt; moeglich: {', '.join(VARIANTEN)}")
+        # Stufe sensitivitaet: eigener Lauf zum Nachrechnen, Raster und Auswahl fuer Proben
+        self.sens_lauf = (getattr(a, "sens_lauf", None) or "").strip() or None
+        self.sens_raster = getattr(a, "sens_raster", None) or None
+        self.sens_nur = (getattr(a, "sens_nur", None) or "").strip() or None
+        if (self.sens_lauf or self.sens_raster or self.sens_nur) and "sensitivitaet" not in self.nur:
+            raise Abbruch("--sens-lauf, --sens-raster und --sens-nur gelten nur zusammen mit der Stufe sensitivitaet")
+        if self.sens_lauf and (not re.fullmatch(LAUF_MUSTER, self.sens_lauf) or self.sens_lauf == self.lauf):
+            raise Abbruch("--sens-lauf braucht eine eigene Laufkennung (wie --lauf, aber eine andere)")
+        if self.sens_lauf and "schritt2" in self.nur:
+            raise Abbruch("--sens-lauf rechnet die Sensitivitaet zu einem abgeschlossenen Schritt 2 nach; die Stufe "
+                          "schritt2 dann nicht zusammen damit aufrufen")
+        if self.sens_raster not in (None, "voll", "klein"):
+            raise Abbruch("--sens-raster ist voll oder klein")
         self.pruefe_ziel()
         self.D, self.E, self.R = self.ziel, self.ziel / "einheiten", self.ziel / self.F.variante
         self.logs = self.ziel / "logs"
@@ -272,6 +293,8 @@ def schritt(ctx, sid, titel, sp):
     ctx.log(f"\n{'=' * 78}\n  {sid}  {titel}\n{'=' * 78}\n  {sp['modul']} {' '.join(sp['argv'][1:])}")
     if sp["vorher"].strip():
         ctx.log("  vorher: " + sp["vorher"].strip().replace("\n", "; ")[:600])
+    if sp["aufruf"] != "m.main()":
+        ctx.log("  aufruf: " + sp["aufruf"][:600])
     if ctx.trocken:
         return
     if not ctx.erneut and any(x["schritt"] == sid and x["rueckgabe"] == 0 for x in ctx.herkunft["schritte"]):
@@ -404,15 +427,27 @@ def stufe_saat(ctx):
     ctx.speichern()
 
 
+def sens_schalter(ctx):
+    """Die Schalter, mit denen schritt2_18.py die Sensitivitaet als weiteren Teil je Phase rechnet."""
+    return (["--sensitivitaet"] + (["--sens-raster", ctx.sens_raster] if ctx.sens_raster else [])
+            + (["--sens-nur", ctx.sens_nur] if ctx.sens_nur else []))
+
+
 def stufe_schritt2(ctx):
     """Schritt 2 mit den 18 Fassungen fuer alle Phasen: schritt2_18.py alles (eigener Lauf des Phasenschalters im Modus
-    rechnung mit derselben Laufkennung; die Lesezugriffe protokolliert phase.py)."""
+    rechnung mit derselben Laufkennung; die Lesezugriffe protokolliert phase.py). Steht in diesem Aufruf auch die Stufe
+    sensitivitaet an, rechnet derselbe Lauf die Sensitivitaet mit (ausser mit --ohne-schwer und in der Gegenprobe)."""
     F = ctx.F
     argv = [str(HIER / "schritt2_18.py"), "alles", "--feld", F.name, "--lauf", ctx.lauf or "<Laufkennung>",
             "--basis", str(ctx.ziel)]
-    sid = f"[{F.variante}] 2"
-    ctx.log(f"\n{'=' * 78}\n  {sid}  Schritt 2 mit den 18 Fassungen von V2.6, alle Phasen\n{'=' * 78}\n  "
-            + " ".join(argv[1:]))
+    if "sensitivitaet" in ctx.nur and not ctx.ohne_schwer and not ctx.gegenprobe.get("sensitivitaet"):
+        argv += sens_schalter(ctx)
+    rufe_schritt2(ctx, f"[{F.variante}] 2", "Schritt 2 mit den 18 Fassungen von V2.6, alle Phasen", argv)
+
+
+def rufe_schritt2(ctx, sid, titel, argv):
+    """Ein Aufruf von schritt2_18.py als eigener Prozess, in der Herkunft vermerkt; scheitert er, bricht der Treiber ab."""
+    ctx.log(f"\n{'=' * 78}\n  {sid}  {titel}\n{'=' * 78}\n  " + " ".join(argv[1:]))
     if ctx.trocken:
         return
     if any(x["schritt"] == sid and x["rueckgabe"] == 0 for x in ctx.herkunft["schritte"]):
@@ -426,7 +461,7 @@ def stufe_schritt2(ctx):
     for zeile in proc.stdout:
         ctx.log("    " + zeile.rstrip("\n"))
     rc = proc.wait()
-    ctx.herkunft["schritte"].append({"schritt": sid, "titel": "Schritt 2 mit den 18 Fassungen von V2.6",
+    ctx.herkunft["schritte"].append({"schritt": sid, "titel": titel,
                                      "modul": "phasenschalter/schritt2_18.py", "argv": argv[1:], "ende": jetzt(),
                                      "sekunden": round(time.time() - t0, 1), "rueckgabe": rc})
     ctx.speichern()
@@ -512,6 +547,50 @@ def stufe_robustheit(ctx):
                                                   "--phasen", nummern]))
     versuche(ctx, f"[{v}] R.4", "Standardisierungsvarianten",
              spec(ctx, "standardisation_variants", ["--root", ctx.R, "--code", V26, "--phasen", nummern]))
+
+
+def stufe_sensitivitaet(ctx):
+    """Sensitivitaet mit den 18 Fassungen (Bauplan Sensitivitaet vom 17.12.2026). Je Phase liegen die Ausgaben im Lauf
+    von Schritt 2 unter phase<N>/sensitivitaet/; diese Stufe legt sie in den Ergebnisordner der Phase. Mit --sens-lauf
+    rechnet zuerst ein neuer Lauf von Schritt 2 sie nach (Satzwerte aus dem Lauf von --lauf). Je Paar benachbarter
+    Phasen kommt das Gewicht im Abgleich dazu (step05c, haengt nicht an den Indikatoren)."""
+    F = ctx.F
+    v = F.variante
+    gp = ctx.gegenprobe.get("sensitivitaet")
+    if gp:
+        # Nur fuer die Gegenprobe der Umstellung: dieselben Analysen mit dem Rechner, den die Gegenprobe stellt
+        # (Datenweg und Funktionen von v2.5.2), ohne Schritt 2 und ohne Phasenschalter. Die Gegenprobe kann die Phasen
+        # (phasen) und das Gewicht im Abgleich (paare) auf getrennte Aufrufe verteilen.
+        for ph in F.phasen:
+            if gp.get("phasen") is not None and ph.nr not in gp["phasen"]:
+                continue
+            rechner = gp["rechner"].format(nr=ph.nr, ausgabe=repr(ph.ausgabe), daten=repr(ph.daten_roh),
+                                           jahr_min=ph.jahr_min, jahr_max=ph.jahr_max)
+            versuche(ctx, f"[{v}] 5.{ph.nr}", f"Sensitivitaet mit dem Rechner der Gegenprobe, {ph.label}",
+                     spec(ctx, "step05_sensitivity", [], aufruf=f"m.analysen({rechner}, R / {ph.ausgabe!r})"))
+    elif ctx.ohne_schwer:
+        ctx.log(f"\n[{v}] Sensitivitaet je Phase ausgelassen (--ohne-schwer)")
+    else:
+        lauf, bereit = ctx.sens_lauf or ctx.lauf or "<Laufkennung>", True
+        if ctx.sens_lauf:
+            argv = ([str(HIER / "schritt2_18.py"), "alles", "--feld", F.name, "--lauf", ctx.sens_lauf, "--basis",
+                     str(ctx.ziel), "--satzwerte-von", ctx.lauf or "<Laufkennung>"] + sens_schalter(ctx))
+            try:
+                rufe_schritt2(ctx, f"[{v}] 5", f"Sensitivitaet mit den 18 Fassungen: neuer Lauf {ctx.sens_lauf} von "
+                              f"Schritt 2 mit den Satzwerten des Laufs {ctx.lauf or '<Laufkennung>'}", argv)
+            except Abbruch as ex:
+                bereit = False
+                ctx.fehlgeschlagen.append(f"[{v}] 5")
+                ctx.log(f"  GESCHEITERT [{v}] 5: {ex}; die Uebernahme je Phase entfaellt")
+        for ph in (F.phasen if bereit else []):
+            quelle = f"R / 'v26' / {lauf!r} / {ph.p!r} / 'sensitivitaet'"
+            versuche(ctx, f"[{v}] 5.{ph.nr}", f"Sensitivitaet in den Ergebnisordner, {ph.label}",
+                     spec(ctx, "ergebnis18", [], aufruf=f"m.uebernimm_sensitivitaet({quelle}, R / {ph.ausgabe!r})"))
+    for q in (F.paare if not gp or gp.get("paare", True) else []):
+        a, b = F.phase(q.von), F.phase(q.nach)
+        versuche(ctx, f"[{v}] 5c.{q.von}{q.nach}", f"Gewicht im Abgleich zwischen Phase {q.von} und {q.nach} (step05c)",
+                 spec(ctx, "step05c_cross_phase_sensitivity",
+                      ["--phase1-dir", ctx.R / a.ausgabe, "--phase2-dir", ctx.R / b.ausgabe, "--out-dir", ctx.R / q.ausgabe]))
 
 
 def abbildungsordner(q):
@@ -677,6 +756,10 @@ def main():
     ap.add_argument("--gegen", default=None)
     ap.add_argument("--gegenprobe", default=None)
     ap.add_argument("--erneut", action="store_true")
+    ap.add_argument("--sens-lauf", default=None, help="eigene Laufkennung, um die Sensitivitaet zu einem abgeschlossenen "
+                                                     "Schritt 2 nachzurechnen")
+    ap.add_argument("--sens-raster", default=None, help="klein: je Parameter ein Wert (Probe)")
+    ap.add_argument("--sens-nur", default=None, help="kommagetrennte Analysen der Sensitivitaet (Standard: alle)")
     a = ap.parse_args()
     ctx = Ctx(a)
     if a.vergleich:
@@ -695,7 +778,8 @@ def main():
             {"daten": stufe_daten, "einheiten": stufe_einheiten, "saat": stufe_saat, "schritt2": stufe_schritt2,
              "ergebnis": stufe_ergebnis, "efa": stufe_efa, "validierung": stufe_validierung,
              "abbildungen": stufe_abbildungen, "kreuz": stufe_kreuz, "robustheit": stufe_robustheit,
-             "manuskript": stufe_manuskript, "supplement": stufe_supplement}[s](ctx)
+             "sensitivitaet": stufe_sensitivitaet, "manuskript": stufe_manuskript,
+             "supplement": stufe_supplement}[s](ctx)
     ctx.speichern()
     if ctx.fehlgeschlagen:
         ctx.log("FERTIG MIT GESCHEITERTEN SCHRITTEN: " + ", ".join(ctx.fehlgeschlagen))
