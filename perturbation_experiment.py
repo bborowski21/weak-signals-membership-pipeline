@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
-"""Perturbationsexperiment (Option A): Stabilität der Memberships gegenüber Rauschen auf den 16 Indikatoren.
+"""Perturbationsexperiment (Option A): Stabilität der Memberships gegenüber Rauschen auf den Indikatoren
+(ab Pipeline V2.7 die 18 Plätze aus config).
 
 Frage: Wie oft kippt die kategoriale Zuordnung (Argmax der vier Memberships), wenn die Indikatoren
 mit kleinem Rauschen versehen werden, und wie stark verschieben sich dabei die Membership-Werte selbst?
@@ -8,16 +9,17 @@ Design
   Rauschen  : je Indikator j additiv normalverteilt, Standardabweichung s * SD_j (SD über die Topics der Phase),
               Stufen s in NOISE_LEVELS; Rauschen unabhängig je Topic, Indikator und Replikat.
   Replikate : R = 1000 je Stufe und Phase, Seed 20260903.
-  Rechnung  : Dimensionsscores und Memberships mit dem Original-Code der Pipeline
-              (step02_indicators.compute_dimension_scores, step02_memberships.compute_memberships),
-              d. h. StandardScaler auf den gestörten Indikatoren, robust-z auf Dimensionsebene, Sigmoid k = 1,0, λ = 0,5.
+  Rechnung  : Zugehörigkeiten mit der Schicht von V2.6 (schicht18.memberships): klassisches z je Platz auf den
+              gestörten Werten, robust-z auf Dimensionsebene, Sigmoid k = 1,0, λ = 0,5. Die Menge der gültigen Plätze
+              wird an der unveränderten Matrix der Phase bestimmt und gilt für alle Replikate (wie in V2.6).
   Kennzahlen: Kipprate des Argmax (gesamt, je Margin-Klasse der Baseline: Δ < 0,05; 0,05 bis 0,10; ≥ 0,10, und je
               Baseline-Klasse), Übergangsmatrix Baseline-Klasse -> gestörte Klasse, Kippwahrscheinlichkeit und häufigste
               Ausweichklasse je Topic, mittlere absolute Membership-Verschiebung, Spearman je Membership.
 
 Aufruf (im Pipeline-Ordner, nach run_all_phases):  python3 perturbation_experiment.py [--root PFAD] [--reps 1000]
          --code PFAD  falls die step02-Module nicht im --root liegen;  --figures-only  rendert nur die Abbildungen neu.
-Liest  : output_phase{1,2}/indicators_16.csv, signal_memberships.csv (Baseline wird gegen die Datei geprüft)
+         --phasen 1,2,3  Nummern der Phasen (Standard 1,2); gelesen und geschrieben wird je Phase in output_phase<N>/.
+Liest  : output_phase<N>/indicators_18.csv (config.INDICATOR_FILE), signal_memberships.csv (Baseline wird gegen die Datei geprüft)
 Schreibt: output_phase{1,2}/perturbation_summary.csv, perturbation_topics.csv, perturbation_transitions.csv;
           perturbation_summary_both_phases.csv; figures_paper/perturbation_*.png/.pdf
 Laufzeit: rund 4 Minuten für 1000 Replikate (beide Phasen). Keine Rohdaten (WoS/KATI) beteiligt; nur abgeleitete Indikatorwerte.
@@ -28,7 +30,7 @@ import numpy as np, pandas as pd
 
 NOISE_LEVELS = [0.02, 0.05, 0.10, 0.20]
 MEMB = ["m_ws", "m_trend", "m_ec", "m_latent"]
-LABEL = {"m_ws": "Weak signal", "m_trend": "Trend", "m_ec": "Emerging topic", "m_latent": "Latent"}
+LABEL = {"m_ws": "Weak Signal", "m_trend": "Trend", "m_ec": "Emergent", "m_latent": "Complement"}
 
 
 def margin_class(m):
@@ -36,13 +38,14 @@ def margin_class(m):
 
 
 def run_phase(root: Path, phase: int, reps: int, seed: int):
-    from step02_indicators import compute_dimension_scores
-    from step02_memberships import compute_memberships
+    import indikatoren
+    import schicht18
     from scipy.stats import spearmanr
     out_dir = root / f"output_phase{phase}"
-    ind = pd.read_csv(out_dir / "indicators_16.csv", index_col=0)
+    ind = indikatoren.lade(out_dir)
     base_ref = pd.read_csv(out_dir / "signal_memberships.csv", index_col=0)
-    base = compute_memberships(ind, compute_dimension_scores(ind))
+    gueltig = schicht18.gueltige(ind)                 # gueltige Plaetze der Phase, gelten fuer alle Replikate
+    base = schicht18.memberships(ind, gueltig)
     assert (base[MEMB].values - base_ref.loc[base.index, MEMB].values).__abs__().max() < 1e-6, "Baseline weicht ab"
     base_arg = base[MEMB].values.argmax(axis=1)
     base_margin = base["margin"].values
@@ -64,7 +67,7 @@ def run_phase(root: Path, phase: int, reps: int, seed: int):
             pert = pd.DataFrame(ind.values + noise, index=ind.index, columns=ind.columns)
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore")
-                memb = compute_memberships(pert, compute_dimension_scores(pert))
+                memb = schicht18.memberships(pert, gueltig)
             arg = memb[MEMB].values.argmax(axis=1)
             flips[r] = arg != base_arg
             absdiff[r] = np.abs(memb[MEMB].values - base[MEMB].values).mean(axis=1)
@@ -121,7 +124,9 @@ def make_figures(root: Path, results: dict):
     plt.rcParams.update({"font.family": "DejaVu Sans", "font.size": 9, "axes.spines.top": False, "axes.spines.right": False,
                          "axes.edgecolor": "#8a97a5", "axes.labelcolor": "#16202b", "xtick.color": "#5b6a7a", "ytick.color": "#5b6a7a"})
     # Abbildung 1: Kippwahrscheinlichkeit je Topic gegen Baseline-Margin, zwei Phasen
-    fig, axes = plt.subplots(1, 2, figsize=(7.2, 3.1), sharey=True)
+    n_ph = len(results)                                # je Phase ein Feld; zwei Phasen wie bisher 7,2 Zoll breit
+    fig, axes = plt.subplots(1, n_ph, figsize=(3.6 * n_ph, 3.1), sharey=True, squeeze=False)
+    axes = axes[0]
     xmax = max(pt["baseline_margin"].max() for _, pt in results.values()) + 0.02
     for ax, (phase, (summ, pt)) in zip(axes, sorted(results.items())):
         for s in (0.05, 0.10, 0.20):
@@ -139,7 +144,8 @@ def make_figures(root: Path, results: dict):
         fig.savefig(fig_dir / f"perturbation_flip_vs_margin.{ext}", dpi=300 if ext == "png" else None, bbox_inches="tight")
     plt.close(fig)
     # Abbildung 2: Kipprate je Margin-Klasse gegen mittlere Membership-Verschiebung
-    fig, axes = plt.subplots(1, 2, figsize=(7.2, 3.0), sharey=True)
+    fig, axes = plt.subplots(1, n_ph, figsize=(3.6 * n_ph, 3.0), sharey=True, squeeze=False)
+    axes = axes[0]
     classes = ["<0.05", "0.05-0.10", ">=0.10"]
     for ax, (phase, (summ, pt)) in zip(axes, sorted(results.items())):
         x = np.arange(len(classes)); w = 0.26
@@ -169,11 +175,12 @@ def main():
     ap.add_argument("--reps", type=int, default=1000)
     ap.add_argument("--seed", type=int, default=20260903)
     ap.add_argument("--figures-only", action="store_true")
+    ap.add_argument("--phasen", default="1,2", help="Nummern der Phasen, durch Komma getrennt")
     a = ap.parse_args()
     root = Path(a.root).resolve()
     sys.path.insert(0, str(Path(a.code).resolve() if a.code else root))
     results = {}
-    for phase in (1, 2):
+    for phase in [int(x) for x in a.phasen.split(",")]:
         if a.figures_only:
             results[phase] = (pd.read_csv(root / f"output_phase{phase}" / "perturbation_summary.csv"),
                               pd.read_csv(root / f"output_phase{phase}" / "perturbation_topics.csv"))

@@ -15,7 +15,7 @@ Verwendung:
 
 Palette (validiert mit dem dataviz-Validator, alle Paare, Weissflaeche):
     Weak Signal      #bb4717  (Vermillion, OKLCH L 0.55)
-    Emerging Concept #07519d  (Blau, L 0.44)
+    Emergent         #07519d  (Blau, L 0.44)
     Trend            #d6a20a  (Gold, L 0.74; Kontrast auf Weiss 2.3:1, deshalb
                               immer mit dunklem Rand oder Linientyp)
     Complement       #808080  (Grau; vierte Konfiguration, bis 7.12.2026 "Latent")
@@ -97,23 +97,21 @@ GRID = "#d9d9d9"
 REF_LINE = "#7a7a7a"
 
 # --------------------------------------------------------------- Klassen
-CLASS_ORDER = ["Weak Signal", "Emerging Concept", "Trend", "Latent/Mixed"]  # Pipeline-Schluessel
-# Anzeigenamen. Ben schreibt die vier Konfigurationen im Manuskript durchgehend gross
-# (Entscheidung 06.09.). Die vierte hiess dort bis 7.12.2026 "Latent"; seit der Entscheidung vom
-# 7.12.2026 heisst sie "Complement", weil ihre Zugehoerigkeit alle fuenf Dimensionen umkehrt.
-# Der Schluessel "Latent/Mixed" bleibt der Pipeline-Name und wird nicht angefasst.
-# Seit 12.10. heisst die zweite Konfiguration im Manuskript "Emergent" (vorher "Emerging Concept");
-# auch dieser Schluessel bleibt Pipeline-Name, geaendert wird nur die Anzeige.
-CLASS_EN = {"Weak Signal": "Weak Signal", "Emerging Concept": "Emergent",
-            "Trend": "Trend", "Latent/Mixed": "Complement"}
-CLASS_COLOR = {"Weak Signal": "#bb4717", "Emerging Concept": "#07519d",
-               "Trend": "#d6a20a", "Latent/Mixed": "#808080"}
-CLASS_EDGE = {"Weak Signal": "#6e2a0d", "Emerging Concept": "#032f5e",
-              "Trend": "#6b5000", "Latent/Mixed": "#4d4d4d"}   # dunkler Rand (Relief fuer Gold)
-CLASS_MARKER = {"Weak Signal": "o", "Emerging Concept": "s", "Trend": "^", "Latent/Mixed": "D"}
-CLASS_LS = {"Weak Signal": "-", "Emerging Concept": "--", "Trend": "-.", "Latent/Mixed": ":"}
-CLASS_HATCH = {"Weak Signal": "", "Emerging Concept": "//", "Trend": "..", "Latent/Mixed": "x"}
-MEMBERSHIP_COL = {"Weak Signal": "m_ws", "Emerging Concept": "m_ec", "Trend": "m_trend", "Latent/Mixed": "m_latent"}
+# Namen der vier Konfigurationen, zugleich Schluessel. Ben schreibt sie durchgehend gross (Entscheidung 06.09.).
+# Die zweite heisst seit 12.10.2026 "Emergent", die vierte seit 7.12.2026 "Complement" (sie kehrt alle fuenf
+# Dimensionen um). Seit der Festlegung vom 17.12.2026 gelten diese Namen ueberall, auch als Schluessel; die
+# Spalten der Datendateien heissen weiter m_ec und m_latent (MEMBERSHIP_COL).
+# Die Schluessel kommen aus config.SIGNAL_NAMES (eine Stelle fuer die ganze Pipeline).
+import config as _config
+_WS, _EM, _TR, _CO = (_config.SIGNAL_NAMES[c] for c in ("m_ws", "m_ec", "m_trend", "m_latent"))
+CLASS_ORDER = [_WS, _EM, _TR, _CO]
+CLASS_EN = {_WS: "Weak Signal", _EM: "Emergent", _TR: "Trend", _CO: "Complement"}   # Anzeige in den Abbildungen
+CLASS_COLOR = {_WS: "#bb4717", _EM: "#07519d", _TR: "#d6a20a", _CO: "#808080"}
+CLASS_EDGE = {_WS: "#6e2a0d", _EM: "#032f5e", _TR: "#6b5000", _CO: "#4d4d4d"}   # dunkler Rand (Relief fuer Gold)
+CLASS_MARKER = {_WS: "o", _EM: "s", _TR: "^", _CO: "D"}
+CLASS_LS = {_WS: "-", _EM: "--", _TR: "-.", _CO: ":"}
+CLASS_HATCH = {_WS: "", _EM: "//", _TR: "..", _CO: "x"}
+MEMBERSHIP_COL = {_WS: "m_ws", _EM: "m_ec", _TR: "m_trend", _CO: "m_latent"}
 
 # --------------------------------------------------------------- Phasen (monochrom)
 PHASE_COLOR = {1: "#111111", 2: "#8a8a8a"}

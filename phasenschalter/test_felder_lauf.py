@@ -142,15 +142,38 @@ def teil_g2_g3(w, tab):
     r = lauf(w, tab, ["--feld", "beispiel", "--kati", "/daten/kati", "--ziel", "output_t1_ziel", "--trocken"])
     ids = [z.strip().split()[0] for z in r.stdout.splitlines() if z.startswith("  ") and z.strip()[:2] in ("D.", "E.", "[p")]
     soll = ["D.1", "D.2.1", "D.2.2", "D.2.3", "E.1.1", "E.1.2", "E.1.3", "E.2.12", "E.2.23", "E.3.1", "E.3.2", "E.3.3", "E.4",
-            "E.5.1", "E.5.2", "E.5.3", "[prior]"]
+            "E.5.1", "E.5.2", "E.5.3"] + ["[prior]"] * 24
     ok(r.returncode == 0 and ids == soll, f"G2 Plan fuer drei Phasen in fester Folge ({ids})"[:260])
+    # Pipeline V2.7: Schritt 2 und die Auswertung ab Schritt 3 mit den 18 Plaetzen, je Phase und je Paar
+    ids2 = [z.strip().split()[1] for z in r.stdout.splitlines() if z.startswith("  [prior] ")]
+    ok(ids2 == ["2", "2e.1", "2e.2", "2e.3", "3.1", "3.2", "3.3", "3b.1", "3b.2", "3b.3", "4.1", "4.2", "4.3",
+                "6.12", "4b.12", "6.23", "4b.23", "R.1", "R.2", "R.3", "R.4", "A.2.12", "A.2.23", "S"],
+       f"G2 Auswertung ab Schritt 3 je Phase und Paar, Robustheit je Feld ({ids2})"[:260])
+    ok("m.PHASES = {1: R / 'output_phase1', 2: R / 'output_phase2', 3: R / 'output_phase3'}" in r.stdout
+       and "3: '2015-2026'}" in r.stdout, "G2 Supplement einmal je Feld ueber alle drei Phasen")
+    ok(r.stdout.count("--phasen 1,2,3") == 4 and "klassenanteile_null.csv --phasen 1,2,3" in r.stdout,
+       "G2 Robustheit ueber alle drei Phasen des Feldes")
     ok("--phase1-dir" in r.stdout and "output_phase2 --phase2-dir" in r.stdout and "output_paar_2_3" in r.stdout,
        "G2 Abgleich nur benachbarter Phasen (1 mit 2, 2 mit 3)")
-    ok(r.stdout.count("'3': {'data_csv': 'b3_clean.csv'") == 3 and "'year_min': 2015, 'year_max': 2026" in r.stdout
-       and "alles --feld beispiel --lauf <Laufkennung> --basis " + str((w / "output_t1_ziel").resolve()) in r.stdout
-       and "run_phase_indicators" not in r.stdout and "'3': {'data_csv': 'b3.csv'" not in r.stdout,
+    vor, _, nach = r.stdout.partition("  [prior] 2e.1")
+    ok(vor.count("'3': {'data_csv': 'b3_clean.csv'") == 3 and "'year_min': 2015, 'year_max': 2026" in vor
+       and "alles --feld beispiel --lauf <Laufkennung> --basis " + str((w / "output_t1_ziel").resolve()) in vor
+       and "run_phase_indicators" not in r.stdout and "'3': {'data_csv': 'b3.csv'" not in vor,
        "G2 Schritt 1 mit bereinigten Dateien, Jahre der dritten Phase gesetzt; Schritt 2 ueber schritt2_18.py mit dem Ziel "
        "als Basis, ohne run_phase_indicators")
+    ok(nach.count("'3': {'data_csv': 'b3.csv'") == 9 and "b3_clean.csv" not in nach
+       and "output_phase2 --phase2-dir" in nach and nach.count("m.P1_NR, m.P2_NR = ") == 2
+       and "m.P1_NR, m.P2_NR = 2, 3" in nach and "m.P1_JAHRE, m.P2_JAHRE = (2005, 2014), (2015, 2026)" in nach
+       and nach.count("_kompat_sklearn():") == 3,
+       "G2 Schritte 3, 3b und 4 mit den rohen Phasendateien der Tabelle (wie in v2.5.2), Schritte 6 und 4b je Paar mit "
+       "Nummern und Jahren, EFA mit dem Aufsatz des berichteten Laufs")
+    gp = w / "gegenprobe_test.json"
+    gp.write_text(json.dumps({"config": {"INDICATOR_FILE": "x.csv"},
+                              "vorher": {"step04b_cross_phase_viz": "m.ANNOT_P2 = {7: 'T7'}\n"}}), encoding="utf-8")
+    r2 = lauf(w, tab, ["--feld", "beispiel", "--kati", "/daten/kati", "--ziel", "output_t1_ziel", "--trocken",
+                       "--nur", "kreuz", "--gegenprobe", str(gp)])
+    ok(r2.returncode == 0 and r2.stdout.count("m.ANNOT_P2 = {7: 'T7'}") == 2 and "m.ANNOT_P2" not in r.stdout,
+       "G2 --gegenprobe ergaenzt je Modul Zeilen vor dem Aufruf, ohne --gegenprobe nichts")
     ok("'phase3': {'input_csv': D / 'b3_clean.csv'" in r.stdout and "--phase 3 --kati-refs /daten/kati/Beispiel/B References.csv" in r.stdout,
        "G2 Topic-Qualitaet und Referenzueberlappung fuer alle drei Phasen")
     ok(not (w / "output_t1_ziel").exists(), "G2 trocken schreibt nichts")
@@ -159,7 +182,7 @@ def teil_g2_g3(w, tab):
             ("Ziel im berichteten Lauf", ["--feld", "quantum_bisher", "--ziel", "output_neulauf_v2.5/neu", "--trocken"], "darf nicht"),
             ("Ziel ausserhalb", ["--feld", "beispiel", "--ziel", "/tmp/anderswo", "--trocken"], "im Pipelineordner"),
             ("Ziel im Repo-Ordner phasenschalter", ["--feld", "beispiel", "--ziel", "phasenschalter/x", "--trocken"], "darf nicht"),
-            ("unbekannte Stufe", ["--feld", "beispiel", "--ziel", "output_t1_x", "--nur", "abbildungen", "--trocken"], "Unbekannte Stufe"),
+            ("unbekannte Stufe", ["--feld", "beispiel", "--ziel", "output_t1_x", "--nur", "gibtesnicht", "--trocken"], "Unbekannte Stufe"),
             ("Daten ohne KATI-Ordner", ["--feld", "beispiel", "--ziel", "output_t1_x", "--nur", "daten", "--trocken"], "--kati"),
             ("echter Lauf ohne Laufkennung", ["--feld", "beispiel", "--kati", "/daten/kati", "--ziel", "output_t1_x"], "--lauf"),
             ("Laufkennung in falscher Form", ["--feld", "beispiel", "--kati", "/daten/kati", "--ziel", "output_t1_x",

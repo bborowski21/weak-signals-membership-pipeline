@@ -17,7 +17,28 @@ Stufen je Feld:
              EO4-Modelllauf, 18 Fassungen, Zugehoerigkeiten; Bauplan 18 Indikatoren vom 4.12.2026). Eingaben aus dem Ziel,
              Ausgaben unter <Ziel>/<variante>/v26/<Laufkennung>/; Laufkennung wie --lauf; DS3 nach der Variante.
              Der bisherige Schritt 2 von v2.5.2 (run_phase_indicators, 16 Indikatoren) entfaellt.
-Stufe 2 (nach dem 17.12.) ergaenzt die uebrigen Schritte, je mit Wiedergabe am alten Material.
+Stufen der Auswertung (Pipeline V2.7, Umstellung der Schritte ab 3 auf die 18 Plaetze):
+  ergebnis     Ergebnisse von Schritt 2 in den Ergebnisordner jeder Phase (ergebnis18.py): Indikatormatrix
+               indicators_18.csv (Topics mal 18 Plaetze, Werte nach Ersetzung), Dimensionswerte, Zugehoerigkeiten
+  efa          Schritt 3 je Phase: EFA/PCA (run_phase_efa)
+  validierung  Schritt 3b je Phase: externe Validierung gegen RTW und CTW (run_phase_validation)
+  abbildungen  Schritt 4 je Phase: Abbildungen (run_phase_viz)
+  kreuz        je Paar benachbarter Phasen: Uebergaenge der dominanten Konfiguration (step06) und Abbildungen ueber das
+               Paar (step04b)
+  robustheit   einmal je Feld ueber alle Phasen: Perturbation (R.1), Nullmodelle (R.2), Klassenanteile unter den
+               Nullmodellen (R.3), Standardisierungsvarianten (R.4); Zugehoerigkeiten mit schicht18.py
+  manuskript   je Paar benachbarter Phasen: Abbildungen des Manuskripts (paper_figures_rp.py) in figures_rp...;
+               braucht die Stufen efa, kreuz und robustheit
+  supplement   einmal je Feld ueber alle Phasen: Datendateien des Supplements (build_supplement.py) in supplement_rp
+Scheitert in diesen Stufen ein Schritt (etwa die EFA einer Phase mit sehr wenigen Topics), laufen die uebrigen weiter;
+am Ende nennt der Treiber die gescheiterten Schritte und endet mit Rueckgabe 1.
+--gegenprobe <Datei.json> dient nur der Gegenprobe der Umstellung: Die Datei ersetzt Werte von config (den Indikatorsatz)
+und ergaenzt je Modul Zeilen vor dem Aufruf. So rechnet der umgestellte Code noch einmal mit den 16 Indikatoren von
+v2.5.2 auf den Eingaben des berichteten Laufs (Publikation/Analysen/Pipeline_V2.7/gegenprobe.py).
+--erneut rechnet die mit --nur genannten Stufen der Auswertung noch einmal, auch wenn sie schon erledigt sind (etwa nach
+einer Aenderung an den Abbildungen); die Dateien dieser Stufen werden ueberschrieben.
+Die uebrigen Schritte (Sensitivitaet, Nullmodelle, Perturbation, Phasengrenze, Abbildungen und Tabellen des Manuskripts)
+folgen in weiteren Etappen.
 
 Jeder Lesezugriff auf Eingaben (KATI-Exporte, Phasendateien; beim Vergleich die Dateien des berichteten Laufs) steht
 vorher mit Laufkennung (--lauf) und Feld im Zugriffsprotokoll der explorativen Auswertungen
@@ -54,7 +75,8 @@ sys.path.insert(0, str(HIER))
 import phasen  # noqa: E402
 
 VARIANTEN = {"alpha5": "symmetric", "prior": "phase_share"}
-STUFEN = ("daten", "einheiten", "saat", "schritt2")
+STUFEN = ("daten", "einheiten", "saat", "schritt2", "ergebnis", "efa", "validierung", "abbildungen", "kreuz",
+          "robustheit", "manuskript", "supplement")
 SAAT_PHASE = ["model_results.pkl", "tem_metrics.csv", "topic_proportions_yearly.csv", "topic_keywords.csv",
               "topic_assignments.csv", "reference_overlap_p{nr}.csv", "topic_quality_per_topic.csv",
               "topic_quality_summary.json"]
@@ -83,6 +105,31 @@ exec(spec.get("vorher", ""), ns)
 rc = eval(spec.get("aufruf", "m.main()"), ns)
 sys.exit(rc if isinstance(rc, int) else 0)
 '''
+
+
+# Aus berichteter_lauf/neulauf_voll.py (woertlich), dort vor der EFA des berichteten Laufs gesetzt:
+# factor_analyzer 0.5.1 (neueste Fassung) ruft check_array(force_all_finite=...). scikit-learn hat den
+# Parameter in 1.6 in ensure_all_finite umbenannt und in 1.8 entfernt; die Pipeline-Umgebung hat 1.8.0.
+# Der Aufsatz übersetzt nur das Schlüsselwort und greift nur, wenn der alte Name fehlt.
+KOMPAT = r'''
+def _kompat_sklearn():
+    import inspect
+    import sklearn.utils.validation as _v
+    if "force_all_finite" in inspect.signature(_v.check_array).parameters:
+        return False
+    _orig = _v.check_array
+    def check_array(*args, force_all_finite=None, **kwargs):
+        if force_all_finite is not None and "ensure_all_finite" not in kwargs:
+            kwargs["ensure_all_finite"] = force_all_finite
+        return _orig(*args, **kwargs)
+    import factor_analyzer.factor_analyzer as _fa
+    import factor_analyzer.confirmatory_factor_analyzer as _cfa
+    _fa.check_array = check_array
+    _cfa.check_array = check_array
+    return True
+'''
+KOMPAT_AN = ("print('Aufsatz scikit-learn/factor_analyzer:', "
+             "'aktiv' if _kompat_sklearn() else 'nicht nötig', flush=True)\n")
 
 
 class Abbruch(SystemExit):
@@ -133,10 +180,17 @@ class Ctx:
         if not self.trocken and not re.fullmatch(r"[A-Z]+-\d{8}(-[A-Za-z0-9]+)?", self.lauf):
             raise Abbruch("--lauf <Laufkennung> angeben (wie im V2.6-Protokoll, etwa W-20261204)")
         self.ohne_schwer = a.ohne_schwer
+        self.erneut = bool(getattr(a, "erneut", False))
+        self.gegenprobe = {}
+        if getattr(a, "gegenprobe", None):
+            self.gegenprobe = json.loads(Path(a.gegenprobe).expanduser().read_text(encoding="utf-8"))
+        self.fehlgeschlagen = []
         self.nur = [s.strip() for s in a.nur.split(",")] if a.nur else list(STUFEN)
         for s in self.nur:
             if s not in STUFEN:
                 raise Abbruch(f"Unbekannte Stufe {s}; moeglich: {', '.join(STUFEN)}")
+        if self.erneut and (not a.nur or any(s in ("daten", "einheiten", "saat", "schritt2") for s in self.nur)):
+            raise Abbruch("--erneut gilt nur zusammen mit --nur und nur fuer die Stufen der Auswertung ab ergebnis")
         if self.F.variante not in VARIANTEN:
             raise Abbruch(f"Variante {self.F.variante} unbekannt; moeglich: {', '.join(VARIANTEN)}")
         self.pruefe_ziel()
@@ -203,8 +257,13 @@ def phasen_dict(F, datei, basis_ausgabe=True):
 
 
 def spec(ctx, modul, argv, vorher="", aufruf="m.main()", config=True):
+    cfg = ctx.config() if config else {}
+    if config:
+        cfg.update(ctx.gegenprobe.get("config", {}))
+    vorher = vorher + ctx.gegenprobe.get("vorher", {}).get(modul, "")
+    argv = list(argv) + list(ctx.gegenprobe.get("argv", {}).get(modul, []))
     return {"modul": modul, "argv": [modul + ".py"] + [str(x) for x in argv], "cwd": str(V26),
-            "config": ctx.config() if config else {},
+            "config": cfg,
             "pfade": {"D": str(ctx.D), "E": str(ctx.E), "R": str(ctx.R), "K": str(ctx.kati or "")},
             "vorher": vorher, "aufruf": aufruf}
 
@@ -215,7 +274,7 @@ def schritt(ctx, sid, titel, sp):
         ctx.log("  vorher: " + sp["vorher"].strip().replace("\n", "; ")[:600])
     if ctx.trocken:
         return
-    if any(x["schritt"] == sid and x["rueckgabe"] == 0 for x in ctx.herkunft["schritte"]):
+    if not ctx.erneut and any(x["schritt"] == sid and x["rueckgabe"] == 0 for x in ctx.herkunft["schritte"]):
         ctx.log(f"  schon erledigt: {sid}")
         return
     env = dict(os.environ)
@@ -376,6 +435,115 @@ def stufe_schritt2(ctx):
     ctx.log(f"  OK {sid}")
 
 
+# ---------------------------------------------------------------- Stufen der Auswertung (ab Schritt 3)
+
+def versuche(ctx, sid, titel, sp):
+    """Wie schritt(); ein gescheiterter Schritt haelt die uebrigen nicht auf und wird am Ende gemeldet."""
+    try:
+        schritt(ctx, sid, titel, sp)
+    except Abbruch as ex:
+        ctx.fehlgeschlagen.append(sid)
+        ctx.log(f"  GESCHEITERT {sid}: {ex}; weiter mit den uebrigen Schritten")
+
+
+def phasen_vorher(F):
+    """Setzt im Aufrufer eines Schritts je Phase Ordner und Phasen aus der Tabelle (wie E.1 fuer run_phase)."""
+    return f"m.BASE_DIR = R\nm.PARENT_DIR = D\nm.PHASES = {phasen_dict(F, 'daten_roh')!r}\n"
+
+
+def stufe_ergebnis(ctx):
+    F = ctx.F
+    for ph in F.phasen:
+        quelle = f"R / 'v26' / {ctx.lauf or '<Laufkennung>'!r} / {ph.p!r}"
+        schritt(ctx, f"[{F.variante}] 2e.{ph.nr}", f"Ergebnisse von Schritt 2 in den Ergebnisordner, {ph.label}",
+                spec(ctx, "ergebnis18", [], aufruf=f"m.uebernimm({quelle}, R / {ph.ausgabe!r})"))
+
+
+def stufe_efa(ctx):
+    F = ctx.F
+    for ph in F.phasen:
+        versuche(ctx, f"[{F.variante}] 3.{ph.nr}", f"EFA/PCA, {ph.label}",
+                 spec(ctx, "run_phase_efa", [ph.nr], vorher=phasen_vorher(F) + KOMPAT + KOMPAT_AN))
+
+
+def stufe_validierung(ctx):
+    F = ctx.F
+    for ph in F.phasen:
+        protokolliere(ctx, ctx.D / ph.daten_roh, "Phasendatei (externe Validierung: RTW und CTW je Dokument)", ph.nr)
+        versuche(ctx, f"[{F.variante}] 3b.{ph.nr}", f"Externe Validierung, {ph.label}",
+                 spec(ctx, "run_phase_validation", [ph.nr], vorher=phasen_vorher(F)))
+
+
+def stufe_abbildungen(ctx):
+    F = ctx.F
+    for ph in F.phasen:
+        versuche(ctx, f"[{F.variante}] 4.{ph.nr}", f"Abbildungen, {ph.label}",
+                 spec(ctx, "run_phase_viz", [ph.nr], vorher=phasen_vorher(F)))
+
+
+def stufe_kreuz(ctx):
+    F = ctx.F
+    for q in F.paare:
+        a, b = F.phase(q.von), F.phase(q.nach)
+        versuche(ctx, f"[{F.variante}] 6.{q.von}{q.nach}", f"Uebergaenge zwischen Phase {q.von} und {q.nach} (step06)",
+                 spec(ctx, "step06_cross_phase_transitions",
+                      ["--phase1-dir", ctx.R / a.ausgabe, "--phase2-dir", ctx.R / b.ausgabe, "--cross-dir", ctx.R / q.ausgabe]))
+        vorher = (f"m.P1_DIR = R / {a.ausgabe!r}\nm.P2_DIR = R / {b.ausgabe!r}\nm.CROSS_DIR = R / {q.ausgabe!r}\n"
+                  f"m.P1_NR, m.P2_NR = {a.nr}, {b.nr}\n"
+                  f"m.P1_JAHRE, m.P2_JAHRE = ({a.jahr_min}, {a.jahr_max}), ({b.jahr_min}, {b.jahr_max})\n")
+        versuche(ctx, f"[{F.variante}] 4b.{q.von}{q.nach}", f"Abbildungen ueber Phase {q.von} und {q.nach} (step04b)",
+                 spec(ctx, "step04b_cross_phase_viz", [], vorher=vorher, aufruf="m.run()"))
+
+
+def stufe_robustheit(ctx):
+    """Robustheit wie im berichteten Lauf (neulauf_voll.py, R.1 bis R.4), je Feld einmal ueber alle Phasen."""
+    F = ctx.F
+    for ph in F.phasen:
+        if ph.ausgabe != f"output_phase{ph.nr}":
+            raise Abbruch("Die Skripte der Robustheit erwarten die Ergebnisordner output_phase<Nummer>")
+    nummern = ",".join(str(ph.nr) for ph in F.phasen)
+    v = F.variante
+    versuche(ctx, f"[{v}] R.1", "Perturbationsexperiment",
+             spec(ctx, "perturbation_experiment", ["--root", ctx.R, "--code", V26, "--phasen", nummern]))
+    versuche(ctx, f"[{v}] R.2", "Nullmodelle",
+             spec(ctx, "nullmodel_experiment", ["--root", ctx.R, "--code", V26, "--phasen", nummern]))
+    versuche(ctx, f"[{v}] R.3", "Klassenanteile unter den Nullmodellen",
+             spec(ctx, "nullmodel_class_shares", ["--root", ctx.R, "--out", ctx.R / "klassenanteile_null.csv",
+                                                  "--phasen", nummern]))
+    versuche(ctx, f"[{v}] R.4", "Standardisierungsvarianten",
+             spec(ctx, "standardisation_variants", ["--root", ctx.R, "--code", V26, "--phasen", nummern]))
+
+
+def abbildungsordner(q):
+    """Ordner der Abbildungen des Manuskripts fuer ein Paar: figures_rp wie im berichteten Lauf, sonst mit den
+    Nummern der Phasen (output_cross_phase_23 gibt figures_rp_23)."""
+    if q.ausgabe.startswith("output_cross_phase"):
+        return "figures_rp" + q.ausgabe[len("output_cross_phase"):]
+    return f"figures_rp_{q.von}{q.nach}"
+
+
+def stufe_manuskript(ctx):
+    """Abbildungen des Manuskripts je Paar benachbarter Phasen (wie A.2 im berichteten Lauf)."""
+    F = ctx.F
+    for q in F.paare:
+        a, b = F.phase(q.von), F.phase(q.nach)
+        vorher = (f"m.P1_DIR = R / {a.ausgabe!r}\nm.P2_DIR = R / {b.ausgabe!r}\nm.CROSS_DIR = R / {q.ausgabe!r}\n"
+                  f"m.PHASES[1].update(dir=m.P1_DIR, years=({a.jahr_min}, {a.jahr_max}), nr={a.nr})\n"
+                  f"m.PHASES[2].update(dir=m.P2_DIR, years=({b.jahr_min}, {b.jahr_max}), nr={b.nr})\n")
+        versuche(ctx, f"[{F.variante}] A.2.{q.von}{q.nach}", f"Abbildungen des Manuskripts, Phase {q.von} und {q.nach}",
+                 spec(ctx, "paper_figures_rp", ["--out", ctx.R / abbildungsordner(q), "--perturbation-dir", ctx.R],
+                      vorher=vorher))
+
+
+def stufe_supplement(ctx):
+    """Datendateien des Supplements, einmal je Feld ueber alle Phasen (wie S im berichteten Lauf)."""
+    F = ctx.F
+    vorher = ("m.PHASES = {" + ", ".join(f"{ph.nr}: R / {ph.ausgabe!r}" for ph in F.phasen) + "}\n"
+              "m.PHASE_YEARS = {" + ", ".join(f"{ph.nr}: '{ph.jahr_min}-{ph.jahr_max}'" for ph in F.phasen) + "}\n")
+    versuche(ctx, f"[{F.variante}] S", "Datendateien des Supplements (build_supplement.py)",
+             spec(ctx, "build_supplement", ["--out", ctx.R / "supplement_rp"], vorher=vorher))
+
+
 # ---------------------------------------------------------------- Vergleich mit dem berichteten Lauf
 
 AUFZEICHNUNGEN = ("felder_lauf_herkunft.json", "herkunft.json", "alter_lauf_herkunft.json",
@@ -507,6 +675,8 @@ def main():
     ap.add_argument("--trocken", action="store_true")
     ap.add_argument("--vergleich", action="store_true")
     ap.add_argument("--gegen", default=None)
+    ap.add_argument("--gegenprobe", default=None)
+    ap.add_argument("--erneut", action="store_true")
     a = ap.parse_args()
     ctx = Ctx(a)
     if a.vergleich:
@@ -522,8 +692,14 @@ def main():
         ctx.speichern()
     for s in STUFEN:
         if s in ctx.nur:
-            {"daten": stufe_daten, "einheiten": stufe_einheiten, "saat": stufe_saat, "schritt2": stufe_schritt2}[s](ctx)
+            {"daten": stufe_daten, "einheiten": stufe_einheiten, "saat": stufe_saat, "schritt2": stufe_schritt2,
+             "ergebnis": stufe_ergebnis, "efa": stufe_efa, "validierung": stufe_validierung,
+             "abbildungen": stufe_abbildungen, "kreuz": stufe_kreuz, "robustheit": stufe_robustheit,
+             "manuskript": stufe_manuskript, "supplement": stufe_supplement}[s](ctx)
     ctx.speichern()
+    if ctx.fehlgeschlagen:
+        ctx.log("FERTIG MIT GESCHEITERTEN SCHRITTEN: " + ", ".join(ctx.fehlgeschlagen))
+        return 1
     ctx.log("FERTIG")
     return 0
 

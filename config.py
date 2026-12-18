@@ -63,34 +63,37 @@ REVIEW_ABSENCE_ALPHA = 5
 #                  gezählte Reviews, siehe CHANGELOG v2.4 unter „Behoben“).
 REVIEW_ABSENCE_PRIOR = "phase_share"
 
-INDICATOR_DIMENSIONS = {
-    "Epistemische Offenheit": [
-        "keyword_volatility",
-        "disciplinary_entropy",
-        "semantic_incoherence",
-    ],
-    "Wahrnehmbarkeit": [
-        "relative_proportion_inv",
-        "noise_ratio",
-        "journal_specificity",
-    ],
-    "Entwicklungsphase": [
-        "temporal_novelty",
-        "terminological_instability",
-        "review_absence",
-    ],
-    "Diffusion": [
-        "author_concentration",
-        "institutional_concentration",
-        "geographic_concentration",
-        "citation_concentration",
-    ],
-    "Wirkungspotenzial": [
-        "growth_rate",
-        "citation_momentum",
-        "field_breadth",
-    ],
+# ---------------------------------------------------------------------------
+# Indikatorsatz: die 18 Plaetze von V2.6 (ab Pipeline V2.7 der einzige Satz).
+# Jeder Platz traegt eine eingefrorene Fassung (v26_entwicklung/optimismus_phase1.AUSWAHL_E9,
+# Tag v2.6-frozen). Schritt 2 (phasenschalter/schritt2_18.py) rechnet die Fassungen und die
+# Zugehoerigkeiten. Die Auswertungen ab Schritt 3 lesen je Phase INDICATOR_FILE: Topics mal
+# 18 Plaetze, Werte nach Ersetzung fehlender Werte durch den Median der Phase (die Spalten
+# wert_<Platz> aus zugehoerigkeiten.csv; Stufe "ergebnis" von phasenschalter/felder_lauf.py).
+# Gelesen wird ueber indikatoren.lade().
+# ---------------------------------------------------------------------------
+INDICATOR_FILE = "indicators_18.csv"
+# genaues Wiedereinlesen der Werte (wie schritt2_18.py)
+INDICATOR_READ_KWARGS = {"float_precision": "round_trip"}
+
+INDICATOR_FASSUNG = {
+    "EO1": "EO1_A1", "EO2": "EO2_A1", "EO3": "EO3_A1", "EO4": "EO4_R3B", "EO5": "EO5_A1",
+    "PE1": "PE1_BEST", "PE2": "PE2_BEST", "PE3": "PE3_BEST",
+    "DS1": "DS1_BEST", "DS2": "DS2_A3", "DS3": "DS3_BEST",
+    "DI1": "DI1_A1", "DI2": "DI2_A1", "DI3": "DI3_BEST", "DI4": "DI4_A4",
+    "IP1": "IP1_BEST", "IP2": "IP2_A4", "IP3": "IP3_A1",
 }
+
+INDICATOR_DIMENSIONS = {
+    "Epistemische Offenheit": ["EO1", "EO2", "EO3", "EO4", "EO5"],
+    "Wahrnehmbarkeit":        ["PE1", "PE2", "PE3"],
+    "Entwicklungsphase":      ["DS1", "DS2", "DS3"],
+    "Diffusion":              ["DI1", "DI2", "DI3", "DI4"],
+    "Wirkungspotenzial":      ["IP1", "IP2", "IP3"],
+}
+
+# Zugehoerigkeit zur Konfiguration Emergent (Spalte m_ec): DS1, IP1, IP2, IP3 (wie entblinden.EC)
+EC_SUBINDICATORS = ["DS1", "IP1", "IP2", "IP3"]
 
 DIM_NAMES = list(INDICATOR_DIMENSIONS.keys())
 
@@ -112,11 +115,21 @@ MEMBERSHIP_SIGMOID_K = 1.0
 MEMBERSHIP_LAMBDA_WP = 0.5
 
 
+# ---------------------------------------------------------------------------
+# Namen der vier Konfigurationen. Festlegung vom 17.12.2026: ueberall "Emergent" (frueher
+# "Emerging Concept") und "Complement" (frueher "Latent" oder "Latent/Mixed"), in Abbildungen,
+# Tabellen, Berichten und Ausgaben. Die Spalten der Datendateien heissen weiter m_ws, m_trend,
+# m_ec, m_latent (so schreibt sie Schritt 2).
+# ---------------------------------------------------------------------------
+SIGNAL_NAMES = {"m_ws": "Weak Signal", "m_trend": "Trend", "m_ec": "Emergent", "m_latent": "Complement"}
+# Kurzformen fuer die Uebergangsmatrix zwischen zwei Phasen (step06)
+SIGNAL_SHORT = {"m_ws": "WS", "m_trend": "Trend", "m_ec": "Emergent", "m_latent": "Complement"}
+
 SIGNAL_COLORS = {
-    "Weak Signal": "#E74C3C",
-    "Emerging Concept": "#F39C12",
-    "Trend": "#3498DB",
-    "Latent/Mixed": "#95A5A6",
+    SIGNAL_NAMES["m_ws"]: "#E74C3C",
+    SIGNAL_NAMES["m_ec"]: "#F39C12",
+    SIGNAL_NAMES["m_trend"]: "#3498DB",
+    SIGNAL_NAMES["m_latent"]: "#95A5A6",
 }
 
 DIM_COLORS = {
@@ -154,3 +167,14 @@ EXTERNAL_VALIDATION_AGGREGATION = "median"
 
 EXTVAL_CONVERGENT_MIN = 0.50
 EXTVAL_DISCRIMINANT_MAX = 0.30
+
+# Erwartetes Muster der externen Validierung (Schritt 3b) je Platz. Uebertragen aus v2.5 ueber die
+# Plaetze: EO2 disziplinaere Entropie, DI3 geografische und DI1 Autoren-Konzentration, DS1 zeitliche
+# Neuheit, IP3 Feldbreite, EO1 Keyword-Volatilitaet, DS3 Review-Abwesenheit. Nicht genannte Plaetze
+# gelten als neutral.
+EXTVAL_EXPECTED_PROFILE = {
+    "RTW": {"EO2": "convergent", "DI3": "discriminant", "DI1": "discriminant", "DS1": "discriminant",
+            "IP3": "neutral", "EO1": "neutral"},
+    "CTW": {"IP3": "convergent", "DI3": "discriminant", "DI1": "discriminant", "DS1": "discriminant",
+            "EO2": "neutral", "DS3": "neutral"},
+}

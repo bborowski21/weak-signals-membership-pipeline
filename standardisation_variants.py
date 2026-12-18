@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
-"""Zusatzprüfung: Wie stark hängen die Memberships von der Standardisierung der 16 Indikatoren ab?
+"""Zusatzprüfung: Wie stark hängen die Memberships von der Standardisierung der Indikatoren ab?
+(Ab Pipeline V2.7: die 18 Plätze aus config; Variante A ist die Schicht von V2.6, schicht18.memberships.)
 
 Hintergrund: Die Thesis (Gl. 3.6) beschreibt eine robuste Standardisierung (Median, IQR/2) aller 16 Indikatoren
 vor der Dimensionsaggregation. Der Pipeline-Code (step02_indicators.compute_dimension_scores) standardisiert die
@@ -23,21 +24,16 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--root", default=".")
     ap.add_argument("--code", default=None)
+    ap.add_argument("--phasen", default="1,2", help="Nummern der Phasen, durch Komma getrennt")
     a = ap.parse_args()
     root = Path(a.root).resolve()
     sys.path.insert(0, str(Path(a.code).resolve() if a.code else root))
-    from step02_indicators import compute_dimension_scores
-    from step02_memberships import compute_memberships, robust_z, sigmoid, CORE_DIMS, WP_DIM, EC_SUBINDICATORS
-    from config import INDICATOR_DIMENSIONS, MEMBERSHIP_LAMBDA_WP, MEMBERSHIP_SIGMOID_K
+    import indikatoren
+    import schicht18
+    from schicht18 import robust_z, sigmoid
+    from config import MEMBERSHIP_LAMBDA_WP, MEMBERSHIP_SIGMOID_K
     from scipy.stats import spearmanr
-
-    def dim_scores_robust(ind):
-        z = ind.apply(robust_z, axis=0)
-        out = pd.DataFrame(index=ind.index)
-        for d, cols in INDICATOR_DIMENSIONS.items():
-            valid = [c for c in cols if c in z.columns and ind[c].std() > 0.01]
-            out[d] = z[valid].mean(axis=1) if valid else 0.0
-        return out
+    CORE_DIMS, WP_DIM, EC_SUBINDICATORS = schicht18.KERN, schicht18.WP, schicht18.EC
 
     def memberships_direct(ind, dims):        # Variante C: keine zweite Standardisierung auf Dimensionsebene
         z_ec = ind[EC_SUBINDICATORS].apply(robust_z, axis=0)
@@ -49,13 +45,14 @@ def main():
         return m
 
     rows = []
-    for phase in (1, 2):
-        ind = pd.read_csv(root / f"output_phase{phase}" / "indicators_16.csv", index_col=0)
+    for phase in [int(x) for x in a.phasen.split(",")]:
+        ind = indikatoren.lade(root / f"output_phase{phase}")
         ref = pd.read_csv(root / f"output_phase{phase}" / "signal_memberships.csv", index_col=0)
-        A = compute_memberships(ind, compute_dimension_scores(ind))
+        gueltig = schicht18.gueltige(ind)             # gueltige Plaetze der Phase, gelten fuer alle Varianten
+        A = schicht18.memberships(ind, gueltig)
         assert np.abs(A[MEMB].values - ref.loc[A.index, MEMB].values).max() < 1e-6
-        B = compute_memberships(ind, dim_scores_robust(ind))
-        C = memberships_direct(ind, dim_scores_robust(ind))
+        B = schicht18.memberships(ind, gueltig, standard="robust")
+        C = memberships_direct(ind, schicht18.dimensionswerte(ind, gueltig, standard="robust"))
         argA = A[MEMB].values.argmax(axis=1)
         for name, V in (("B robust-z Indikatoren + robust-z Dimensionen", B), ("C robust-z Indikatoren, Sigmoid direkt", C)):
             argV = V[MEMB].values.argmax(axis=1)

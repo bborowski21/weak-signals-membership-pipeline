@@ -39,7 +39,8 @@ from matplotlib.ticker import MaxNLocator, FixedLocator
 warnings.filterwarnings("ignore")
 
 import rp_style as rp
-from config import BASE_DIR, DIM_NAMES, INDICATOR_DIMENSIONS
+from config import BASE_DIR, DIM_NAMES, INDICATOR_DIMENSIONS, SIGNAL_NAMES
+import indikatoren
 
 P1_DIR = BASE_DIR / "output_phase1"
 P2_DIR = BASE_DIR / "output_phase2"
@@ -47,9 +48,32 @@ CROSS_DIR = BASE_DIR / "output_cross_phase"
 OUT_DIR = BASE_DIR / "figures_rp"
 PERT_DIR: Path | None = None
 
-PHASES = {1: {"dir": P1_DIR, "years": (2000, 2015)}, 2: {"dir": P2_DIR, "years": (2016, 2025)}}
+# Das Paar benachbarter Phasen: Schluessel 1 und 2 sind die Stellen im Paar; Nummer und Jahre der Phase setzt der
+# Aufrufer aus der Phasentabelle (phasenschalter/felder_lauf.py), ohne ihn gilt das Paar des berichteten Laufs.
+PHASES = {1: {"dir": P1_DIR, "years": (2000, 2015), "nr": 1}, 2: {"dir": P2_DIR, "years": (2016, 2025), "nr": 2}}
+ZAHLWORT = {16: "Sixteen", 18: "Eighteen"}
+ZAHLWORT_KLEIN = {2: "two", 3: "three", 4: "four", 5: "five", 6: "six", 7: "seven", 8: "eight"}
+
+
+def phase_nr(ph: int) -> int:
+    return PHASES[ph].get("nr", ph)
+
+
+def phase_label(ph: int) -> str:
+    y0, y1 = PHASES[ph]["years"]
+    return f"Phase {phase_nr(ph)} ({y0} to {y1})"
+
+
+def phase_label_n(ph: int, n: int) -> str:
+    y0, y1 = PHASES[ph]["years"]
+    return f"Phase {phase_nr(ph)}\n({y0} to {y1})\n$n$ = {n}"
+
+
+def referenz_faktoren(ph: int) -> int:
+    """Zahl der Faktoren der Referenzloesung der EFA dieser Phase (efa_summary.json)."""
+    return int(json.loads((PHASES[ph]["dir"] / "efa_summary.json").read_text())["n_reference"])
 MEMB = ["m_ws", "m_trend", "m_ec", "m_latent"]
-MEMB_LABEL = {"m_ws": "Weak Signal", "m_trend": "Trend", "m_ec": "Emerging Concept", "m_latent": "Latent/Mixed"}
+MEMB_LABEL = dict(SIGNAL_NAMES)                    # Namen der Konfigurationen aus config (Emergent, Complement)
 CLS = rp.CLASS_ORDER
 NOISE = [0.05, 0.10, 0.20]
 NOISE_COLOR = {0.05: "#c6d7ea", 0.10: "#5b8ec4", 0.20: "#07519d"}
@@ -88,7 +112,7 @@ def pert_paths(ph: int):
     """perturbation_topics.csv und perturbation_summary.csv fuer eine Phase (Pipeline-Ordner oder --perturbation-dir)."""
     cands = [PHASES[ph]["dir"]]
     if PERT_DIR is not None:
-        cands += [PERT_DIR / f"phase{ph}", PERT_DIR / f"output_phase{ph}", PERT_DIR]
+        cands += [PERT_DIR / f"phase{phase_nr(ph)}", PERT_DIR / f"output_phase{phase_nr(ph)}", PERT_DIR]
     for c in cands:
         if (c / "perturbation_topics.csv").exists():
             return c / "perturbation_topics.csv", c / "perturbation_summary.csv"
@@ -183,9 +207,9 @@ def fig1_configuration_profiles() -> None:
     """Stilisierte Profile der Konfigurationen im Fuenf-Dimensionen-Raum (Konzeptabbildung, Schritt 2)."""
     labels = RADAR_LABELS_NARROW
     profiles = {  # ordinal 1 bis 5, stilisiert nach Thesis Kap. 3 (Framework-Schema)
-        "Weak Signal":      [5.0, 4.7, 4.6, 4.2, 5.0],
-        "Emerging Concept": [3.2, 3.2, 3.1, 2.7, 4.0],
-        "Trend":            [1.2, 1.3, 1.3, 1.8, 3.5],   # IP 27.09.: ueber der Mitte, unter EC (Formel und Abb. 3)
+        MEMB_LABEL["m_ws"]:    [5.0, 4.7, 4.6, 4.2, 5.0],
+        MEMB_LABEL["m_ec"]:    [3.2, 3.2, 3.1, 2.7, 4.0],
+        MEMB_LABEL["m_trend"]: [1.2, 1.3, 1.3, 1.8, 3.5],   # IP 27.09.: ueber der Mitte, unter EC (Formel und Abb. 3)
     }
     fig, ax = rp.figure("single", height_mm=88, polar=True)
     ang = radar_axes(ax, labels, rmax=5.2, label_pad=6)
@@ -303,7 +327,8 @@ def figS1_model_interface() -> None:
     # --- was darauf aufbaut --------------------------------------------
     arrow(44, 27, 15.5)
     box(3, 2.5, 94, 13, FILL_OUT)
-    ax.text(50, 12.3, "Sixteen indicators", ha="center", va="center",
+    n_ind = len(indikatoren.namen())
+    ax.text(50, 12.3, f"{ZAHLWORT.get(n_ind, n_ind)} indicators", ha="center", va="center",
             fontsize=rp.FS["label"], color=rp.TEXT, zorder=3)
     ax.text(50, 8.6, "Five dimension scores", ha="center", va="center",
             fontsize=rp.FS["label"], color=rp.TEXT, zorder=3)
@@ -335,7 +360,7 @@ def fig2_margin_distribution(data: dict) -> None:
         blend = mtransforms.blended_transform_factory(ax.transData, ax.transAxes)
         ax.text(0.115, 0.985, "$\\leftarrow$ hybrid zone $\\Delta$ < 0.10", transform=blend, ha="left", va="top",
                 fontsize=rp.FS["small"], color=rp.TEXT_MUTED)
-        ax.text(0.98, 0.97, f"{rp.PHASE_LABEL[ph]}\n$n$ = {n} topics, median $\\Delta$ = {m.median():.3f}\n"
+        ax.text(0.98, 0.97, f"{phase_label(ph)}\n$n$ = {n} topics, median $\\Delta$ = {m.median():.3f}\n"
                 f"$\\Delta$ < 0.05: {n05} topics ({100 * n05 / n:.0f} %)\n"
                 f"0.05 $\\leq$ $\\Delta$ < 0.10: {n10 - n05} topics ({100 * (n10 - n05) / n:.0f} %)\n"
                 f"$\\Delta$ $\\geq$ 0.10: {n - n10} topics ({100 * (n - n10) / n:.0f} %)",
@@ -377,7 +402,7 @@ def fig3_class_profiles(data: dict) -> None:
         # eine fuenfte Konfiguration. Jetzt ein echter Kreis, also erkennbar als Bezugslinie.
         circ = np.linspace(0, 2 * np.pi, 240)
         ax.plot(circ, np.zeros_like(circ), color=rp.REF_LINE, lw=0.7, ls="-", zorder=1)
-        ax.text(0.5, -0.13, f"{rp.PHASE_LABEL[ph]}, $n$ = {len(df)} topics\n" +
+        ax.text(0.5, -0.13, f"{phase_label(ph)}, $n$ = {len(df)} topics\n" +
                 ", ".join(f"{rp.CLASS_EN[c]} {cnt[c]}" for c in CLS),
                 transform=ax.transAxes, ha="center", va="top", fontsize=rp.FS["annot"], color=rp.TEXT_MUTED, linespacing=1.3)
         rp.panel(ax, letter, polar=True)
@@ -423,10 +448,11 @@ def fig4_perturbation_flip(data: dict) -> None:
         blend = mtransforms.blended_transform_factory(ax.transData, ax.transAxes)
         ax.text(0.115, 0.97, "$\\leftarrow$ hybrid zone $\\Delta$ < 0.10", transform=blend, ha="left", va="top",
                 fontsize=rp.FS["small"], color=rp.TEXT_MUTED)
-        n = len(pt); n_flip = int((y > 0).sum()); xmax = float(x[y > 0].max())
-        ax.text(0.985, 0.90, f"{rp.PHASE_LABEL[ph]}\n$n$ = {n} topics\n"
-                             f"{n_flip} topics with flip probability > 0\n"
-                             f"highest margin with a flip: $\\Delta$ = {xmax:.3f}",
+        n = len(pt); n_flip = int((y > 0).sum())
+        # Ohne ein Topic mit Kipprisiko (etwa in einer sehr kleinen Phase) entfaellt die letzte Zeile.
+        kipp = f"\nhighest margin with a flip: $\\Delta$ = {float(x[y > 0].max()):.3f}" if n_flip else ""
+        ax.text(0.985, 0.90, f"{phase_label(ph)}\n$n$ = {n} topics\n"
+                             f"{n_flip} topics with flip probability > 0{kipp}",
                 transform=ax.transAxes, ha="right", va="top", fontsize=rp.FS["annot"],
                 color=rp.TEXT, linespacing=1.35)
         ax.set_xlim(-0.006, upper); ax.set_ylim(-0.02, 0.80)
@@ -466,7 +492,7 @@ def fig5_ws_reference_coherence(data: dict) -> None:
     info = {}
     for ph in (1, 2):
         df = data[ph]["classified"]
-        ro = pd.read_csv(PHASES[ph]["dir"] / f"reference_overlap_p{ph}.csv").set_index("topic")["ratio_vs_global"]
+        ro = pd.read_csv(PHASES[ph]["dir"] / f"reference_overlap_p{phase_nr(ph)}.csv").set_index("topic")["ratio_vs_global"]
         ws = df[df["signal_type"] == "Weak Signal"]
         raw = np.array([float(ro.get(t, np.nan)) for t in ws.index])
         xv = np.clip(raw, FLOOR, None)
@@ -505,8 +531,8 @@ def fig5_ws_reference_coherence(data: dict) -> None:
     ax.set_xticklabels(["0.2", "0.5", "1", "2", "5", "10", "20", "50", "100"])
     ax.xaxis.set_minor_locator(matplotlib.ticker.NullLocator())
     ax.set_yticks([ROW[1], ROW[2]])
-    ax.set_yticklabels([f"Phase 1\n(2000 to 2015)\n$n$ = {info[1]['n']}",
-                        f"Phase 2\n(2016 to 2025)\n$n$ = {info[2]['n']}"],
+    ax.set_yticklabels([phase_label_n(1, info[1]['n']),
+                        phase_label_n(2, info[2]['n'])],
                        fontsize=rp.FS["tick"], multialignment="left", linespacing=1.3)
     ax.tick_params(axis="y", length=0)
     ax.set_xlabel("Reference coherence $\\rho_t$ (log scale)")
@@ -563,11 +589,12 @@ def _loading_panel(ax, ph: int, k: int, show_ylabels: bool = True):
 
 
 def fig6_efa_loadings() -> None:
-    fig, axes = rp.figure("double", height_mm=105, ncols=2, gridspec_kw={"width_ratios": [5, 4]})
-    im = _loading_panel(axes[0], 1, 5, True)
-    _loading_panel(axes[1], 2, 4, False)
-    axes[0].set_xlabel(f"{rp.PHASE_LABEL[1]}: five factors")
-    axes[1].set_xlabel(f"{rp.PHASE_LABEL[2]}: four factors")
+    k1, k2 = referenz_faktoren(1), referenz_faktoren(2)       # Referenzloesung der EFA je Phase
+    fig, axes = rp.figure("double", height_mm=105, ncols=2, gridspec_kw={"width_ratios": [k1, k2]})
+    im = _loading_panel(axes[0], 1, k1, True)
+    _loading_panel(axes[1], 2, k2, False)
+    axes[0].set_xlabel(f"{phase_label(1)}: {ZAHLWORT_KLEIN.get(k1, k1)} factors")
+    axes[1].set_xlabel(f"{phase_label(2)}: {ZAHLWORT_KLEIN.get(k2, k2)} factors")
     rp.panel(axes[0], "A", x=-0.55); rp.panel(axes[1], "B", x=-0.06)   # je linke Kante des eigenen Blocks (A hat die Zeilenbeschriftung davor)
     fig.subplots_adjust(left=0.26, right=0.855, top=0.925, bottom=0.08, wspace=0.06)
     cax = fig.add_axes([0.888, 0.20, 0.013, 0.60])   # Platz fuer die gedrehte Beschriftung rechts
@@ -614,7 +641,7 @@ def figA1_temporal_evolution(data: dict) -> None:
             rp.grid(ax)
             # Freistellung statt schwarzem Kasten: Schwarz ist fuer Phase 1 reserviert und
             # stand vorher auch im Phase-2-Panel; ausserdem verdeckte der Kasten Daten.
-            ax.text(0.02, 0.96, rp.PHASE_LABEL[ph], transform=ax.transAxes, ha="left", va="top",
+            ax.text(0.02, 0.96, phase_label(ph), transform=ax.transAxes, ha="left", va="top",
                     fontsize=rp.FS["annot"], color=rp.TEXT, zorder=6,
                     bbox=dict(facecolor="white", edgecolor="none", alpha=0.85, pad=1.5))
             rp.panel(ax, next(letters))
@@ -654,7 +681,7 @@ def figA2_extended_tem(data: dict) -> None:
         ax.xaxis.set_minor_locator(matplotlib.ticker.NullLocator())
         ax.set_xticklabels(["0.001", "0.002", "0.005", "0.01", "0.02", "0.05"])
         ax.set_xlabel("Average topic proportion $\\bar{p}$ (log scale)")
-        ax.text(0.98, 0.97, f"{rp.PHASE_LABEL[ph]}\n$n$ = {len(mg)} topics", transform=ax.transAxes, ha="right", va="top",
+        ax.text(0.98, 0.97, f"{phase_label(ph)}\n$n$ = {len(mg)} topics", transform=ax.transAxes, ha="right", va="top",
                 fontsize=rp.FS["annot"], color=rp.TEXT)
         rp.grid(ax, "both")
         rp.panel(ax, letter)
@@ -685,7 +712,7 @@ def figA3_scree() -> None:
                 markeredgewidth=0.8, label="Parallel analysis (mean)", zorder=2)
         ax.axhline(1.0, color=rp.REF_LINE, ls=":", lw=0.7, label="Kaiser criterion ($\\lambda$ = 1)", zorder=1)
         ax.set_xticks(x); ax.set_xlabel("Factor number")
-        ax.text(0.98, 0.97, rp.PHASE_LABEL[ph], transform=ax.transAxes, ha="right", va="top", fontsize=rp.FS["annot"])
+        ax.text(0.98, 0.97, phase_label(ph), transform=ax.transAxes, ha="right", va="top", fontsize=rp.FS["annot"])
         rp.grid(ax); rp.panel(ax, letter)
     axes[0].set_ylabel("Eigenvalue")
     axes[0].legend(loc="upper right", bbox_to_anchor=(0.98, 0.88))
@@ -694,15 +721,16 @@ def figA3_scree() -> None:
 
 
 def figA4_factor_correlations() -> None:
-    fig, axes = rp.figure("double", height_mm=62, ncols=2, gridspec_kw={"width_ratios": [4, 3]})
+    ks = (referenz_faktoren(1), referenz_faktoren(2))         # Referenzloesung der EFA je Phase
+    fig, axes = rp.figure("double", height_mm=62, ncols=2, gridspec_kw={"width_ratios": [ks[0] - 1, ks[1] - 1]})
     # EINE Skala fuer beide Panels: es gibt nur eine Farbleiste, panelweise Grenzen waeren falsch.
     lim = 0.1
-    for ph, k in ((1, 5), (2, 4)):
+    for ph, k in zip((1, 2), ks):
         v = pd.read_csv(PHASES[ph]["dir"] / f"efa_phi_{k}f.csv", index_col=0).values.astype(float)
         off = v[~np.triu(np.ones_like(v, dtype=bool))]
         lim = max(lim, float(np.nanmax(np.abs(off))))
     lim = float(np.ceil(lim * 10) / 10)
-    for ax, ph, k, letter in zip(axes, (1, 2), (5, 4), "AB"):
+    for ax, ph, k, letter in zip(axes, (1, 2), ks, "AB"):
         phi = pd.read_csv(PHASES[ph]["dir"] / f"efa_phi_{k}f.csv", index_col=0)
         # Unteres Dreieck ohne Diagonale, wie FigA5: die obere Haelfte druckte jeden Wert doppelt,
         # und die Diagonale (1.00) spannte allein die Skala auf, sodass alle echten Werte weiss blieben.
@@ -723,7 +751,7 @@ def figA4_factor_correlations() -> None:
         ax.tick_params(length=0)
         for s in ax.spines.values():
             s.set_visible(False)
-        ax.set_xlabel(f"{rp.PHASE_LABEL[ph]}, {k} factors")
+        ax.set_xlabel(f"{phase_label(ph)}, {k} factors")
         rp.panel(ax, letter, x=-0.10)
     cb = fig.colorbar(im, ax=axes, fraction=0.03, pad=0.03, aspect=25)
     cb.set_label("Factor correlation $\\varphi$"); cb.ax.tick_params(labelsize=rp.FS["tick"], width=0.5); cb.outline.set_linewidth(0.5)
@@ -732,7 +760,7 @@ def figA4_factor_correlations() -> None:
 
 
 def figA5_indicator_correlations(ph: int) -> None:
-    ind = pd.read_csv(PHASES[ph]["dir"] / "indicators_16.csv", index_col=0)
+    ind = indikatoren.lade(PHASES[ph]["dir"])
     order = [i for _, inds in _indicator_groups() for i in inds if i in ind.columns]
     corr = ind[order].corr()
     mask = np.triu(np.ones_like(corr, dtype=bool), k=1)
@@ -763,7 +791,7 @@ def figA5_indicator_correlations(ph: int) -> None:
     cb.set_ticks([-1, -0.5, 0, 0.5, 1])
     cb.set_ticklabels(["$-$1", "$-$.5", "0", ".5", "1"])   # gleiche Schreibweise wie die Zellen (ohne fuehrende Null)
     fig.subplots_adjust(left=0.185, right=0.90, top=0.985, bottom=0.235)
-    rp.save(fig, f"FigA5{'ab'[ph - 1]}_indicator_correlations_phase{ph}", "double", OUT_DIR,
+    rp.save(fig, f"FigA5{'ab'[ph - 1]}_indicator_correlations_phase{phase_nr(ph)}", "double", OUT_DIR,
             note="Zellwerte 6.5 pt ohne fuehrende Null; Zahlen zusaetzlich als CSV im Supplement")
 
 
@@ -791,7 +819,7 @@ def figA6_dimension_heatmap(data: dict) -> None:
             ax.text(start + n / 2 - 0.5, -0.65, f"{rp.CLASS_EN[c].replace(' ', chr(10))}\n$n$ = {n}",
                     ha="center", va="bottom", fontsize=rp.FS["small"], color=rp.TEXT, linespacing=1.25)
             start += n
-        ax.set_xlabel(f"{rp.PHASE_LABEL[ph]}: topics sorted by\nconfiguration and Weak Signal distance")
+        ax.set_xlabel(f"{phase_label(ph)}: topics sorted by\nconfiguration and Weak Signal distance")
         for s_ in ax.spines.values():
             s_.set_visible(False)
         ax.tick_params(length=0)
@@ -815,7 +843,7 @@ def figA7_membership_heatmap(data: dict) -> None:
             ax.axvline(k - 0.5, color=rp.TEXT, lw=0.7, ls="--")
             ax.text(k - 0.5, -0.7, lab, ha="center", va="bottom", fontsize=rp.FS["small"], color=rp.TEXT)
         ax.set_xticks([0, n - 1]); ax.set_xticklabels(["1", str(n)])
-        ax.set_xlabel(f"{rp.PHASE_LABEL[ph]}: topics ranked by margin (high to low)")
+        ax.set_xlabel(f"{phase_label(ph)}: topics ranked by margin (high to low)")
         for s_ in ax.spines.values():
             s_.set_visible(False)
         ax.tick_params(length=0)
@@ -827,16 +855,43 @@ def figA7_membership_heatmap(data: dict) -> None:
     rp.save(fig, "FigA7_membership_heatmap", "double", OUT_DIR)
 
 
+def a8_skala(data: dict, n_top: int = 6):
+    """Skala und Ringe der Detailradare (FigA8a und FigA8b werden als Paar gelesen, deshalb fuer beide Phasen gleich).
+
+    Fest wie im berichteten Lauf (RADAR_A8_RANGE), solange die gezeigten Topics beider Phasen hineinpassen. Liegt ein
+    Wert ausserhalb, wird die Skala fuer beide Phasen gemeinsam in Schritten von 1.5 erweitert.
+    """
+    rmax, rmin = RADAR_A8_RANGE
+    werte = []
+    for ph in (1, 2):
+        df = data[ph]["classified"]
+        top = df[df["signal_type"] == MEMB_LABEL["m_ws"]].sort_values("ws_distance").head(n_top)
+        if len(top):
+            werte.append(top[DIM_NAMES].values.astype(float))
+    if werte:
+        hoch = max(float(np.nanmax(w)) for w in werte)
+        tief = min(float(np.nanmin(w)) for w in werte)
+        if hoch > rmax or tief < rmin:
+            rmax = max(rmax, 1.5 * float(np.ceil(hoch / 1.5)))
+            rmin = min(rmin, 1.5 * float(np.floor(tief / 1.5)))
+            print(f"  FigA8: Skala auf {rmin:g} bis {rmax:g} erweitert (gezeigte Werte von {tief:.2f} bis {hoch:.2f})")
+    schritt = 1.5 if rmax - rmin <= 6.0 else 3.0
+    ringe = [schritt * k for k in range(int(np.ceil(rmin / schritt - 1e-9)), int(np.floor(rmax / schritt + 1e-9)) + 1)]
+    return rmax, rmin, ringe, [f"{v:.1f}".replace("-", "$-$") for v in ringe]
+
+
 def figA8_ws_detail_radars(data: dict, ph: int, n_top: int = 6) -> None:
     df, kw = data[ph]["classified"], data[ph]["kw"]
     ws = df[df["signal_type"] == "Weak Signal"].sort_values("ws_distance")
     top = ws.head(n_top)
+    if top.empty:
+        raise ValueError("FigA8: keine Weak-Signal-Topics in der Phase")
     fig, axes = rp.figure("double", height_mm=118, nrows=2, ncols=3, polar=True)
     axes = axes.flatten()
     med = ws[DIM_NAMES].median().tolist()
-    # Feste, fuer beide Phasen gleiche Skala: FigA8a und FigA8b werden als Paar gelesen.
-    rmax, rmin = RADAR_A8_RANGE
-    assert top[DIM_NAMES].values.max() <= rmax and top[DIM_NAMES].values.min() >= rmin, "FigA8: Wert ausserhalb der festen Skala"
+    # Fuer beide Phasen gleiche Skala: FigA8a und FigA8b werden als Paar gelesen. Fest wie im berichteten Lauf, solange
+    # die gezeigten Topics hineinpassen, sonst gemeinsam erweitert (a8_skala).
+    rmax, rmin, ringe, ringnamen = a8_skala(data, n_top)
     for i, (idx, row) in enumerate(top.iterrows()):
         ax = axes[i]
         ang = radar_axes(ax, rp.DIM_EN_CODES, rmin=rmin, rmax=rmax, label_pad=1, codes=True)
@@ -845,7 +900,7 @@ def figA8_ws_detail_radars(data: dict, ph: int, n_top: int = 6) -> None:
         ax.plot(a, closed(row[DIM_NAMES].tolist()), color=rp.CLASS_COLOR["Weak Signal"], lw=1.0, marker="o", markersize=2.5,
                 markeredgecolor=rp.CLASS_EDGE["Weak Signal"], markeredgewidth=0.4, zorder=3)
         ax.fill(a, closed(row[DIM_NAMES].tolist()), color=rp.CLASS_COLOR["Weak Signal"], alpha=0.10, zorder=2)
-        rp.radial_ticks(ax, [-1.5, 0.0, 1.5, 3.0], ["$-$1.5", "0.0", "1.5", "3.0"], angle_deg=36)
+        rp.radial_ticks(ax, ringe, ringnamen, angle_deg=36)
         kws = lead_terms([w for w, _ in kw.get(idx, [])])
         other = max(row["m_trend"], row["m_ec"], row["m_latent"])
         # pad 6 war zu wenig: die EO-Beschriftung am oberen Rand des Radars lag auf der
@@ -853,12 +908,14 @@ def figA8_ws_detail_radars(data: dict, ph: int, n_top: int = 6) -> None:
         ax.set_title(f"T{idx}: {kws}\n$m_{{\\mathrm{{ws}}}}$ = {row['m_ws']:.2f}, $\\Delta$ = {row['m_ws'] - other:.2f}",
                      fontsize=rp.FS["annot"], pad=17, color=rp.TEXT, linespacing=1.3)
         rp.panel(ax, "ABCDEF"[i], polar=True)
+    for ax in axes[len(top):]:                 # weniger Weak-Signal-Topics als Felder: die uebrigen bleiben leer
+        ax.set_visible(False)
     from matplotlib.lines import Line2D
     fig.legend(handles=[Line2D([0], [0], color=rp.CLASS_COLOR["Weak Signal"], marker="o", markersize=3, lw=1.0, label="Topic profile"),
                         Line2D([0], [0], color=rp.REF_LINE, ls="--", lw=0.7, label="Weak Signal median of the phase")],
                loc="lower center", ncol=2, bbox_to_anchor=(0.5, 0.0))
     fig.subplots_adjust(left=0.05, right=0.95, top=0.84, bottom=0.10, hspace=0.72, wspace=0.35)
-    rp.save(fig, f"FigA8{'ab'[ph - 1]}_ws_detail_radars_phase{ph}", "double", OUT_DIR)
+    rp.save(fig, f"FigA8{'ab'[ph - 1]}_ws_detail_radars_phase{phase_nr(ph)}", "double", OUT_DIR)
 
 
 def figA9_structure_compare(data: dict, q: float = 0.90) -> None:
@@ -883,9 +940,9 @@ def figA9_structure_compare(data: dict, q: float = 0.90) -> None:
     # die Phasenbezeichnung viermal in voller Laenge.
     from matplotlib.lines import Line2D
     hs = [Line2D([0], [0], color=rp.PHASE_COLOR[1], lw=1.0, marker="o", markersize=2.8,
-                 label=f"{rp.PHASE_LABEL[1]}, $n$ = {len(data[1]['classified'])}"),
+                 label=f"{phase_label(1)}, $n$ = {len(data[1]['classified'])}"),
           Line2D([0], [0], color=rp.PHASE_COLOR[2], lw=2.2, marker="s", markersize=5.0,
-                 label=f"{rp.PHASE_LABEL[2]}, $n$ = {len(data[2]['classified'])}"),
+                 label=f"{phase_label(2)}, $n$ = {len(data[2]['classified'])}"),
           Line2D([0], [0], color=rp.TEXT_MUTED, lw=1.2, ls="-", label="90th percentile"),
           Line2D([0], [0], color=rp.TEXT_MUTED, lw=1.0, ls=":", marker="o", markersize=2.4,
                  markerfacecolor="white", label="Median")]
@@ -901,8 +958,8 @@ def figA10_topic_quality() -> None:
     fig, axes = rp.figure("double", height_mm=58, ncols=2)
     for ax, (col, lab), letter in zip(axes, specs, "AB"):
         dat = [p1[col].dropna().values, p2[col].dropna().values]
-        ax.boxplot(dat, tick_labels=[f"Phase 1\n(2000 to 2015)\n$n$ = {len(p1)}",
-                                     f"Phase 2\n(2016 to 2025)\n$n$ = {len(p2)}"], widths=0.45,
+        ax.boxplot(dat, tick_labels=[phase_label_n(1, len(p1)),
+                                     phase_label_n(2, len(p2))], widths=0.45,
                    patch_artist=True, showmeans=True,
                    medianprops=dict(color=rp.TEXT, lw=1.0),
                    meanprops=dict(marker="D", markerfacecolor=rp.TEXT_MUTED, markeredgecolor=rp.TEXT_MUTED, markersize=3.5),
@@ -936,7 +993,7 @@ def figA11_perturbation_by_class() -> None:
                         ha="center", va="bottom", fontsize=rp.FS["small"], color=rp.TEXT)
         ax.set_xticks(x); ax.set_xticklabels([f"{l}\n($n$ = {int(summ.iloc[0][f'n_{c}'])})" for c, l in zip(classes, labs)])
         ax.set_ylim(0, 45)
-        ax.text(0.98, 0.97, rp.PHASE_LABEL[ph], transform=ax.transAxes, ha="right", va="top", fontsize=rp.FS["annot"])
+        ax.text(0.98, 0.97, phase_label(ph), transform=ax.transAxes, ha="right", va="top", fontsize=rp.FS["annot"])
         rp.grid(ax); rp.panel(ax, letter)
     axes[0].set_ylabel("Flip rate of the dominant\nconfiguration (%)")
     axes[0].legend(loc="upper right", bbox_to_anchor=(0.98, 0.88))
@@ -1001,8 +1058,8 @@ def figP1_migration_sankey(cross: dict) -> None:
                                             linewidth=0.4, zorder=3))
             ax.text(x + dx, (top + bot) / 2, f"{rp.CLASS_EN[CLS[k]]}\n$n$ = {int(tot.iloc[k])}", ha=ha, va="center",
                     fontsize=rp.FS["annot"], color=rp.TEXT, linespacing=1.2)
-    ax.text(xl - bw / 2, 1.03, rp.PHASE_LABEL[1], ha="center", va="bottom", fontsize=rp.FS["label"], fontweight="bold")
-    ax.text(xr + bw / 2, 1.03, rp.PHASE_LABEL[2], ha="center", va="bottom", fontsize=rp.FS["label"], fontweight="bold")
+    ax.text(xl - bw / 2, 1.03, phase_label(1), ha="center", va="bottom", fontsize=rp.FS["label"], fontweight="bold")
+    ax.text(xr + bw / 2, 1.03, phase_label(2), ha="center", va="bottom", fontsize=rp.FS["label"], fontweight="bold")
     ax.set_xlim(0, 1); ax.set_ylim(-0.01, 1.10); ax.axis("off")
     fig.subplots_adjust(left=0.005, right=0.995, top=0.995, bottom=0.005)
     rp.save(fig, "FigP1_migration_sankey", "double", OUT_DIR, note=f"{len(m)} mutual-best pairs")
@@ -1046,12 +1103,12 @@ def figP2_membership_shift(cross: dict) -> None:
     ax.set_xlim(-0.5, 3.5); ax.set_ylim(3.5, -0.5)
     ax.set_xticks(range(4)); ax.set_xticklabels([rp.CLASS_EN[c].replace(" ", "\n") for c in CLS])
     ax.set_yticks(range(4)); ax.set_yticklabels([rp.CLASS_EN[c].replace(" ", "\n") for c in CLS])
-    ax.set_xlabel("Phase 2 configuration"); ax.set_ylabel("Phase 1 configuration")
+    ax.set_xlabel(f"Phase {phase_nr(2)} configuration"); ax.set_ylabel(f"Phase {phase_nr(1)} configuration")
     ax.tick_params(length=0)
     for s in ax.spines.values():
         s.set_visible(False)
     cb = fig.colorbar(plt.cm.ScalarMappable(norm=norm, cmap=rp.CMAP_DIV), ax=ax, fraction=0.045, pad=0.04)
-    cb.set_label("Mean $\\Delta m_{\\mathrm{ws}}$ (Phase 2 $-$ Phase 1)")
+    cb.set_label(f"Mean $\\Delta m_{{\\mathrm{{ws}}}}$ (Phase {phase_nr(2)} $-$ Phase {phase_nr(1)})")
     cb.ax.tick_params(labelsize=rp.FS["tick"], width=0.5); cb.outline.set_linewidth(0.5)
     cb.set_ticks([-0.3, -0.2, -0.1, 0.0, 0.1, 0.2, 0.3])
     cb.set_ticklabels(["$-$0.30", "$-$0.20", "$-$0.10", "0.00", "+0.10", "+0.20", "+0.30"])  # Vorzeichen wie in den Zellen
@@ -1162,18 +1219,36 @@ def main() -> None:
         ("FigA11", lambda: figA11_perturbation_by_class()),
     ]
     cross = None
+    gescheitert = []
+
+    def versuche(name, fn):
+        """Eine Abbildung, die scheitert (etwa in einer Phase mit sehr wenigen Topics), haelt die uebrigen nicht auf."""
+        try:
+            return fn()
+        except Exception as e:
+            import traceback
+            traceback.print_exc()
+            plt.close("all")
+            gescheitert.append(name)
+            print(f"GESCHEITERT {name}: {type(e).__name__}")
+            return None
+
     for name, fn in jobs:
         if want(name):
-            fn()
+            versuche(name, fn)
     if any(want(n) for n in ("FigP1", "FigP2", "FigP3")) and (CROSS_DIR / "topic_matches_mutual.csv").exists():
-        cross = load_cross(data)
-        if want("FigP1"):
-            figP1_migration_sankey(cross)
-        if want("FigP2"):
-            figP2_membership_shift(cross)
-        if want("FigP3"):
-            figP3_signature_scatter(cross)
+        cross = versuche("Paardaten fuer FigP1 bis FigP3", lambda: load_cross(data))
+        if cross is not None:
+            if want("FigP1"):
+                versuche("FigP1", lambda: figP1_migration_sankey(cross))
+            if want("FigP2"):
+                versuche("FigP2", lambda: figP2_membership_shift(cross))
+            if want("FigP3"):
+                versuche("FigP3", lambda: figP3_signature_scatter(cross))
     rp.write_manifest(OUT_DIR)
+    if gescheitert:
+        print("gescheitert:", ", ".join(gescheitert), "| die uebrigen Abbildungen liegen in", OUT_DIR)
+        raise SystemExit(1)
     print("fertig:", OUT_DIR)
 
 

@@ -41,6 +41,7 @@ from config import (
     OUTPUT_DIR, EFA_MIN_VARIANCE, EFA_PARALLEL_N_ITER, DIM_COLORS,
     DIM_SHORT_CODES, FIG_DPI,
 )
+import indikatoren
 
 
 # Vertraeglichkeit factor_analyzer 0.5.1 mit scikit-learn ab 1.8. factor_analyzer ruft
@@ -68,24 +69,8 @@ def _kompat_sklearn_check_array() -> bool:
 KOMPAT_SKLEARN_AKTIV = _kompat_sklearn_check_array()
 
 
-THEORETICAL_MAPPING = {
-    "keyword_volatility": "Epistemische Offenheit",
-    "disciplinary_entropy": "Epistemische Offenheit",
-    "semantic_incoherence": "Epistemische Offenheit",
-    "relative_proportion_inv": "Wahrnehmbarkeit",
-    "noise_ratio": "Wahrnehmbarkeit",
-    "journal_specificity": "Wahrnehmbarkeit",
-    "temporal_novelty": "Entwicklungsphase",
-    "terminological_instability": "Entwicklungsphase",
-    "review_absence": "Entwicklungsphase",
-    "author_concentration": "Diffusion",
-    "institutional_concentration": "Diffusion",
-    "geographic_concentration": "Diffusion",
-    "citation_concentration": "Diffusion",
-    "growth_rate": "Wirkungspotenzial",
-    "citation_momentum": "Wirkungspotenzial",
-    "field_breadth": "Wirkungspotenzial",
-}
+# Indikator -> theoretische Dimension, aus config.INDICATOR_DIMENSIONS (ab V2.7 die 18 Plaetze)
+THEORETICAL_MAPPING = indikatoren.dimension_von()
 
 DIM_ORDER = [
     "Epistemische Offenheit", "Wahrnehmbarkeit",
@@ -456,7 +441,7 @@ def run():
     print("SCHRITT 3: STRUKTURENTDECKUNG — EFA (minres, Oblimin)")
     print("=" * 70)
 
-    indicator_df = pd.read_csv(OUTPUT_DIR / "indicators_16.csv", index_col="topic")
+    indicator_df = indikatoren.lade(OUTPUT_DIR)
     print(f"Indikator-Matrix geladen: {indicator_df.shape}")
 
     variances = indicator_df.std()

@@ -11,7 +11,7 @@ import warnings
 warnings.filterwarnings("ignore")
 
 from config import (
-    OUTPUT_DIR, SIGNAL_COLORS, DIM_COLORS, DIM_NAMES,
+    OUTPUT_DIR, SIGNAL_COLORS, SIGNAL_NAMES, DIM_COLORS, DIM_NAMES,
     DIM_SHORT_CODES, DIM_SHORT_LIST, FIG_DPI,
 )
 
@@ -20,12 +20,11 @@ DIM_LABELS_RADAR = DIM_SHORT_LIST
 
 
 MEMBERSHIP_COLUMNS = ["m_ws", "m_trend", "m_ec", "m_latent"]
-MEMBERSHIP_LABELS = {
-    "m_ws":     "Weak Signal",
-    "m_trend":  "Trend",
-    "m_ec":     "Emerging Concept",
-    "m_latent": "Latent/Mixed",
-}
+# Namen der Konfigurationen aus config.SIGNAL_NAMES (ab V2.7: Emergent und Complement)
+MEMBERSHIP_LABELS = dict(SIGNAL_NAMES)
+# Reihenfolge in den Heatmaps und im Zeitverlauf; Beschriftung der Spalten der Membership-Heatmap
+TYPE_ORDER = [MEMBERSHIP_LABELS[c] for c in ("m_ws", "m_ec", "m_latent", "m_trend")]
+MEMBERSHIP_TICKS = [MEMBERSHIP_LABELS[c] for c in MEMBERSHIP_COLUMNS]
 
 
 def derive_argmax_representation(memberships: pd.DataFrame) -> pd.DataFrame:
@@ -175,8 +174,7 @@ def plot_extended_tem(classified: pd.DataFrame, tem_metrics: pd.DataFrame,
 
 def plot_dimension_heatmap(classified: pd.DataFrame, topic_keywords: dict,
                            output_path: str):
-    type_order = {"Weak Signal": 0, "Emerging Concept": 1,
-                  "Latent/Mixed": 2, "Trend": 3}
+    type_order = {name: i for i, name in enumerate(TYPE_ORDER)}
     sorted_df = classified.copy()
     sorted_df["type_order"] = sorted_df["signal_type"].map(type_order)
     sorted_df = sorted_df.sort_values(["type_order", "ws_distance"])
@@ -309,7 +307,7 @@ def plot_temporal_evolution(df_topics: pd.DataFrame, classified: pd.DataFrame,
 
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(16, 6))
 
-    order = ["Weak Signal", "Emerging Concept", "Latent/Mixed", "Trend"]
+    order = list(TYPE_ORDER)
     cumsum = pd.DataFrame(0, index=props.index, columns=["base"])
     for st in order:
         if st in props.columns:
@@ -362,7 +360,7 @@ def plot_membership_heatmap(classified: pd.DataFrame, topic_keywords: dict,
 
     ax.set_xticks(range(len(MEMBERSHIP_COLUMNS)))
     ax.set_xticklabels(
-        ["Weak Signal", "Trend", "Emerging Concept", "Latent"],
+        MEMBERSHIP_TICKS,
         fontsize=10, rotation=20, ha="right"
     )
     ax.set_yticks(range(len(labels)))

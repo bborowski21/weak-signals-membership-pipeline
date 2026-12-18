@@ -7,6 +7,8 @@ from pathlib import Path
 
 import pandas as pd
 
+import config
+
 
 BASE_DIR = Path(__file__).parent
 PARENT_DIR = BASE_DIR.parent
@@ -45,7 +47,7 @@ def parse_phase_arg() -> str:
 
 
 def ensure_indicators_done(output_dir: Path) -> None:
-    required = ["indicators_16.csv"]
+    required = [config.INDICATOR_FILE]
     missing = [f for f in required if not (output_dir / f).exists()]
     if missing:
         print(f"FEHLER: Indikator-Outputs in {output_dir} unvollständig.")
@@ -65,16 +67,16 @@ def main() -> None:
     print("=" * 70)
     print(f"EFA/PCA — {cfg['label']}")
     print("=" * 70)
-    print(f"  Indikatoren : {output_dir / 'indicators_16.csv'}")
+    print(f"  Indikatoren : {output_dir / config.INDICATOR_FILE}")
     print(f"  Output      : {output_dir}")
     print()
 
     ensure_indicators_done(output_dir)
 
-    ind_path = output_dir / "indicators_16.csv"
-    ind_backup_path = output_dir / "indicators_16_full.csv"
+    ind_path = output_dir / config.INDICATOR_FILE
+    ind_backup_path = output_dir / config.INDICATOR_FILE.replace(".csv", "_full.csv")
 
-    ind_df = pd.read_csv(ind_path, index_col="topic")
+    ind_df = pd.read_csv(ind_path, index_col="topic", **config.INDICATOR_READ_KWARGS)
     all_nan_cols = ind_df.columns[ind_df.isna().all()].tolist()
 
     backup_created = False
@@ -88,7 +90,6 @@ def main() -> None:
         print()
 
     try:
-        import config
         config.DATA_PATH = data_path
         config.OUTPUT_DIR = output_dir
         config.PHASE_YEAR_MIN = year_min

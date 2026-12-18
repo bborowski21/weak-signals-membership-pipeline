@@ -15,7 +15,7 @@ import warnings
 warnings.filterwarnings("ignore")
 
 from config import (
-    BASE_DIR, SIGNAL_COLORS, DIM_COLORS, DIM_NAMES,
+    BASE_DIR, SIGNAL_COLORS, SIGNAL_NAMES, DIM_COLORS, DIM_NAMES,
     DIM_SHORT_CODES, DIM_SHORT_LIST, FIG_DPI,
 )
 
@@ -25,16 +25,20 @@ P1_DIR = BASE_DIR / "output_phase1"
 P2_DIR = BASE_DIR / "output_phase2"
 CROSS_DIR = BASE_DIR / "output_cross_phase"
 
+# Das verglichene Paar benachbarter Phasen. Der Treiber (phasenschalter/felder_lauf.py) setzt je Paar
+# die Ordner, die Phasennummern und die Jahre aus der Phasentabelle; ohne Treiber gilt das Paar (1, 2).
+P1_NR, P2_NR = 1, 2
+P1_JAHRE, P2_JAHRE = (2000, 2015), (2016, 2025)
+# Im Streudiagramm hervorgehobene Topics der spaeteren Phase, {Topic: Beschriftung}. Die Auswahl haengt
+# am Lauf (Topic-Nummern) und wird vom Aufrufer gesetzt.
+ANNOT_P2 = {}
+
 
 
 MEMBERSHIP_COLUMNS = ["m_ws", "m_trend", "m_ec", "m_latent"]
-MEMBERSHIP_LABELS = {
-    "m_ws":     "Weak Signal",
-    "m_trend":  "Trend",
-    "m_ec":     "Emerging Concept",
-    "m_latent": "Latent/Mixed",
-}
-SIGNAL_ORDER = ["Weak Signal", "Emerging Concept", "Trend", "Latent/Mixed"]
+# Namen der Konfigurationen aus config.SIGNAL_NAMES (ab V2.7: Emergent und Complement)
+MEMBERSHIP_LABELS = dict(SIGNAL_NAMES)
+SIGNAL_ORDER = [MEMBERSHIP_LABELS[c] for c in ("m_ws", "m_ec", "m_trend", "m_latent")]
 
 
 
@@ -86,8 +90,12 @@ def _load_matches(prefer_mutual: bool = True) -> pd.DataFrame:
 
 
 
-PHASE1_LABEL = "Phase 1\n2000\u20132015"
-PHASE2_LABEL = "Phase 2\n2016\u20132025"
+def _label_zweizeilig(nr, jahre) -> str:
+    return f"Phase {nr}\n{jahre[0]}\u2013{jahre[1]}"
+
+
+def _label_einzeilig(nr, jahre) -> str:
+    return f"Phase {nr} ({jahre[0]}\u2013{jahre[1]})"
 
 
 def _ribbon_path(x0, y0_top, y0_bot, x1, y1_top, y1_bot, c=0.5):
@@ -234,9 +242,9 @@ def plot_migration_sankey(df_p1: pd.DataFrame, df_p2: pd.DataFrame,
                     fontsize=11, fontweight="bold", color="#222222",
                     linespacing=1.25)
 
-    ax.text(x_left - box_w / 2.0, 1.045, PHASE1_LABEL, ha="center",
+    ax.text(x_left - box_w / 2.0, 1.045, _label_zweizeilig(P1_NR, P1_JAHRE), ha="center",
             va="bottom", fontsize=11.5, fontweight="bold", color="#222222")
-    ax.text(x_right + box_w / 2.0, 1.045, PHASE2_LABEL, ha="center",
+    ax.text(x_right + box_w / 2.0, 1.045, _label_zweizeilig(P2_NR, P2_JAHRE), ha="center",
             va="bottom", fontsize=11.5, fontweight="bold", color="#222222")
 
     ax.set_xlim(0, 1)
@@ -254,7 +262,7 @@ def plot_migration_sankey(df_p1: pd.DataFrame, df_p2: pd.DataFrame,
     n_total_knapp = int(m["is_knapp"].sum())
     n_total_clear = int(len(m) - n_total_knapp)
     print(f"  Matches: {len(m)} | klar (Margin >= 0.10 beidseitig): "
-          f"{n_total_clear} | knapp (Margin < 0.10 in P1 oder P2): "
+          f"{n_total_clear} | knapp (Margin < 0.10 in P{P1_NR} oder P{P2_NR}): "
           f"{n_total_knapp}")
     return {
         "n_matches": int(len(m)),
@@ -300,15 +308,15 @@ def plot_membership_shift_heatmap(df_p1: pd.DataFrame, df_p2: pd.DataFrame,
         mean_mat, annot=annot, fmt="",
         cmap="RdBu_r", center=0.0, vmin=-vmax, vmax=vmax,
         xticklabels=cls, yticklabels=cls,
-        cbar_kws={"label": "Mittlere $\\Delta m_{ws}$ (P2 − P1)"},
+        cbar_kws={"label": f"Mittlere $\\Delta m_{{ws}}$ (P{P2_NR} − P{P1_NR})"},
         linewidths=0.5, linecolor="white",
         ax=ax,
     )
-    ax.set_xlabel("Phase 2: Argmax-Klasse", fontsize=11)
-    ax.set_ylabel("Phase 1: Argmax-Klasse", fontsize=11)
+    ax.set_xlabel(f"Phase {P2_NR}: Argmax-Klasse", fontsize=11)
+    ax.set_ylabel(f"Phase {P1_NR}: Argmax-Klasse", fontsize=11)
     ax.set_title(
         "Membership-Verschiebung der Weak-Signal-Dimension\n"
-        "ueber Argmax-Migrationspfade (Delta m_ws, P2 − P1)",
+        f"ueber Argmax-Migrationspfade (Delta m_ws, P{P2_NR} − P{P1_NR})",
         fontsize=13, pad=12,
     )
     for tlab, c in zip(ax.get_xticklabels(), cls):
@@ -352,18 +360,18 @@ def plot_structure_compare_radar(df_p1: pd.DataFrame, df_p2: pd.DataFrame,
     vals_p1_q = [s_p1[d][0] for d in DIM_NAMES]; vals_p1_q += vals_p1_q[:1]
     vals_p1_m = [s_p1[d][1] for d in DIM_NAMES]; vals_p1_m += vals_p1_m[:1]
     ax.plot(angles, vals_p1_q, "o-", color="#34495E", linewidth=2.2,
-            label=f"Phase 1, q={int(q*100)} (n={len(df_p1)})")
+            label=f"Phase {P1_NR}, q={int(q*100)} (n={len(df_p1)})")
     ax.fill(angles, vals_p1_q, alpha=0.10, color="#34495E")
     ax.plot(angles, vals_p1_m, ":", color="#34495E", linewidth=1.2, alpha=0.7,
-            label="Phase 1, Median")
+            label=f"Phase {P1_NR}, Median")
 
     vals_p2_q = [s_p2[d][0] for d in DIM_NAMES]; vals_p2_q += vals_p2_q[:1]
     vals_p2_m = [s_p2[d][1] for d in DIM_NAMES]; vals_p2_m += vals_p2_m[:1]
     ax.plot(angles, vals_p2_q, "s-", color="#E67E22", linewidth=2.2,
-            label=f"Phase 2, q={int(q*100)} (n={len(df_p2)})")
+            label=f"Phase {P2_NR}, q={int(q*100)} (n={len(df_p2)})")
     ax.fill(angles, vals_p2_q, alpha=0.10, color="#E67E22")
     ax.plot(angles, vals_p2_m, ":", color="#E67E22", linewidth=1.2, alpha=0.7,
-            label="Phase 2, Median")
+            label=f"Phase {P2_NR}, Median")
 
     ax.set_xticks(angles[:-1])
     ax.set_xticklabels(DIM_SHORT_LIST, fontsize=13)
@@ -414,8 +422,7 @@ def plot_ws_membership_scatter(df_p1: pd.DataFrame, df_p2: pd.DataFrame,
     """
     FLOOR = 0.25  # Anzeigeboden fuer rho_t -> 0 auf der Log-Skala
     PHASE_COLORS = {1: "#2C3E50", 2: "#E67E22"}
-    PHASE_LABELS = {1: "Phase 1 (2000–2015)", 2: "Phase 2 (2016–2025)"}
-    ANNOT_P2 = {0: "T0", 73: "T73", 141: "T141", 188: "T188", 153: "T153"}
+    PHASE_LABELS = {1: _label_einzeilig(P1_NR, P1_JAHRE), 2: _label_einzeilig(P2_NR, P2_JAHRE)}
 
     fig, ax = plt.subplots(figsize=(9.2, 6.2))
     ax.axhspan(FLOOR * 0.88, 1.0, color="#E74C3C", alpha=0.07, zorder=0)
@@ -481,8 +488,8 @@ def run() -> dict:
     print(f"  P2-Output    : {P2_DIR}")
     print(f"  Cross-Output : {CROSS_DIR}")
 
-    df_p1 = _load_phase(P1_DIR, "Phase 1")
-    df_p2 = _load_phase(P2_DIR, "Phase 2")
+    df_p1 = _load_phase(P1_DIR, f"Phase {P1_NR}")
+    df_p2 = _load_phase(P2_DIR, f"Phase {P2_NR}")
     matches = _load_matches(prefer_mutual=True)
     print(f"  Topics P1    : {len(df_p1)}")
     print(f"  Topics P2    : {len(df_p2)}")
@@ -502,8 +509,8 @@ def run() -> dict:
     info_radar = plot_structure_compare_radar(df_p1, df_p2, out_radar)
 
     print("4. WS-Membership-Streudiagramm (m_ws x rho_t)...")
-    ro1 = _load_reference_overlap(P1_DIR, 1)
-    ro2 = _load_reference_overlap(P2_DIR, 2)
+    ro1 = _load_reference_overlap(P1_DIR, P1_NR)
+    ro2 = _load_reference_overlap(P2_DIR, P2_NR)
     out_scatter = CROSS_DIR / "ws_membership_scatter.png"
     info_scatter = plot_ws_membership_scatter(df_p1, df_p2, ro1, ro2, out_scatter)
 

@@ -24,9 +24,10 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--root', required=True)
     ap.add_argument('--out', default='klassenanteile_null.csv')
+    ap.add_argument('--phasen', default='1,2', help='Nummern der Phasen, durch Komma getrennt')
     a = ap.parse_args()
     rows = []
-    for ph in (1, 2):
+    for ph in [int(x) for x in a.phasen.split(',')]:
         d = Path(a.root) / f'output_phase{ph}'
         sm = pd.read_csv(d / 'signal_memberships.csv')
         am = sm[COLS].idxmax(axis=1)

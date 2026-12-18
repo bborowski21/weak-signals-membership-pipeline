@@ -42,7 +42,8 @@ def parse_phase_arg() -> str:
 
 
 def ensure_inputs_ready(output_dir: Path) -> None:
-    required = ["indicators_16.csv", "topic_assignments.csv"]
+    import config
+    required = [config.INDICATOR_FILE, "topic_assignments.csv"]
     missing = [f for f in required if not (output_dir / f).exists()]
     if missing:
         print(f"FEHLER: Voraussetzungen in {output_dir} unvollständig.")

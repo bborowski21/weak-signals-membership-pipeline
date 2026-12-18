@@ -7,7 +7,7 @@ zu erwarten, wenn zwischen den Indikatoren keinerlei Kovarianz bestuende? Das Nu
 gezielt Struktur und laesst alles andere unveraendert.
 
 Zwei Nullmodelle, beide erhalten die Randverteilung jedes Indikators exakt:
-  N1 "independent"  Jede der 16 Indikatorspalten wird unabhaengig ueber die Topics permutiert.
+  N1 "independent"  Jede Indikatorspalte (ab V2.7 die 18 Plaetze) wird unabhaengig ueber die Topics permutiert.
                     Zerstoert jede Kovarianz, auch innerhalb einer Dimension.
                     Test: Gibt es ueberhaupt Struktur, die das Framework aufgreift?
   N2 "block"        Alle Indikatoren einer Dimension werden mit derselben Permutation verschoben.
@@ -15,8 +15,8 @@ Zwei Nullmodelle, beide erhalten die Randverteilung jedes Indikators exakt:
                     zwischen den Dimensionen. Test: Traegt das Konfigurationsmuster ueber die
                     einzelnen Dimensionen hinaus Information?
 
-Rechnung: Dimensionsscores und Memberships mit dem unveraenderten Pipeline-Code
-(step02_indicators.compute_dimension_scores, step02_memberships.compute_memberships).
+Rechnung: Zugehoerigkeiten mit der Schicht von V2.6 (schicht18.memberships). Die Menge der gueltigen Plaetze wird an
+der unveraenderten Matrix der Phase bestimmt; die Strukturmasse (Interkorrelationen) rechnen nur mit diesen Plaetzen.
 Kennzahlen je Replikat: Anteil Margin >= 0,10 (eindeutige Profile), Anteil < 0,05, Median und
 Mittel der Margin, Mittel des hoechsten Memberships, Anteil je Konfiguration, mittlere
 Interkorrelation der Kerndimensionen. Der p-Wert ist der Anteil der Replikate, deren Statistik
@@ -24,7 +24,8 @@ den realen Wert erreicht oder uebertrifft (einseitig, exakt in der Richtung der 
 
 Aufruf (im Pipeline-Ordner, nach run_all_phases):
     python3 nullmodel_experiment.py [--root PFAD] [--code PFAD] [--reps 1000] [--seed 20260904]
-Liest  : output_phase{1,2}/indicators_16.csv, signal_memberships.csv
+         --phasen 1,2,3  Nummern der Phasen (Standard 1,2)
+Liest  : output_phase<N>/indicators_18.csv (config.INDICATOR_FILE), signal_memberships.csv
 Schreibt: output_phase{1,2}/nullmodel_summary.csv, nullmodel_replicates.csv;
           nullmodel_summary_both_phases.csv; figures_paper/nullmodel_margin.png/.pdf
 Keine Rohdaten (WoS/KATI) beteiligt; nur abgeleitete Indikatorwerte.
@@ -38,7 +39,7 @@ import numpy as np
 import pandas as pd
 
 MEMB = ["m_ws", "m_trend", "m_ec", "m_latent"]
-LABEL = {"m_ws": "Weak signal", "m_trend": "Trend", "m_ec": "Emerging concept", "m_latent": "Latent/mixed"}
+LABEL = {"m_ws": "Weak Signal", "m_trend": "Trend", "m_ec": "Emergent", "m_latent": "Complement"}
 MODELS = ["independent", "block"]
 
 
@@ -90,18 +91,22 @@ def permute(ind: pd.DataFrame, model: str, groups: list, rng) -> pd.DataFrame:
 
 
 def run_phase(root: Path, phase: int, reps: int, seed: int):
-    from step02_indicators import compute_dimension_scores
-    from step02_memberships import compute_memberships
+    import indikatoren
+    import schicht18
     from config import INDICATOR_DIMENSIONS
 
     out_dir = root / f"output_phase{phase}"
-    ind = pd.read_csv(out_dir / "indicators_16.csv", index_col=0)
+    ind = indikatoren.lade(out_dir)
     ref = pd.read_csv(out_dir / "signal_memberships.csv", index_col=0)
-    base = compute_memberships(ind, compute_dimension_scores(ind))
+    gueltig = schicht18.gueltige(ind)                 # gueltige Plaetze der Phase, gelten fuer alle Replikate
+    base = schicht18.memberships(ind, gueltig)
     assert np.abs(base[MEMB].values - ref.loc[base.index, MEMB].values).max() < 1e-6, "Baseline weicht ab"
     cols = list(ind.columns)
     groups = [[cols.index(c) for c in inds if c in cols] for inds in INDICATOR_DIMENSIONS.values()]
-    real = stats(base, ind, groups)
+    # Strukturmasse nur ueber die gueltigen Plaetze (permutiert werden alle Spalten)
+    cols_g = [c for c in cols if c in gueltig]
+    groups_g = [[cols_g.index(c) for c in inds if c in cols_g] for inds in INDICATOR_DIMENSIONS.values()]
+    real = stats(base, ind[cols_g], groups_g)
 
     rows, summary = [], []
     for model in MODELS:
@@ -111,8 +116,8 @@ def run_phase(root: Path, phase: int, reps: int, seed: int):
             perm = permute(ind, model, groups, rng)
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore")
-                memb = compute_memberships(perm, compute_dimension_scores(perm))
-            s = stats(memb, perm, groups)
+                memb = schicht18.memberships(perm, gueltig)
+            s = stats(memb, perm[cols_g], groups_g)
             s.update({"phase": phase, "model": model, "rep": r})
             rec.append(s)
         rec = pd.DataFrame(rec)
@@ -154,7 +159,9 @@ def make_figure(root: Path, results: dict):
     fig_dir.mkdir(exist_ok=True)
     plt.rcParams.update({"font.family": "DejaVu Sans", "font.size": 8, "axes.spines.top": False,
                          "axes.spines.right": False, "axes.linewidth": 0.6})
-    fig, axes = plt.subplots(1, 2, figsize=(7.5, 2.6), sharey=True)
+    n_ph = len(results)                                # je Phase ein Feld; zwei Phasen wie bisher 7,5 Zoll breit
+    fig, axes = plt.subplots(1, n_ph, figsize=(3.75 * n_ph, 2.6), sharey=True, squeeze=False)
+    axes = axes[0]
     colors = {"independent": "#c6d7ea", "block": "#5b8ec4"}
     for ax, (phase, (summ, rec, real)) in zip(axes, sorted(results.items())):
         for model in MODELS:
@@ -175,7 +182,7 @@ def make_figure(root: Path, results: dict):
     plt.close(fig)
 
     # Zweite Abbildung: die beiden Strukturmasse, beobachtet gegen Nullverteilung
-    fig, axes = plt.subplots(1, 2, figsize=(7.5, 1.9))
+    fig, axes = plt.subplots(1, 2, figsize=(7.5, 1.9 + 0.45 * max(0, n_ph - 2)))   # je weitere Phase eine Zeile
     specs = [("mean_within_dim_r", "Mean correlation within dimensions", "independent"),
              ("r_ws_ec", "Correlation between $m_{ws}$ and $m_{ec}$", "independent")]
     for ax, (key, label, model) in zip(axes, specs):
@@ -208,19 +215,21 @@ def main() -> None:
     ap.add_argument("--reps", type=int, default=1000)
     ap.add_argument("--seed", type=int, default=20260904)
     ap.add_argument("--figures-only", action="store_true")
+    ap.add_argument("--phasen", default="1,2", help="Nummern der Phasen, durch Komma getrennt")
     a = ap.parse_args()
     root = Path(a.root).resolve()
     sys.path.insert(0, str(Path(a.code).resolve() if a.code else root))
+    phasen = [int(x) for x in a.phasen.split(",")]
     if a.figures_only:
         results = {}
-        for ph in (1, 2):
+        for ph in phasen:
             d = root / f"output_phase{ph}"
             summ = pd.read_csv(d / "nullmodel_summary.csv")
             rec = pd.read_csv(d / "nullmodel_replicates.csv")
             real = {c[len("real_"):]: summ.iloc[0][c] for c in summ.columns if c.startswith("real_")}
             results[ph] = (summ, rec, real)
     else:
-        results = {ph: run_phase(root, ph, a.reps, a.seed) for ph in (1, 2)}
+        results = {ph: run_phase(root, ph, a.reps, a.seed) for ph in phasen}
     make_figure(root, results)
     if not a.figures_only:
         pd.concat([r[0] for r in results.values()]).to_csv(root / "nullmodel_summary_both_phases.csv", index=False)

@@ -21,24 +21,11 @@ except ImportError:
 
 
 
-EXPECTED_PROFILE = {
-    "RTW": {
-        "disciplinary_entropy":     "convergent",
-        "geographic_concentration": "discriminant",
-        "author_concentration":     "discriminant",
-        "temporal_novelty":         "discriminant",
-        "field_breadth":            "neutral",
-        "keyword_volatility":       "neutral",
-    },
-    "CTW": {
-        "field_breadth":            "convergent",
-        "geographic_concentration": "discriminant",
-        "author_concentration":     "discriminant",
-        "temporal_novelty":         "discriminant",
-        "disciplinary_entropy":     "neutral",
-        "review_absence":           "neutral",
-    },
-}
+import config
+import indikatoren
+
+# Erwartetes Muster je Indikator: config.EXTVAL_EXPECTED_PROFILE (ab V2.7 je Platz)
+EXPECTED_PROFILE = config.EXTVAL_EXPECTED_PROFILE
 
 
 
@@ -68,13 +55,13 @@ def _load_topic_assignments(output_dir: Path) -> pd.DataFrame:
 
 
 def _load_indicator_matrix(output_dir: Path) -> pd.DataFrame:
-    path = output_dir / "indicators_16.csv"
+    path = indikatoren.pfad(output_dir)
     if not path.exists():
         raise FileNotFoundError(
-            f"indicators_16.csv nicht gefunden in {output_dir}. "
-            "Schritt 2 (step02_indicators.py) muss vorher gelaufen sein."
+            f"{path.name} nicht gefunden in {output_dir}. "
+            "Schritt 2 und die Stufe ergebnis muessen vorher gelaufen sein."
         )
-    return pd.read_csv(path, index_col="topic")
+    return indikatoren.lade(output_dir)
 
 
 def _aggregate_by_topic(paper_df: pd.DataFrame,
@@ -170,7 +157,7 @@ def write_report(output_dir: Path,
     md = ["# Externe Validierung der Indikator-Konstrukte (Schritt 3b)\n"]
     md.append(
         "Die topic-level RTW/CTW-Mediane werden Spearman-korreliert "
-        "gegen die intern berechneten 16 Indikatoren. Die Beurteilung "
+        f"gegen die intern berechneten {corr_df['indicator'].nunique()} Indikatoren. Die Beurteilung "
         f"erfolgt MTMM-basiert (ρ ≥ {EXTVAL_CONVERGENT_MIN:.2f} → konvergent; "
         f"|ρ| ≤ {EXTVAL_DISCRIMINANT_MAX:.2f} → diskriminant).\n"
     )

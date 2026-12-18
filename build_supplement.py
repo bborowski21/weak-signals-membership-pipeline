@@ -9,13 +9,15 @@ bibliographischen Angaben aus Web of Science.
 
 Aufruf im Pipeline-Ordner:  python3 build_supplement.py [--out supplement_rp] [--run-dir LAUFORDNER]
 Schreibt:
-  indicator_correlations_phase1.csv / _phase2.csv   (16 x 16, Pearson r)
+  indicator_correlations_phase<Nr>.csv              (Indikatoren mal Indikatoren, Pearson r; je Phase)
   topic_dimension_scores.csv                        (Topic, Phase, 5 Dimensionen, Konfiguration, Margin)
   topic_memberships.csv                             (Topic, Phase, 4 Memberships, Margin, Margin-Klasse)
-  topic_indicators.csv                              (Topic, Phase, 16 Indikatoren)
+  topic_indicators.csv                              (Topic, Phase, Indikatoren)
   README_supplement.md
 Die Dateinamen tragen seit v2.4 keine S-Nummern mehr; die S-Nummern des Supplements
 bezeichnen dort Tabellen und Abbildungen.
+Pipeline V2.7: Der Indikatorsatz kommt aus config (die 18 Plaetze von V2.6). Phasen und Jahre setzt der Treiber
+(PHASES, PHASE_YEARS), auch fuer Felder mit mehr als zwei Phasen.
 """
 from __future__ import annotations
 
@@ -26,6 +28,7 @@ import numpy as np
 import pandas as pd
 
 from config import BASE_DIR, DIM_NAMES, INDICATOR_DIMENSIONS
+import indikatoren
 import rp_style as rp
 
 MEMB = ["m_ws", "m_trend", "m_ec", "m_latent"]
@@ -34,7 +37,8 @@ MEMB = ["m_ws", "m_trend", "m_ec", "m_latent"]
 # "Emergent", ihr Formelzeichen m_emergent; intern bleibt die Spalte m_ec. 7.12.: Die vierte Konfiguration
 # heisst im Manuskript "Complement" (vorher "Latent"); intern bleibt die Spalte m_latent.
 MEMB_LABEL = {"m_ws": "Weak Signal", "m_trend": "Trend", "m_ec": "Emergent", "m_latent": "Complement"}
-OUT_COL = {"m_ec": "m_emergent"}   # Spaltennamen der Datendateien wie im Manuskript
+# 17.12. (Ben): In den Datendateien des Supplements heisst die Spalte der vierten Konfiguration m_complement.
+OUT_COL = {"m_ec": "m_emergent", "m_latent": "m_complement"}   # Spaltennamen der Datendateien wie im Manuskript
 PHASES = {1: BASE_DIR / "output_phase1", 2: BASE_DIR / "output_phase2"}
 PHASE_YEARS = {1: "2000-2015", 2: "2016-2025"}
 IND_ORDER = [i for d in DIM_NAMES for i in INDICATOR_DIMENSIONS[d]]
@@ -66,7 +70,7 @@ def main() -> None:
     for ph, d in PHASES.items():
         mem = pd.read_csv(d / "signal_memberships.csv", index_col=0)
         dim = pd.read_csv(d / "dimension_scores.csv", index_col=0)
-        ind = pd.read_csv(d / "indicators_16.csv", index_col=0)[IND_ORDER]
+        ind = indikatoren.lade(d)[IND_ORDER]
         kws = keywords(d)
         conf = mem[MEMB].idxmax(axis=1).map(MEMB_LABEL)
         cls = margin_class(mem["margin"].values)
@@ -88,7 +92,14 @@ def main() -> None:
     pd.concat(membs).to_csv(out / "topic_memberships.csv", index=False)
     pd.concat(inds).to_csv(out / "topic_indicators.csv", index=False)
 
-    n1, n2 = len(dims[0]), len(dims[1])
+    nummern = list(PHASES)
+    anzahl = {ph: len(x) for ph, x in zip(nummern, dims)}
+    gesamt = sum(anzahl.values())
+    k = len(IND_ORDER)
+    phasen_wort = "both phases" if len(nummern) == 2 else "all phases"
+    zeilen_korr = "\n".join(f"| `indicator_correlations_phase{ph}.csv` | Pearson correlations between the {k} indicators, "
+                            f"Phase {ph} ({PHASE_YEARS[ph]}) | {k} |" for ph in nummern)
+    satz_topics = ", ".join(f"Phase {ph} contains {anzahl[ph]} topics" for ph in nummern)
     (out / "README_supplement.md").write_text(f"""# Supplementary data
 
 All files contain derived quantities only: indicator values computed from the topic model,
@@ -96,11 +107,10 @@ dimension scores, membership values and margins. No bibliographic records, no ra
 
 | File | Content | Rows |
 |---|---|---|
-| `indicator_correlations_phase1.csv` | Pearson correlations between the 16 indicators, Phase 1 ({PHASE_YEARS[1]}) | 16 |
-| `indicator_correlations_phase2.csv` | Pearson correlations between the 16 indicators, Phase 2 ({PHASE_YEARS[2]}) | 16 |
-| `topic_dimension_scores.csv` | Dimension scores (means of z-standardised indicators) per topic, both phases, with dominant configuration and margin | {n1 + n2} |
-| `topic_memberships.csv` | The four membership values per topic, both phases, with margin and margin class | {n1 + n2} |
-| `topic_indicators.csv` | The 16 indicator values per topic, both phases | {n1 + n2} |
+{zeilen_korr}
+| `topic_dimension_scores.csv` | Dimension scores (means of z-standardised indicators) per topic, {phasen_wort}, with dominant configuration and margin | {gesamt} |
+| `topic_memberships.csv` | The four membership values per topic, {phasen_wort}, with margin and margin class | {gesamt} |
+| `topic_indicators.csv` | The {k} indicator values per topic, {phasen_wort} | {gesamt} |
 
 Columns common to the three topic-level files: `topic` (identifier within the phase), `phase`, `period`,
 `keywords_top3` (the three leading terms of the topic as in Supplementary Table S3: the highest-weighted terms of
@@ -110,7 +120,7 @@ The dimension-score and membership files additionally carry `configuration` (arg
 (< 0.05, 0.05 to 0.10, >= 0.10).
 
 These tables underlie the results reported in Section 4 of the manuscript and the corresponding supplementary figures.
-Phase 1 contains {n1} topics, Phase 2 contains {n2} topics.
+{satz_topics}.
 """, encoding="utf-8")
 
     print(f"geschrieben nach {out}:")
