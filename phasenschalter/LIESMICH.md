@@ -9,10 +9,11 @@ Feld und Phase sind Einträge der Tabelle `phasen.json` statt zweier fest eingeb
 - `schritt2_18.py`: Schritt 2 mit den 18 Fassungen von V2.6 je Feld und Phase (Bauplan 18 Indikatoren): EO4-Modelllauf, die sieben bestehenden Indikatoren, die zehn Kandidaten, EO4 R3B, Zugehörigkeiten in Grundfassung und Multiversum. Gerechnet werden nur die 18. Ausgaben je Phase: `indicators_18.csv`, `dimension_scores.csv`, `signal_memberships.csv`, `zugehoerigkeiten.csv`, `multiversum_dominant.csv`, `multiversum_varianten.csv`, `schritt2_18_ergebnis.json`.
 - `t2_schritt2.py`: T2 zu `schritt2_18.py` auf `quantum_bisher`: neuer Rechenweg gegen die V2.6-Batterie am selben Tag.
 - `eingangspruefung.py`: Eingangsprüfung einer KATI-Lieferung (Fahrplan Rang 10), nur Aufbau und Umfang, vor Teil 2b und Nachtrag 1.
+- `phasenwahl.py`: bestimmt Bruchpunkte und Phasen eines Feldes aus dem Publikationsverlauf des Korpus (Fassung 1.1 vom 18.12.2026). Siehe Abschnitt „Phasenwahl aus dem Publikationsverlauf“.
 - `wiedergabe.py`: Wiedergabe der eingefrorenen V2.6-Zugehörigkeiten über den Schalter (T2).
 - `alter_lauf.py`: rechnet für T2 Schritt 1 bis 2 mit dem unveränderten alten Treiber `berichteter_lauf/neulauf_voll.py` in einen neuen Ordner, in drei Aufrufen, vor jedem Aufruf die Eingaben im Zugriffsprotokoll, danach Prüfung der Meldung seines Wächters.
 - `gegentest.py`: rechnet die V2.6-Batterie am selben Tag einmal über den neuen Schalter (Wiedergabe) und einmal über den alten Schalter in einer Schattenkopie und vergleicht bytegenau. So trennt er den Schalter von der Umgebung.
-- `test_phasenschalter.py`, `test_wiedergabe.py`, `test_felder_lauf.py`, `test_gegentest.py`, `test_schritt2_18.py`, `test_eingangspruefung.py`: synthetische Tests (T1). Sie lesen keine Projektdaten und schreiben nur in temporäre Ordner. `test_schritt2_18.py` rechnet ein synthetisches Feld einmal mit der V2.6-Batterie und einmal mit `schritt2_18.py` und vergleicht wie im T2.
+- `test_phasenschalter.py`, `test_wiedergabe.py`, `test_felder_lauf.py`, `test_gegentest.py`, `test_schritt2_18.py`, `test_eingangspruefung.py`, `test_phasenwahl.py`: synthetische Tests (T1). Sie lesen keine Projektdaten und schreiben nur in temporäre Ordner. `test_schritt2_18.py` rechnet ein synthetisches Feld einmal mit der V2.6-Batterie und einmal mit `schritt2_18.py` und vergleicht wie im T2.
 
 ## Geändert außerhalb dieses Ordners
 
@@ -94,6 +95,23 @@ $PY -I -B phasenschalter/eingangspruefung.py --lieferung "<Ordner der Lieferung>
 ```
 
 `--plan` öffnet keine Datei; es zeigt nur, welche Dateien erkannt sind. Erwartet werden je Export die zehn Dateien der Lieferung vom Mai 2026 (`<Präfix>_<Tag>_01.csv` und neun Zusatzdateien). Ergebnis in `output_eingang_<Laufkennung>/eingang_<Feld>.json` und `.md`; die letzte Zeile meldet „AUFBAU VOLLSTAENDIG“ oder „AUFBAU UNVOLLSTAENDIG“ (gesperrt nur durch fehlende Dateien, fehlende Spalten oder unlesbare Dateien). `--vergleich` zählt die UIDs gegen eine frühere Lieferung, gesamt und je Jahr; `--soll <JSON>` vergleicht mit erwarteten Zahlen, wenn die Lieferung welche nennt (`{"gesamt": n, "je_jahr": {"2020": n}}`). Beginnen die Dateien nicht mit `QC_`, braucht `prepare_kati_data.py` den Präfix aus der Phasentabelle (Befund „Praefix“).
+
+## Phasenwahl aus dem Publikationsverlauf (18.12.2026)
+
+`phasenwahl.py` zählt die Publikationen je Jahr im Korpus eines Feldes, bestimmt die Bruchpunkte im Wachstum und gibt die Phasen als Tabelle und als Abbildung aus. Verfahren, Prüfungen und Quellen stehen in `Publikation/Analysen/Phasenwahl/Phasenwahl_Modul_17_12.md`, der Stand nach Bens Entscheidungen in `Phasenwahl_Stand_18_12.md` im selben Ordner.
+
+- Modell: stückweise linearer Verlauf auf der log-Skala für Zählwerte, Bruchpunkte an ganzen Jahren. Die Zahl der Bruchpunkte folgt aus einer Reihe von Tests mit 5 Prozent Irrtumswahrscheinlichkeit, ohne gesetzte Höchstzahl und ohne inhaltliche Mindestlänge.
+- Beginn der Reihe: das erste Jahr, ab dem die Mehrheit der Publikationen ein Abstract hat (in beiden Feldern 1991).
+- Letztes Jahr: Alle Jahre des Korpus gehen in die Anpassung ein (Bens Entscheidung vom 18.12.). Die Prüfung des letzten Jahres wird nur berichtet.
+- Das Bruchjahr zählt zur früheren Phase.
+
+```
+$PY -I -B phasenschalter/test_phasenwahl.py
+$PY -I -B phasenschalter/phasenwahl.py zaehle --korpus "<Korpusdatei des Feldes>" --jahr-spalte year --abstract-spalte abstract --typ-spalte docTypeList --feld <Feld> --aus <jahreswerte.json> --protokoll output_v26_explorativ/zugriffsprotokoll.jsonl --lauf P-<Datum> --relativ-zu .
+$PY -I -B phasenschalter/phasenwahl.py waehle --jahreswerte <jahreswerte.json> --ordner <Ausgabeordner> --feld <Feld> --name "<Name des Feldes>"
+```
+
+Der Test liest keine Projektdaten (172 Prüfungen). `zaehle` liest die Korpusdatei und vermerkt den Zugriff vorher im Zugriffsprotokoll; in die Ausgabe gehen nur Jahreszahlen und Zählwerte. Stand auf den Zeitschriftenbeiträgen der Lieferung vom 16.12.2026: Quantum Computing 2002, 2007 und 2017, PIC 2000. Eine Stufe im Treiber und die endgültigen Felder der Phasentabelle folgen mit Teil 2b.
 
 ## Grenzen
 
