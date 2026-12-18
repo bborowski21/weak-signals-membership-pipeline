@@ -6,7 +6,8 @@ Feld und Phase sind Einträge der Tabelle `phasen.json` statt zweier fest eingeb
 
 - `phasen.json`, `phasen.py`: Tabelle und Lader. Der Lader prüft beim Laden: Phasen 1, 2, ... ohne Lücke, Jahre lückenlos und ohne Überschneidung, Dateien und Ordner eindeutig, Paare genau die benachbarten, DS2 A3 und IP2 A5 im Fenster ihrer Phase.
 - `felder_lauf.py`: Treiber der Pipeline je Feld und Phase nach dem Muster von `berichteter_lauf/neulauf_voll.py`. Stufen: Aufbereitung, Schritt 1, Abgleich benachbarter Phasen, Referenzüberlappung, Topic-Qualität, Reproduzierbarkeit, Übernahme und Schritt 2. Schritt 2 rechnet seit dem 4.12. mit den 18 Fassungen über `schritt2_18.py`; der Schritt 2 von v2.5.2 (`run_phase_indicators`, 16 Indikatoren) entfällt. Das Ziel liegt nie in den Ordnern des berichteten Laufs oder von V2.6.
-- `schritt2_18.py`: Schritt 2 mit den 18 Fassungen von V2.6 je Feld und Phase (Bauplan 18 Indikatoren): EO4-Modelllauf, die sieben bestehenden Indikatoren, die zehn Kandidaten, EO4 R3B, Zugehörigkeiten in Grundfassung und Multiversum. Gerechnet werden nur die 18. Ausgaben je Phase: `indicators_18.csv`, `dimension_scores.csv`, `signal_memberships.csv`, `zugehoerigkeiten.csv`, `multiversum_dominant.csv`, `multiversum_varianten.csv`, `schritt2_18_ergebnis.json`.
+- `schritt2_18.py`: Schritt 2 mit den 18 Fassungen von V2.6 je Feld und Phase (Bauplan 18 Indikatoren): EO4-Modelllauf, die sieben bestehenden Indikatoren, die zehn Kandidaten, EO4 R3B, Zugehörigkeiten in Grundfassung und Multiversum. Gerechnet werden nur die 18. Ausgaben je Phase: `indicators_18.csv`, `dimension_scores.csv`, `signal_memberships.csv`, `zugehoerigkeiten.csv`, `multiversum_dominant.csv`, `multiversum_varianten.csv`, `schritt2_18_ergebnis.json`. Mit `--sensitivitaet` rechnet ein weiterer Teil je Phase die Sensitivität (Abschnitt „Sensitivität mit den 18 Fassungen“).
+- `rechner18.py`: Rechner der Sensitivität (18.12.2026). Rechnet im Modus rechnung die 18 Fassungen und die Zugehörigkeiten für eine beliebige Zuordnung der Dokumente, mit den Bausteinen aus `schritt2_18.py`; ein Selbsttest prüft vorher, dass er mit der Zuordnung des Laufs die Ausgaben des Teils `rechnen` wiedergibt.
 - `t2_schritt2.py`: T2 zu `schritt2_18.py` auf `quantum_bisher`: neuer Rechenweg gegen die V2.6-Batterie am selben Tag.
 - `eingangspruefung.py`: Eingangsprüfung einer KATI-Lieferung (Fahrplan Rang 10), nur Aufbau und Umfang, vor Teil 2b und Nachtrag 1.
 - `phasenwahl.py`: bestimmt Bruchpunkte und Phasen eines Feldes aus dem Publikationsverlauf des Korpus (Fassung 1.1 vom 18.12.2026). Siehe Abschnitt „Phasenwahl aus dem Publikationsverlauf“.
@@ -31,6 +32,8 @@ python3 -I -B phasenschalter/test_felder_lauf.py
 python3 -I -B phasenschalter/test_gegentest.py --skripte v26_entwicklung --original "<Publikation>/Analysen/Phasenschalter/Originale/v26_entwicklung/phase.py"
 python3 -I -B phasenschalter/test_schritt2_18.py --skripte v26_entwicklung
 python3 -I -B phasenschalter/test_eingangspruefung.py
+python3 -I -B phasenschalter/test_phasenwahl.py
+python3 -I -B test_sensitivitaet.py
 ```
 
 ## T2, Wiedergabe am alten Material (Pipeline-Umgebung auf dem Mac)
@@ -71,7 +74,7 @@ caffeinate -i $PY -I -B phasenschalter/schritt2_18.py alles --feld <Feld> --lauf
 $PY -I -B phasenschalter/schritt2_18.py plan --feld <Feld> --lauf <Laufkennung> --basis <Ziel von felder_lauf>
 ```
 
-Teile je Phase: `satzwerte` (EO4-Modelllauf mit `zertifiziertheit_mac.py`), `cache`, `vermerke`, `rechnen`. Vor dem ersten Modelllauf eines Feldes schätzt eine Probe die Rechenzeit (eigene Laufkennung): `schritt2_18.py satzprobe --feld <Feld> --lauf <Laufkennung> --basis <Ziel> --abstracts 300`. Lesezugriffe stehen wie in der Wiedergabe im Zugriffsprotokoll der explorativen Auswertungen.
+Teile je Phase: `satzwerte` (EO4-Modelllauf mit `zertifiziertheit_mac.py`), `cache`, `vermerke`, `rechnen`, mit `--sensitivitaet` dazu `sensitivitaet`. Vor dem ersten Modelllauf eines Feldes schätzt eine Probe die Rechenzeit (eigene Laufkennung): `schritt2_18.py satzprobe --feld <Feld> --lauf <Laufkennung> --basis <Ziel> --abstracts 300`. Lesezugriffe stehen wie in der Wiedergabe im Zugriffsprotokoll der explorativen Auswertungen.
 
 `indicators_18.csv` enthält die 18 Rohwerte so, wie V2.6 sie für die Zugehörigkeiten aus den Zwischendateien liest. Wer daraus nachrechnet, liest mit `float_precision="round_trip"`, sonst können sich die Werte in der letzten Stelle verschieben.
 
@@ -113,7 +116,22 @@ $PY -I -B phasenschalter/phasenwahl.py waehle --jahreswerte <jahreswerte.json> -
 
 Der Test liest keine Projektdaten (172 Prüfungen). `zaehle` liest die Korpusdatei und vermerkt den Zugriff vorher im Zugriffsprotokoll; in die Ausgabe gehen nur Jahreszahlen und Zählwerte. Stand auf den Zeitschriftenbeiträgen der Lieferung vom 16.12.2026: Quantum Computing 2002, 2007 und 2017, PIC 2000. Eine Stufe im Treiber und die endgültigen Felder der Phasentabelle folgen mit Teil 2b.
 
+## Sensitivität mit den 18 Fassungen (18.12.2026)
+
+Die Sensitivität rechnet im Lauf von Schritt 2, weil nur der Phasenschalter die Dokumente, Einbettungen und Satzwerte einer Phase liest (mit Lesezugriff im Zugriffsprotokoll). Im Treiber ist sie die Stufe `sensitivitaet`:
+
+```
+caffeinate -i $PY -I -B phasenschalter/felder_lauf.py --feld <Feld> --lauf <Laufkennung> [--sens-raster klein] [--sens-nur alpha,felder]
+caffeinate -i $PY -I -B phasenschalter/felder_lauf.py --feld <Feld> --lauf <Laufkennung> --nur sensitivitaet --sens-lauf <neue Laufkennung>
+```
+
+- Im Hauptlauf ruft die Stufe `schritt2` den Teil `sensitivitaet` mit; die Stufe `sensitivitaet` legt danach je Phase die Ausgaben aus `<Lauf von Schritt 2>/phase<N>/sensitivitaet/` mit Prüfsummen in den Ergebnisordner (`ergebnis18.uebernimm_sensitivitaet`) und rechnet je Paar das Gewicht im Abgleich (step05c). `--ohne-schwer` lässt den Teil je Phase aus.
+- Ist Schritt 2 schon ohne die Sensitivität abgeschlossen, rechnet `--sens-lauf` einen neuen Lauf von Schritt 2 mit eigener Kennung. Er übernimmt die Satzwerte des Laufs von `--lauf` (`--satzwerte-von`, Kopie mit Prüfsumme, Lesezugriff vorher im Zugriffsprotokoll), rechnet `cache`, `vermerke` und `rechnen` neu und vergleicht `indicators_18.csv` und `signal_memberships.csv` mit dem früheren Lauf.
+- `--sens-raster klein` rechnet je Parameter nur einen Wert (für Proben), `--sens-nur` wählt Analysen aus (alpha, einheiten, felder, startwerte, latenz, rechtsrand).
+- Der Bericht des Teils (`sensitivitaet_ergebnis.json`) nennt Auswahl, Raster, den Selbsttest des Rechners, den Vergleich mit einem früheren Lauf und die Prüfsummen der Dateien.
+- Probe am Funktionstest T-20261217 (Quantum, kein Teil des Papers): neuer Lauf T-20261218-S1 mit den Satzwerten von T-20261217, am 18.12. auf dem Mac in rund fünf Minuten. In allen drei Phasen besteht der Selbsttest bitgleich, die Ausgaben des Teils `rechnen` gleichen denen von T-20261217 Byte für Byte; alle sechs Analysen laufen, dazu das Gewicht im Abgleich für beide Paare. In der Lieferung vom 16.12. fehlt die Spalte Research Areas, die Zeile zu EO2 mit dem alternativen Feld bleibt deshalb leer (mit Vermerk); eine Phase mit zwei Topics liefert keine Rangkorrelationen.
+
 ## Grenzen
 
-- Stufe 2 folgt nach dem 17.12.: EFA/PCA, externe Validierung, Visualisierungen, Sensitivität, Phasengrenze, Übergänge, Nullmodelle, Abbildungen und Supplement, jeweils auf die 18 Fassungen.
+- In V2.7 auf die 18 Fassungen umgestellt (Stand 18.12.): EFA/PCA, externe Validierung, Visualisierungen, Übergänge, Nullmodelle, Abbildungen, Supplement und Sensitivität. Offen sind die Phasengrenze und das Citation-Topic-Profil (`LIESMICH_V2.7.md`).
 - Phasen der neuen Felder, DS2 A3 und IP2 A5 je Phase und der Umgang mit 2026 kommen mit Teil 2b in die Tabelle; Nachtrag 1 regelt die Fassung zur Bitgleichheit.
