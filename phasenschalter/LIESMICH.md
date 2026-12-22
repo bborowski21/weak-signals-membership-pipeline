@@ -39,6 +39,7 @@ python3 -I -B phasenschalter/test_phasenwahl.py
 python3 -I -B test_schicht18.py
 python3 -I -B test_sensitivitaet.py
 python3 -I -B test_efa_schwelle.py
+python3 -I -B test_monte_carlo_baender.py
 python3 -I -B test_referenzen.py
 python3 -I -B test_aufbereitung.py
 ```
