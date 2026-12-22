@@ -19,6 +19,18 @@ Selbstpruefung beim Laden: Phasen 1, 2, ... ohne Luecke; Jahre je Phase aufsteig
 der Jahresgrenzen des Feldes; Dateien und Ausgabeordner eindeutig; die Paare sind genau die benachbarten; die V2.6-Werte
 liegen im Fenster ihrer Phase. Jede Verletzung bricht mit einer Meldung ab.
 
+Rechenregeln (Pruefbericht zum Scan vom 21.12.2026): Ein Feld rechnet entweder nach den Regeln des berichteten Laufs
+("regeln": "berichtet") oder nach denen fuer neue Felder ("2026-12", NEUE_RECHENREGELN). Ohne Angabe gilt "berichtet" fuer
+Felder mit eingefrorenen Ausgaben und fuer synthetische, sonst "2026-12". Feld.rechenregeln() nennt die Werte, die der
+Treiber und der Phasenschalter dann in config setzen. Fuer echte Felder prueft der Lader ausserdem:
+  wurzel        beginnt mit output_ (nur diese Ordner schliesst .gitignore ganz aus)
+  v26.neu_ab    ist das erste Jahr der Phase plus drei (DS2 zaehlt Dokumente ab dem vierten Jahr), sonst nennt v26.grund warum
+Freiwillige Angaben fuer neue Felder, die der Treiber in der Stufe daten prueft:
+  phasen[].publikationen   erwartete Zahl der Publikationen mit Abstract; weicht die Teilung ab, haelt der Treiber an
+  jahre_feld.grund         warum die Jahresgrenzen des Feldes nicht das erste und letzte Jahr der Daten sind
+  kati.erlaubte_luecken    Zusatzdateien, die fehlen duerfen (Namen in ZUSATZDATEIEN; ohne Angabe nur citation_topics)
+  kati.beleg               Beleg der Uebernahme (phasenschalter/uebernahme.py), Pfad unter dem KATI-Ordner
+
 Aufruf zur Ansicht:  python3 -I -B phasen.py [feld]
 """
 import hashlib
@@ -30,6 +42,23 @@ from pathlib import Path
 HIER = Path(__file__).resolve().parent
 STANDARD = HIER / "phasen.json"
 MODI_ORIGINAL = ("entwicklung", "bestaetigung")
+REGELN = ("berichtet", "2026-12")
+# Voreinstellung in config.py sind die Werte des berichteten Laufs. Nr.: Punkt im Pruefbericht vom 21.12.2026.
+NEUE_RECHENREGELN = {
+    "REF_BASISPAARE": 200000,                # Basislinie der Referenzkohaerenz aus so vielen gezogenen Paaren (Nr. 3) und
+                                             # ohne Referenzen ein fehlender Wert statt 0 (Nr. 4)
+    "REF_TOPICPAARE": 20000,                 # je Topic alle Paare, hoechstens aber so viele gezogene (Nr. 3)
+    "TOPIC_GUETE_STOPPWOERTER": "english",   # Topic-Guete ohne Fuellwoerter, wie Schritt 1 (Nr. 6)
+    "DI3_OHNE_LAENDER": "leer",              # ohne Laenderdatei kein DI3 aus Adressen (Nr. 8)
+    "BEGRIFFE_GLEICHSTAND": "alphabetisch",  # Gleichstaende in den Begriffslisten nach dem Begriff (Nr. 20)
+    "BEGRIFFE_WOERTLICH": True,              # "null" und "nan" bleiben beim Abgleich der Phasen Begriffe (Nr. 20)
+}
+# Dateien eines KATI-Ordners, die prepare_kati_data.prepare_phase liest: die Basis und die Zusatzdateien
+KATI_BASIS = "QC_{tag}_01.csv"
+ZUSATZDATEIEN = {"journals": "QC_{tag} journals.csv", "auto_kw": "QC_{tag}_auto KW.csv",
+                 "manual_kw": "QC_{tag}_manual KW.csv", "wos_kategorien": "QC_{tag} WoS Categories.csv",
+                 "adressen": "QC_{tag} Adress Org.csv", "laender": "QC_{tag} Countries.csv",
+                 "citation_topics": "QC_{tag} Citation Topics.csv", "autoren": "QC_{tag} Authors ORCID.csv"}
 
 
 class Tabellenfehler(SystemExit):
@@ -85,6 +114,9 @@ class Phase:
             if not self.jahr_min <= w <= self.jahr_max:
                 _fehler(f"{feld.name}, Phase {self.nr}: v26.{name} {w} liegt nicht im Fenster "
                         f"{self.jahr_min} bis {self.jahr_max}")
+        self.v26_grund = (v.get("grund") or "").strip() or None
+        n = d.get("publikationen")
+        self.publikationen = None if n is None else _ganz(n, f"{feld.name}, Phase {self.nr}: publikationen")
         self.modus_original = v.get("modus_original")
         if self.modus_original is not None and self.modus_original not in MODI_ORIGINAL:
             _fehler(f"{feld.name}, Phase {self.nr}: modus_original muss {' oder '.join(MODI_ORIGINAL)} sein")
@@ -115,7 +147,8 @@ class Phase:
         return {"nr": self.nr, "jahre": [self.jahr_min, self.jahr_max], "label": self.label,
                 "daten_roh": self.daten_roh_pfad, "daten_bereinigt": self.daten_bereinigt_pfad,
                 "einheiten": self.einheiten_pfad, "ref": self.ref_pfad, "kati": [self.kati_ordner, self.kati_tag, self.kati_refs],
-                "neu_ab": self.neu_ab, "kohorte_ab": self.kohorte_ab, "modus_original": self.modus_original,
+                "neu_ab": self.neu_ab, "kohorte_ab": self.kohorte_ab, "v26_grund": self.v26_grund,
+                "publikationen": self.publikationen, "modus_original": self.modus_original,
                 "eingefroren": self.eingefroren}
 
 
@@ -152,6 +185,7 @@ class Feld:
         self.y_max = _ganz(jf.get("y_max"), f"{name}: jahre_feld.y_max")
         self.y_cutoff = _ganz(jf.get("y_cutoff"), f"{name}: jahre_feld.y_cutoff")
         self.current_year = _ganz(jf.get("current_year"), f"{name}: jahre_feld.current_year")
+        self.jahre_grund = (jf.get("grund") or "").strip() or None
         if not self.y_min <= self.y_cutoff <= self.y_max or self.y_max > self.current_year:
             _fehler(f"{name}: jahre_feld verlangt y_min <= y_cutoff <= y_max <= current_year")
         k = d.get("kati") or {}
@@ -162,6 +196,10 @@ class Feld:
             self.kati_ordner = _relativ(k.get("ordner"), f"{name}: kati.ordner")
             self.kati_tag = k.get("tag") or _fehler(f"{name}: kati.tag fehlt")
             self.kati_refs = k.get("refs") or _fehler(f"{name}: kati.refs fehlt")
+        self.kati_luecken = k.get("erlaubte_luecken", ["citation_topics"])
+        if not isinstance(self.kati_luecken, list) or any(x not in ZUSATZDATEIEN for x in self.kati_luecken):
+            _fehler(f"{name}: kati.erlaubte_luecken ist eine Liste aus {', '.join(ZUSATZDATEIEN)}")
+        self.kati_beleg = _relativ(k["beleg"], f"{name}: kati.beleg") if k.get("beleg") else None
         roh = d.get("phasen")
         if not isinstance(roh, list) or not roh:
             _fehler(f"{name}: keine Phasen")
@@ -187,6 +225,36 @@ class Feld:
             doppelt = sorted({w for w in werte if werte.count(w) > 1})
             if doppelt:
                 _fehler(f"{name}: {was} doppelt: {', '.join(doppelt)}")
+        self._regeln_pruefen(d.get("regeln"))
+
+    def _regeln_pruefen(self, angabe):
+        """Rechenregeln des Feldes und die Pruefungen, die nur fuer echte Felder gelten (synthetische sind ausgenommen,
+        ausser sie nennen die neuen Regeln ausdruecklich)."""
+        eingefroren = any(ph.eingefroren or ph.modus_original for ph in self.phasen)
+        self.regeln = angabe or ("berichtet" if eingefroren or self.synthetisch else "2026-12")
+        if self.regeln not in REGELN:
+            _fehler(f"{self.name}: regeln muss {' oder '.join(REGELN)} sein, nicht {angabe!r}")
+        if eingefroren and self.regeln != "berichtet":
+            _fehler(f"{self.name}: ein Feld mit eingefrorenen Ausgaben rechnet nach den Regeln des berichteten Laufs")
+        self.hinweise = []
+        if self.synthetisch and self.regeln == "berichtet":
+            return
+        if not self.synthetisch and not Path(self.wurzel).parts[0].startswith("output_"):
+            _fehler(f"{self.name}: wurzel muss mit output_ beginnen ({self.wurzel!r}); nur diese Ordner schliesst "
+                    ".gitignore ganz aus")
+        for ph in self.phasen:
+            soll = ph.jahr_min + 3
+            if ph.neu_ab != soll and not ph.v26_grund:
+                lang = "" if soll <= ph.jahr_max else " Die Phase ist kuerzer als vier Jahre, DS2 haette keine Dokumente."
+                _fehler(f"{self.name}, Phase {ph.nr}: v26.neu_ab {ph.neu_ab} statt {soll} (erstes Jahr plus drei).{lang} "
+                        "Eine gewollte Abweichung in v26.grund begruenden")
+            kohorte = max(ph.jahr_min, ph.jahr_max - 4)
+            if ph.kohorte_ab != kohorte and not ph.v26_grund:
+                self.hinweise.append(f"Phase {ph.nr}: v26.kohorte_ab {ph.kohorte_ab} statt {kohorte} (die juengsten fuenf Jahre)")
+
+    def rechenregeln(self):
+        """Werte fuer config nach den Rechenregeln des Feldes; leer fuer die Regeln des berichteten Laufs."""
+        return dict(NEUE_RECHENREGELN) if self.regeln == "2026-12" else {}
 
     def phase(self, nr):
         try:
@@ -204,8 +272,10 @@ class Feld:
     def als_dict(self):
         return {"feld": self.name, "beschreibung": self.beschreibung, "synthetisch": self.synthetisch,
                 "wurzel": self.wurzel, "variante": self.variante,
+                "regeln": self.regeln,
                 "jahre_feld": {"y_min": self.y_min, "y_max": self.y_max, "y_cutoff": self.y_cutoff,
-                               "current_year": self.current_year},
+                               "current_year": self.current_year, "grund": self.jahre_grund},
+                "kati_luecken": self.kati_luecken, "kati_beleg": self.kati_beleg,
                 "phasen": [ph.als_dict() for ph in self.phasen], "paare": [q.als_dict() for q in self.paare]}
 
 

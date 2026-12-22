@@ -210,6 +210,8 @@ else:
         _config.Y_CUTOFF, _config.CURRENT_YEAR = FELD.y_cutoff, FELD.current_year
         if MODUS == "rechnung":
             _config.REVIEW_ABSENCE_PRIOR = DS3_PRIOR[FELD.variante]
+            for _name, _wert in FELD.rechenregeln().items():     # leer fuer die Regeln des berichteten Laufs
+                setattr(_config, _name, _wert)
 
 
 def _pruefe_wurzel():
@@ -341,6 +343,11 @@ def _schreibe_register(reg):
     os.replace(tmp, _register_datei())
 
 
+# Skripte im Pipelineordner, die Schritt 2 mitbenutzt (Pruefbericht vom 21.12.2026, Nr. 13): Aendert sich eines waehrend
+# eines offenen Laufs, haelt der Lauf an. Nur mit der Phasentabelle; der bisherige Schalter bleibt, wie er war.
+SCHRITT2_SKRIPTE = ("config.py", "step02_indicators.py", "step05_sensitivity.py", "step01c_tem_robustness.py")
+
+
 def skript_pruefsummen():
     aus = {}
     ordnernamen = ("v26_entwicklung", "v26_zweitumsetzung") + (("phasenschalter",) if FELD is not None else ())
@@ -351,6 +358,9 @@ def skript_pruefsummen():
                 aus[f"{ordnername}/{f.name}"] = sha256(f)
     if FELD is not None:
         aus["phasenschalter/" + TABELLE.pfad.name] = sha256(TABELLE.pfad)
+        for name in SCHRITT2_SKRIPTE:
+            if (V26 / name).is_file():
+                aus[name] = sha256(V26 / name)
     return aus
 
 
@@ -519,7 +529,8 @@ def beschreibung():
     if FELD is not None:
         d.update({"feld": FELD.name, "modus": MODUS, "lauf": LAUF_ID, "tabelle_sha256": TABELLE.sha256[:16]})
         if MODUS == "rechnung":
-            d.update({"basis": relativ(BASIS), "ds3_prior": DS3_PRIOR[FELD.variante]})
+            d.update({"basis": relativ(BASIS), "ds3_prior": DS3_PRIOR[FELD.variante], "regeln": FELD.regeln,
+                      "jahre_feld": [FELD.y_min, FELD.y_max, FELD.y_cutoff, FELD.current_year]})
     return d
 
 

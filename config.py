@@ -64,6 +64,19 @@ REVIEW_ABSENCE_ALPHA = 5
 REVIEW_ABSENCE_PRIOR = "phase_share"
 
 # ---------------------------------------------------------------------------
+# Rechenregeln, die sich zwischen dem berichteten Lauf und neuen Feldern unterscheiden (Pruefbericht zum Scan vom
+# 21.12.2026). Hier stehen die Werte des berichteten Laufs; fuer neue Felder setzen der Treiber und der Phasenschalter
+# die Werte aus phasenschalter/phasen.py (NEUE_RECHENREGELN).
+# ---------------------------------------------------------------------------
+REF_BASISPAARE = None               # None: Basislinie aus 200 Paaren von 500 Dokumenten, Topics ohne Referenzen 0;
+                                    # sonst Zahl direkt gezogener Paare, Topics ohne Referenzen ohne Wert
+REF_TOPICPAARE = None               # None: hoechstens 200 Paare je Topic; sonst alle Paare, hoechstens so viele gezogene
+TOPIC_GUETE_STOPPWOERTER = None     # None: Begriffe der Topic-Guete mit Fuellwoertern; "english": ohne, wie in Schritt 1
+DI3_OHNE_LAENDER = "adressen"       # "adressen": Laender aus den Adressen, wenn die Laenderliste fehlt; "leer": kein DI3
+BEGRIFFE_GLEICHSTAND = "wie_bisher" # "alphabetisch": gleiche Gewichte in den Begriffslisten nach dem Begriff geordnet
+BEGRIFFE_WOERTLICH = False          # True: "null" und "nan" bleiben beim Abgleich der Phasen Begriffe
+
+# ---------------------------------------------------------------------------
 # Indikatorsatz: die 18 Plaetze von V2.6 (ab Pipeline V2.7 der einzige Satz).
 # Jeder Platz traegt eine eingefrorene Fassung (v26_entwicklung/optimismus_phase1.AUSWAHL_E9,
 # Tag v2.6-frozen). Schritt 2 (phasenschalter/schritt2_18.py) rechnet die Fassungen und die
