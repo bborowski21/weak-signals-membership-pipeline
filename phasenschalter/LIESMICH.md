@@ -1,6 +1,6 @@
 # Phasenschalter (Fahrplan Rang 8, Stufe 1) und Schritt 2 mit den 18 Fassungen, Stand 22.12.2026
 
-Feld und Phase sind Einträge der Tabelle `phasen.json` statt zweier fest eingebauter Phasen. Mit dem Eintrag `quantum_bisher` läuft alles wie im berichteten Lauf v2.5.2 und in V2.6. Seit dem 22.12. stehen die Felder `quantum` und `pic` der Lieferung vom Dezember 2026 in der Tabelle, mit den Phasen aus `phasenwahl.py` (Lauf H-20261222). Bauplan: `Publikation/Analysen/Phasenschalter/Bauplan_Phasenschalter.md`.
+Feld und Phase sind Einträge der Tabelle `phasen.json` statt zweier fest eingebauter Phasen. Mit dem Eintrag `quantum_bisher` läuft alles wie im berichteten Lauf v2.5.2 und in V2.6. Seit dem 22.12. stehen die Felder `quantum` und `pic` der Lieferung vom Dezember 2026 in der Tabelle, mit den Phasen aus `phasenwahl.py` (Lauf H-20261222). Der Eintrag `pic_ohne_gemeinsame` ist die Kontrollrechnung K-20261222: PIC ohne die Publikationen, die auch bei Quantum Computing stehen. Bauplan: `Publikation/Analysen/Phasenschalter/Bauplan_Phasenschalter.md`.
 
 ## Dateien in diesem Ordner
 
@@ -10,7 +10,7 @@ Feld und Phase sind Einträge der Tabelle `phasen.json` statt zweier fest eingeb
 - `rechner18.py`: Rechner der Sensitivität (18.12.2026). Rechnet im Modus rechnung die 18 Fassungen und die Zugehörigkeiten für eine beliebige Zuordnung der Dokumente, mit den Bausteinen aus `schritt2_18.py`; ein Selbsttest prüft vorher, dass er mit der Zuordnung des Laufs die Ausgaben des Teils `rechnen` wiedergibt.
 - `t2_schritt2.py`: T2 zu `schritt2_18.py` auf `quantum_bisher`: neuer Rechenweg gegen die V2.6-Batterie am selben Tag.
 - `eingangspruefung.py`: Eingangsprüfung einer KATI-Lieferung (Fahrplan Rang 10), nur Aufbau und Umfang, vor Teil 2b und Nachtrag 1.
-- `uebernahme.py`: legt eine KATI-Lieferung im Aufbau vom 17.12. unter den Namen ab, die die Aufbereitung liest, schließt nach Regeln Publikationen aus (Proceedings und Bücher, spätere Jahre, doppelte Jahre) und schreibt einen Beleg mit Prüfsummen. Seit dem 22.12.2026 im Repo; entstanden am 17.12. in `Publikation/Analysen/Feldvergleich_PIC/Uebernahme_Lieferung_17_12/`.
+- `uebernahme.py`: legt eine KATI-Lieferung im Aufbau vom 17.12. unter den Namen ab, die die Aufbereitung liest, schließt nach Regeln Publikationen aus (Proceedings und Bücher, spätere Jahre, doppelte Jahre, auf Wunsch die Publikationen eines anderen Feldes) und schreibt einen Beleg mit Prüfsummen. Seit dem 22.12.2026 im Repo; entstanden am 17.12. in `Publikation/Analysen/Feldvergleich_PIC/Uebernahme_Lieferung_17_12/`.
 - `phasenwahl.py`: bestimmt Bruchpunkte und Phasen eines Feldes aus dem Publikationsverlauf des Korpus (Fassung 1.1 vom 18.12.2026). Siehe Abschnitt „Phasenwahl aus dem Publikationsverlauf“.
 - `wiedergabe.py`: Wiedergabe der eingefrorenen V2.6-Zugehörigkeiten über den Schalter (T2).
 - `alter_lauf.py`: rechnet für T2 Schritt 1 bis 2 mit dem unveränderten alten Treiber `berichteter_lauf/neulauf_voll.py` in einen neuen Ordner, in drei Aufrufen, vor jedem Aufruf die Eingaben im Zugriffsprotokoll, danach Prüfung der Meldung seines Wächters.
@@ -102,6 +102,8 @@ $PY -I -B phasenschalter/uebernahme.py lauf --lieferung "<Ordner>" --praefix QC 
 ```
 
 `plan` öffnet keine Datei. `lauf` überschreibt nichts und schreibt nie in den Lieferordner. Endet eine Datei knapp vor oder auf 1.048.576 Zeilen, meldet das Skript, dass sie vermutlich abgeschnitten ist.
+
+`--ohne-basis "<Basisdatei eines anderen Feldes>"` lässt zusätzlich die Publikationen weg, deren Kennung auch dort steht. Die Datei ist die schon übernommene Basis (`QC_<Tag>_01.csv`), damit für beide Felder dieselben Regeln gelten. Der Beleg nennt Datei, Prüfsumme und Zahl der entfallenen Publikationen. Gebraucht wird das für die Kontrollrechnung ohne gemeinsame Publikationen (Vorabfestlegung, Abschnitt 3; Feld `pic_ohne_gemeinsame`).
 
 ## T2, Wiedergabe am alten Material (Pipeline-Umgebung auf dem Mac)
 

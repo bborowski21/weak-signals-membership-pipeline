@@ -1,7 +1,7 @@
 {
  "version": 1,
  "stand": "2026-12-22",
- "hinweis": "Phasentabelle fuer den Phasenschalter (Fahrplan Rang 8). Pfade relativ zum Pipelineordner. Der Eintrag quantum_bisher gibt die zwei festen Phasen des berichteten Laufs v2.5.2 wieder. Die Felder quantum und pic gehoeren zum Lauf H-20261222 auf der Lieferung vom Dezember 2026; ihre Werte stehen in Teil 2b und Nachtrag 1. Die Eintraege mit _test im Namen gehoeren zu den Funktionstests T-20261217 und T-20261218 auf der Lieferung vom 16.12.2026 und sind kein Teil des Papers.",
+ "hinweis": "Phasentabelle fuer den Phasenschalter (Fahrplan Rang 8). Pfade relativ zum Pipelineordner. Der Eintrag quantum_bisher gibt die zwei festen Phasen des berichteten Laufs v2.5.2 wieder. Die Felder quantum und pic gehoeren zum Lauf H-20261222 auf der Lieferung vom Dezember 2026; ihre Werte stehen in Teil 2b und Nachtrag 1. pic_ohne_gemeinsame ist die Kontrollrechnung K-20261222 dazu. Die Eintraege mit _test im Namen gehoeren zu den Funktionstests T-20261217 und T-20261218 auf der Lieferung vom 16.12.2026 und sind kein Teil des Papers.",
  "felder": {
   "quantum_bisher": {
    "beschreibung": "Quantum Computing, berichteter Lauf v2.5.2 mit den Fenstern 2000 bis 2015 und 2016 bis 2025",
@@ -68,6 +68,21 @@
             "beleg": "Lieferung_2026-12/pic/beleg.json"},
    "phasen": [
     {"nr": 1, "jahre": [2001, 2026], "label": "PIC Phase 1 (2001-2026)", "publikationen": 15127,
+     "daten_roh": "wos_pic_phase1_2001_2026.csv", "daten_bereinigt": "wos_pic_phase1_2001_2026_clean.csv",
+     "ausgabe": "output_phase1", "v26": {"neu_ab": 2004, "kohorte_ab": 2022}}
+   ],
+   "paare": []
+  },
+  "pic_ohne_gemeinsame": {
+   "beschreibung": "Kontrollrechnung K-20261222 (Vorabfestlegung, Abschnitt 3), kein eigenes Feld: PIC wie im Eintrag pic, aber ohne die Publikationen, die auch in der Lieferung fuer Quantum Computing stehen (694 der 15.127 mit Abstract). Alles andere gleich",
+   "synthetisch": false,
+   "wurzel": "output_lauf_K-20261222_pic_ohne_gemeinsame",
+   "variante": "prior",
+   "jahre_feld": {"y_min": 2001, "y_max": 2026, "y_cutoff": 2026, "current_year": 2026},
+   "kati": {"art": "je_feld", "ordner": "Lieferung_2026-12/pic_ohne_gemeinsame", "tag": "pic_ohne_gemeinsame",
+            "refs": "QC_pic_ohne_gemeinsame References.csv", "beleg": "Lieferung_2026-12/pic_ohne_gemeinsame/beleg.json"},
+   "phasen": [
+    {"nr": 1, "jahre": [2001, 2026], "label": "PIC ohne gemeinsame Publikationen (2001-2026)", "publikationen": 14433,
      "daten_roh": "wos_pic_phase1_2001_2026.csv", "daten_bereinigt": "wos_pic_phase1_2001_2026_clean.csv",
      "ausgabe": "output_phase1", "v26": {"neu_ab": 2004, "kohorte_ab": 2022}}
    ],
