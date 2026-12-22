@@ -17,6 +17,12 @@ geprueft wird die Logik der Analysen, nicht die Verfahren selbst.
   S10 Rechter Rand: nur die Wachstumsspalte des Rechners wird ersetzt, (g + 0,5) / 1,5 auf [0, 1] gekappt.
   S11 Prior der Review-Abwesenheit: nur die Review-Spalte des Rechners wird ersetzt, durch review_absence(alpha).
   S12 analysen() greift nur auf die dokumentierte Schnittstelle des Rechners zu; Rechner18 stellt sie bereit.
+  S13 wiederfinden(): gleiche Zuordnung, umbenannte Topics, geteilte und verlorene Topics, nur Rauschen; ARI ohne Rauschen wie
+      scikit-learn auf der Teilmenge; das Rauschen hebt den bisherigen ARI, den neuen nicht.
+  S14 Neue Rechenregeln: Raster 30, 40, 50; Kontrollen gekennzeichnet (Einstellung des Laufs, Startwert 42); neue Spalten nur
+      am Ende, die bisherigen Werte unveraendert; Erklaerung im Bericht.
+  S15 Neue Rechenregeln: Zitationsindikatoren ohne das laufende Jahr einzeln und zusammen ersetzt, Tabelle je Topic, Wechsel
+      der staerksten Konfiguration; endet die Phase vor dem laufenden Jahr, bleibt es bei der Zaehlung.
 
 Aufruf (im Pipelineordner, braucht numpy, pandas, scipy, scikit-learn):  python3 -I -B test_sensitivitaet.py
 """
@@ -36,7 +42,7 @@ sys.path.insert(0, str(HIER))
 ERGEBNIS = []
 KONFIG = ["m_ws", "m_trend", "m_ec", "m_latent"]
 SCHNITTSTELLE = {"df", "labels", "emb", "basis", "indikatoren", "zugehoerigkeiten", "neu", "review_absence",
-                 "feld_alternativen", "spalte_review", "spalte_wachstum", "latenz_betroffen", "name"}
+                 "feld_alternativen", "ohne_laufendes_jahr", "spalte_review", "spalte_wachstum", "latenz_betroffen", "name"}
 
 
 def ok(bed, text):
@@ -101,7 +107,7 @@ class Rechner:
         self.emb = mitte[np.maximum(self.labels, 0)] + rng.normal(size=(n, 12))
         t = pd.Index(range(k), name="topic")
         self._ind = pd.DataFrame(rng.random((k, 6)), index=t, columns=["RX", "WX", "EO1", "EO2", "PE1", "DI4"])
-        self.aufrufe = {"zugehoerigkeiten": [], "neu": 0, "review_absence": [], "feld_alternativen": 0}
+        self.aufrufe = {"zugehoerigkeiten": [], "neu": 0, "review_absence": [], "feld_alternativen": 0, "ohne": []}
 
     @staticmethod
     def _memb(ind):
@@ -146,6 +152,17 @@ class Rechner:
                               "spearman_rho": 0.83, "n_topics": 10}])
 
 
+    def ohne_laufendes_jahr(self, jahr):
+        self.aufrufe["ohne"].append(jahr)
+        ohne = int((self.df["Year"] >= jahr).sum())
+        if not ohne:
+            return None
+        x = self._ind.copy()
+        x["DI4"], x["PE1"] = 1 - x["DI4"], x["PE1"] + 0.01 * np.arange(len(x))
+        return {"indikatoren": x, "plaetze": ["DI4", "PE1"], "ersetzt": {"DI4": 2, "PE1": 1}, "publikationen": len(self.df),
+                "ohne": ohne}
+
+
 class Protokoll:
     """Haelt einen Rechner und merkt sich, auf welche Namen zugegriffen wird."""
 
@@ -166,6 +183,113 @@ def still(fn, *a, **k):
     """Ruft fn ohne die Fortschrittsmeldungen der Analysen auf (Abbrueche kommen durch)."""
     with contextlib.redirect_stdout(io.StringIO()):
         return fn(*a, **k)
+
+
+def teil_neue_regeln(tmp, config, s5):
+    """S13 bis S15: die Werte aus phasen.NEUE_RECHENREGELN fuer die Sensitivitaet, danach wieder die Voreinstellung."""
+    from sklearn.metrics import adjusted_rand_score
+    w = s5.wiederfinden
+    a = np.array([0] * 10 + [1] * 10 + [2] * 10 + [-1] * 10)
+    g = w(a, a, True)
+    ok(g == {"control": "yes", "share_assigned_both": 1.0, "ari_assigned": 1.0, "n_topics_unmatched": 0,
+             "share_topics_recovered": 1.0, "median_jaccard": 1.0}, f"S13 gleiche Zuordnung: alles wiedergefunden ({g})")
+    b = np.where(a >= 0, a + 7, -1)
+    ok({**w(a, b, False), "control": "yes"} == g, "S13 umbenannte Topics: dasselbe Ergebnis")
+    b = a.copy()
+    b[10:15], b[20:30] = 5, -1                               # Topic 1 zerfaellt in zwei Haelften, Topic 2 loest sich auf
+    g = w(a, b, False)
+    ok(g["control"] == "no" and abs(g["share_assigned_both"] - 20 / 30) < 1e-12 and g["n_topics_unmatched"] == 1
+       and abs(g["share_topics_recovered"] - 1 / 3) < 1e-12 and g["median_jaccard"] == 0.5
+       and g["ari_assigned"] == adjusted_rand_score(a[:20], b[:20]),
+       f"S13 ein Topic geteilt, eines aufgeloest: Anteile, Ueberlappung und ARI ohne Rauschen stimmen ({g})")
+    g = w(a, np.full(len(a), -1), False)
+    ok(g["share_assigned_both"] == 0 and np.isnan(g["ari_assigned"]) and g["n_topics_unmatched"] == 3
+       and g["share_topics_recovered"] == 0 and g["median_jaccard"] == 0, "S13 nur Rauschen: nichts wiedergefunden, ARI leer")
+    rng = np.random.default_rng(3)
+    a = np.full(4000, -1)
+    a[:300] = np.repeat(np.arange(10), 30)
+    b = a.copy()
+    b[:300] = rng.permutation(a[:300])                       # dieselben Publikationen, voellig anders auf die Topics verteilt
+    alt, g = adjusted_rand_score(a, b), w(a, b, False)
+    ok(alt > 0.9 and abs(g["ari_assigned"]) < 0.05 and g["share_topics_recovered"] == 0 and g["share_assigned_both"] == 1,
+       f"S13 kein Topic kehrt wieder: bisheriger ARI {alt:.2f}, ohne Rauschen {g['ari_assigned']:.2f}")
+
+    import ast as _ast
+    baum = _ast.parse((HIER / "phasenschalter" / "phasen.py").read_text(encoding="utf-8"))
+    regeln = next(_ast.literal_eval(k.value) for k in baum.body
+                  if isinstance(k, _ast.Assign) and getattr(k.targets[0], "id", None) == "NEUE_RECHENREGELN")
+    neu = {k: regeln[k] for k in ("SENSITIVITY_MIN_TOPIC_SIZE_GRID", "SENSITIVITAET_WIEDERFINDEN", "ZITATIONEN_OHNE_LAUFENDES_JAHR")}
+    vorher = {k: getattr(config, k) for k in (*neu, "CURRENT_YEAR")}
+    bisher = still(s5.analysen, Rechner(seed=5, n=900, k=9), tmp / "bisher", nur=["einheiten", "startwerte"], melde=lambda *_: None)
+    raster_alt = s5.SENSITIVITY_MIN_TOPIC_SIZE_GRID
+    try:
+        for k, v in neu.items():
+            setattr(config, k, v)
+        s5.SENSITIVITY_MIN_TOPIC_SIZE_GRID = config.SENSITIVITY_MIN_TOPIC_SIZE_GRID      # im Lauf beim Import gebunden
+        r = Rechner(seed=5, n=900, k=9)
+        res = still(s5.analysen, r, tmp / "neu", nur=["einheiten", "startwerte"], melde=lambda *_: None)
+        h, sd = res["parameter_hparam"], res["seeds"]
+        neu_sp = ["control", "share_assigned_both", "ari_assigned", "n_topics_unmatched", "share_topics_recovered", "median_jaccard"]
+        ok(h.loc[h["param"] == "bertopic_min_topic_size", "value"].tolist() == [30, 40, 50]
+           and set(map(tuple, h.loc[h["control"] == "yes", ["param", "value"]].to_numpy().tolist()))
+           == {("hdbscan_min_cluster_size", 25), ("umap_n_neighbors", 15), ("hdbscan_min_samples", 8)}
+           and sd.loc[sd["control"] == "yes", "seed"].tolist() == [42],
+           "S14 Mindestgroesse 30, 40, 50; Kontrollen: min_cluster_size 25, n_neighbors 15, min_samples 8, Startwert 42")
+        hb = bisher["parameter_hparam"]
+        gleich = [p for p in ("hdbscan_min_cluster_size", "umap_n_neighbors", "hdbscan_min_samples")
+                  if h.loc[h["param"] == p, list(hb.columns)].reset_index(drop=True).equals(hb[hb["param"] == p].reset_index(drop=True))]
+        ok(list(h.columns) == list(hb.columns) + neu_sp and list(sd.columns) == list(bisher["seeds"].columns) + neu_sp
+           and len(gleich) == 3 and sd[list(bisher["seeds"].columns)].equals(bisher["seeds"]),
+           "S14 neue Spalten am Ende, die bisherigen Werte bleiben gleich")
+        gross = pd.Series(r.labels[r.labels >= 0]).value_counts()
+        z = h[(h["param"] == "bertopic_min_topic_size")].set_index("value")
+        ok(all(int(z.loc[m, "n_topics"]) == int((gross >= m).sum()) and int(z.loc[m, "n_topics_unmatched"]) == int((gross < m).sum())
+               for m in (30, 40, 50)), "S14 Mindestgroesse: verlorene Topics stehen als Topics ohne Gegenstueck da")
+        text = (tmp / "neu" / "sensitivity_report.md").read_text(encoding="utf-8")
+        alt_text = (tmp / "bisher" / "sensitivity_report.md").read_text(encoding="utf-8")
+        ok(text.count("Zeilen mit control = yes") == 2 and "control" not in alt_text and "\u2014" not in text,
+           "S14 Bericht erklaert die Spalten bei Einheitenbildung und Startwerten, der bisherige nennt sie nicht")
+
+        # S15: das laufende Jahr ist 2025, das letzte Jahr des synthetischen Felds
+        config.CURRENT_YEAR = 2025
+        r = Rechner()
+        res = still(s5.analysen, r, tmp / "latenz_neu", nur=["latenz"], melde=lambda *_: None)
+        z, basis = res["latency_indicators"], r.basis()
+        ohne = r.ohne_laufendes_jahr(2025)["indikatoren"]
+        ok(z["indicators"].tolist() == ["DI4", "PE1", "DI4, PE1"] and z["excluded_year"].tolist() == [2025] * 3
+           and z["n_replaced_by_median"].tolist() == [2, 1, 3] and z["n_excluded"].nunique() == 1
+           and int(z.loc[0, "n_excluded"]) == int((r.df["Year"] == 2025).sum())
+           and abs(z.loc[0, "rho_indicator"] + 1) < 1e-12 and np.isnan(z.loc[2, "rho_indicator"]),
+           "S15 drei Zeilen: jeder Indikator einzeln ersetzt, dann beide; ausgelassene Publikationen und Rangkorrelation")
+        wechsel = []
+        for sp in (["DI4"], ["PE1"], ["DI4", "PE1"]):
+            x = r.indikatoren()
+            x[sp] = ohne[sp]
+            wechsel.append(int((r._memb(x)[KONFIG].idxmax(axis=1) != basis[KONFIG].idxmax(axis=1)).sum()))
+        je = pd.read_csv(tmp / "latenz_neu" / "sensitivity_latency_topics.csv", index_col="topic")
+        ok(z["n_configuration_changed"].tolist() == wechsel and int(je["changed"].sum()) == wechsel[2] and wechsel[2] > 0
+           and np.allclose(je["DI4_without"], ohne["DI4"]) and np.allclose(je["PE1"], r.indikatoren()["PE1"])
+           and list(je.columns) == ["DI4", "DI4_without", "PE1", "PE1_without", "argmax_baseline", "argmax_without", "changed",
+                                    "margin", "margin_without"],
+           f"S15 Wechsel der staerksten Konfiguration nachgerechnet ({wechsel}), Tabelle je Topic mit beiden Fassungen")
+        text = (tmp / "latenz_neu" / "sensitivity_report.md").read_text(encoding="utf-8")
+        note = pd.read_csv(tmp / "latenz_neu" / "sensitivity_latency.csv").loc[0, "note"]
+        ok("### Zitationsindikatoren ohne das laufende Jahr" in text and "sensitivity_latency_indicators.csv" in note
+           and note.startswith("Zaehlung."), "S15 Bericht mit eigenem Abschnitt; die Zaehlung heisst Zaehlung und nennt die Tabellen")
+        config.CURRENT_YEAR = 2026
+        r = Rechner()
+        res = still(s5.analysen, r, tmp / "latenz_ohne", nur=["latenz"], melde=lambda *_: None)
+        ok(r.aufrufe["ohne"] == [2026] and "latency_indicators" not in res
+           and {p.name for p in (tmp / "latenz_ohne").iterdir()} == {"sensitivity_latency.csv", "sensitivity_report.md"}
+           and "nichts nachzurechnen" in res["latency"].loc[0, "note"], "S15 Phase endet vor dem laufenden Jahr: nur die Zaehlung")
+    finally:
+        for k, v in vorher.items():
+            setattr(config, k, v)
+        s5.SENSITIVITY_MIN_TOPIC_SIZE_GRID = raster_alt
+    r = Rechner()
+    still(s5.analysen, r, tmp / "latenz_bericht", nur=["latenz"], melde=lambda *_: None)
+    ok(not r.aufrufe["ohne"] and "Master-Batch" in pd.read_csv(tmp / "latenz_bericht" / "sensitivity_latency.csv").loc[0, "note"],
+       "S15 nach den Regeln des berichteten Laufs: keine Zusatzrechnung, Ausgabe wie bisher")
 
 
 def main():
@@ -332,6 +456,8 @@ def main():
                 namen.add(z.attr)
         ok(SCHNITTSTELLE <= namen, "S12 Rechner18 stellt die Schnittstelle bereit"
            + (f" (es fehlen {', '.join(sorted(SCHNITTSTELLE - namen))})" if not SCHNITTSTELLE <= namen else ""))
+
+        teil_neue_regeln(tmp, config, s5)
 
     fehler = [t for b_, t in ERGEBNIS if not b_]
     print(f"T1 Sensitivitaet: {len(ERGEBNIS)} Pruefungen, {len(fehler)} Fehler")

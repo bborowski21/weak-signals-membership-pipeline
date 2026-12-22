@@ -20,6 +20,7 @@ ganze Kette in Sekunden, und jede Entscheidung des Treibers (rechnen, uebersprin
   K14 Gleichlauf: Dateinamen, Indikatordatei und Einstellungen von Treiber, phasen.py, config.py, ergebnis18.py und
       prepare_kati_data.py passen zusammen
   K15 Hinweise am Ende: Luecken der Lieferung, Referenzliste, ausgefallene Indikatoren; auch wenn nichts neu rechnet
+  K16 Rechenregeln vom 22.12.2026: Phasen ohne Faktorenanalyse, Regeln im Stand der Schritte, Sensitivitaet nach anderen Regeln
 
 Aufruf (im Pipelineordner):  python3 -I -B phasenschalter/test_treiber_stand.py [--protokoll D]
 """
@@ -202,7 +203,12 @@ def main():
         ziel = next((Path(h.wert(a, n)) for n in ("--cross-dir", "--out-dir", "--out") if n in a), CROSS_DIR)
         marke = "%(kid)s"
     h.zaehle(marke)
-    h.schreibe(ziel / "%(datei)s", "v\n" + h.summe(*sorted(ziel.glob("signal_memberships.csv"))) + "\n")
+    s = h.summe(*sorted(ziel.glob("signal_memberships.csv")))
+    if "%(datei)s" == "efa_summary.json":
+        import json
+        h.schreibe(ziel / "%(datei)s", json.dumps({"v": s, **json.loads(h.os.environ.get("STUB_EFA", "{}"))}))
+    else:
+        h.schreibe(ziel / "%(datei)s", "v\n" + s + "\n")
 run = main
 '''
 STUB_S18 = r'''
@@ -229,10 +235,12 @@ for ph in F.phasen:
                                    "model_results_sha16": sha(basis / F.variante / ph.ausgabe / "model_results.pkl")},
          "schalter": {"fenster": [ph.jahr_min, ph.jahr_max], "neu_ab": ph.neu_ab, "kohorte_ab": ph.kohorte_ab,
                       "ds3_prior": "phase_share", "regeln": F.regeln,
+                      **({"rechenregeln": F.rechenregeln()} if F.rechenregeln() else {}),
                       "jahre_feld": [F.y_min, F.y_max, F.y_cutoff, F.current_year]}}))
     if "--sensitivitaet" in a:
         raster = h.wert(a, "--sens-raster") if "--sens-raster" in a else "voll"
-        h.schreibe(aus / "sensitivitaet" / "sensitivitaet_ergebnis.json", json.dumps({"lauf": lauf, "raster": raster}))
+        h.schreibe(aus / "sensitivitaet" / "sensitivitaet_ergebnis.json", json.dumps(
+            {"lauf": lauf, "raster": raster, "schalter": {"regeln": F.regeln, "rechenregeln": F.rechenregeln()}}))
 sys.exit(0)
 '''
 TEXT = "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda"
@@ -579,7 +587,8 @@ def teil_k9(tmp):
 def teil_k10(tmp):
     b = Baum(tmp, "k10")
     r = b.lauf("--sens-raster", "klein")
-    raster = lambda: json.loads((b.ziel / "prior" / "output_phase1" / "sensitivitaet_ergebnis.json").read_text(encoding="utf-8"))
+    raster = lambda: {k: v for k, v in json.loads((b.ziel / "prior" / "output_phase1" / "sensitivitaet_ergebnis.json").read_text(
+        encoding="utf-8")).items() if k != "schalter"}
     ok(r.returncode == 0 and raster() == {"lauf": "R-20991231", "raster": "klein"}, "K10 Hauptlauf mit kleinem Raster")
     b.zaehler()
     r = b.lauf("--nur", "sensitivitaet", "--sens-lauf", "R-20991231-s")
@@ -657,6 +666,22 @@ def teil_k12(tmp):
     b.tabelle(e)
     r = b.lauf("--nur", "daten")
     ok(r.returncode == 0 and "Grund laut Tabelle: Feld beginnt 1976" in r.stdout, "K12 mit Grund in der Tabelle: Hinweis statt Abbruch")
+    b = neu("k12i", feld("2026-12"), jahre=range(1999, 2011))
+    r = b.lauf()
+    text = "8 Publikationen mit Abstract liegen ausserhalb der Phasen und gehen in keine Rechnung ein (1999: 4, 2000: 4)"
+    ok(r.returncode == 0 and text in r.stdout and b.herkunft()["teilung"]["ausserhalb_je_jahr"] == {"1999": 4, "2000": 4},
+       "K12 Publikationen vor der ersten Phase: Hinweis mit der Zahl je Jahr")
+    ok(text in b.lauf().stdout, "K12 derselbe Hinweis, wenn alles schon erledigt ist")
+    f = b.ziel / "prior" / "output_phase2" / "schritt2_18_ergebnis.json"
+    d = json.loads(f.read_text(encoding="utf-8"))
+    d["schalter"]["rechenregeln"].pop("DS1_SPANNE")
+    f.write_text(json.dumps(d), encoding="utf-8")
+    r = b.lauf("--nur", "efa")
+    ok(r.returncode != 0 and "Phase 2: Rechenregel DS1_SPANNE nicht genannt, jetzt phase" in r.alles and "Phase 1: Rechenregel" not in r.alles,
+       "K12 Ergebnisse von Schritt 2 nach anderen Rechenregeln: Abbruch vor der Auswertung")
+    d["schalter"].pop("regeln")
+    f.write_text(json.dumps(d), encoding="utf-8")
+    ok(b.lauf("--nur", "efa").returncode == 0, "K12 Ergebnisse aus der Zeit vor den Rechenregeln: kein Urteil")
     # zu kurzes Abstract zaehlt nicht als erstes Jahr
     b = neu("k12d", feld("2026-12"), sonder={f"X:2001-{i}": "zu kurz" for i in range(4)})
     r = b.lauf("--nur", "daten")
@@ -769,7 +794,7 @@ def teil_k14():
        "K14 Indikatordatei wie in config.py, Ergebnisdateien von Schritt 2 wie in ergebnis18.py")
     cfg = {k: konstante("config.py", k) for k in phasen.NEUE_RECHENREGELN}
     quelle = (V26_ECHT / "config.py").read_text(encoding="utf-8")
-    ok(all(re.search(rf"^{k} = ", quelle, re.M) for k in cfg) and all(cfg[k] != w for k, w in phasen.NEUE_RECHENREGELN.items())
+    ok(all(re.search(rf"^{k}\s*= ", quelle, re.M) for k in cfg) and all(cfg[k] != w for k, w in phasen.NEUE_RECHENREGELN.items())
        and set(fl.REGEL_NUR) == set(phasen.NEUE_RECHENREGELN),
        f"K14 jede neue Regel hat eine andere Voreinstellung in config.py und einen Schritt im Treiber ({cfg})")
     text = (V26_ECHT / "prepare_kati_data.py").read_text(encoding="utf-8")
@@ -802,6 +827,34 @@ def teil_k15(tmp):
        "K15 nach den Regeln des berichteten Laufs kein Urteil ueber die Referenzliste")
 
 
+def teil_k16(tmp):
+    """Rechenregeln vom 22.12.2026: Hinweis auf Phasen ohne Faktorenanalyse, Regeln je Schritt, Sensitivitaet nach anderen Regeln."""
+    b = Baum(tmp, "k16", feld("2026-12"))
+    r = b.lauf(env={"STUB_EFA": json.dumps({"loadings_reported": False, "reason": "KMO 0.253 unter 0.6"})})
+    ok(r.returncode == 0 and "Hinweis: Keine Faktorenanalyse fuer Phase 1 (KMO 0.253 unter 0.6), Phase 2 (KMO 0.253 unter 0.6). "
+       "Der KMO jeder Phase steht in supplement_rp/factor_analysis_suitability.csv" in r.stdout, "K16 Phasen ohne Faktorenanalyse: Hinweis")
+    cfg = {x["schritt"]: set(x["stand"].get("config") or {}) for x in b.herkunft()["schritte"]}
+    regeln = {"DS1_SPANNE", "ZITATIONEN_OHNE_LAUFENDES_JAHR", "EFA_KMO_MIN", "SENSITIVITY_MIN_TOPIC_SIZE_GRID", "SENSITIVITAET_WIEDERFINDEN"}
+    je = {s: cfg[f"[prior] {s}"] & regeln for s in ("3.1", "4.1", "5.1", "5c.12", "A.2.12", "S")}
+    ok(je == {"3.1": {"EFA_KMO_MIN"}, "4.1": set(), "5c.12": set(), "A.2.12": set(), "S": {"EFA_KMO_MIN"},
+              "5.1": {"ZITATIONEN_OHNE_LAUFENDES_JAHR", "SENSITIVITY_MIN_TOPIC_SIZE_GRID", "SENSITIVITAET_WIEDERFINDEN"}},
+       f"K16 der Stand nennt je Schritt nur die Regeln, die ihn betreffen ({je})"[:400])
+    st = next(x["stand"] for x in b.herkunft()["schritte"] if x["schritt"] == "[prior] 2")
+    ok(st["tabelle"]["regeln"] == {"DI3_OHNE_LAENDER": "leer", "DS1_SPANNE": "phase"}, "K16 Schritt 2: nur DI3 und DS1 gehoeren zum Stand")
+    b.zaehler()
+    f = b.ziel / "prior" / "v26" / "R-20991231" / "phase2" / "sensitivitaet" / "sensitivitaet_ergebnis.json"
+    d = json.loads(f.read_text(encoding="utf-8"))
+    d["schalter"]["rechenregeln"]["SENSITIVITY_MIN_TOPIC_SIZE_GRID"] = [5, 10, 15, 20]
+    f.write_text(json.dumps(d), encoding="utf-8")
+    r = b.lauf("--nur", "sensitivitaet")
+    ok(r.returncode == 1 and "GESCHEITERT [prior] 5.2: Die Sensitivitaet von Phase 2 im Lauf R-20991231 ist nach anderen Rechenregeln "
+       "gerechnet (SENSITIVITY_MIN_TOPIC_SIZE_GRID [5, 10, 15, 20], jetzt [30, 40, 50]); mit --sens-lauf" in r.stdout
+       and "5.2" not in b.zaehler(), "K16 Sensitivitaet nach anderen Rechenregeln: nicht uebernommen, mit Hinweis auf --sens-lauf")
+    r = b.lauf("--nur", "sensitivitaet", "--sens-lauf", "R-20991231-s")
+    z = b.zaehler()
+    ok(r.returncode == 0 and z["2:R-20991231-s"] == 1 and z["5.1"] == 1 and z["5.2"] == 1, f"K16 mit --sens-lauf nachgerechnet und uebernommen ({dict(z)})")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--protokoll", default=None)
@@ -820,6 +873,7 @@ def main():
         teil_k12(tmp)
         teil_k13(tmp)
         teil_k15(tmp)
+        teil_k16(tmp)
     teil_k14()
     fehler = [t for b, t in ERGEBNIS if not b]
     text = "\n".join([f"T1 Stand der Schritte im Treiber: {len(ERGEBNIS)} Pruefungen, {len(fehler)} Fehler"]

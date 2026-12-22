@@ -29,6 +29,10 @@ mit schritt2_18.py im Modus rechnung.
       Selbsttest des Rechners, Vergleich mit Lauf A und Pruefsummen; plan zeigt den Teil; die Uebernahme in einen
       Ergebnisordner (ergebnis18.uebernimm_sensitivitaet) prueft die Pruefsummen und erkennt eine veraenderte Datei.
       Verweigert: Satzwerte eines unbekannten oder offenen Laufs, ein unbekanntes Raster.
+  S8  Neue Rechenregeln (2026-12) an demselben Korpus: DS1 an der Spanne der Phase, alle uebrigen Fassungen und die
+      Zugehoerigkeiten wie nach den Regeln des berichteten Laufs; ein weites Feld laesst DS1 nach den alten Regeln ausfallen,
+      nach den neuen nicht. Zitationsindikatoren ohne das laufende Jahr gegen eine eigene Rechnung mit pandas; in einer
+      Phase, die vorher endet, nur die Zaehlung. Das Ergebnis nennt die Werte der Rechenregeln.
 
 Aufruf (im Pipelineordner, braucht numpy, pandas, scipy, scikit-learn):
   python3 -I -B phasenschalter/test_schritt2_18.py --skripte <V2.6-Skripte> [--protokoll D]
@@ -174,7 +178,13 @@ def baue_baum(w, skripte):
     tab = json.loads((HIER / "phasen.json").read_text(encoding="utf-8"))
     f5 = json.loads(json.dumps(FELD_JSON))
     f5.update({"variante": "alpha5"})
-    tab["felder"] = {"s18": FELD_JSON, "s18a5": f5}
+    fn = json.loads(json.dumps(FELD_JSON))                     # neue Rechenregeln, 2015 ist das laufende Jahr, weites Feld
+    fn.update({"regeln": "2026-12", "jahre_feld": {"y_min": 1000, "y_max": 2015, "y_cutoff": 2015, "current_year": 2015}})
+    for ph in fn["phasen"]:
+        del ph["v26"]["eingefroren"]
+    fw = json.loads(json.dumps(fn))                            # dasselbe weite Feld nach den Regeln des berichteten Laufs
+    fw["regeln"] = "berichtet"
+    tab["felder"] = {"s18": FELD_JSON, "s18a5": f5, "s18n": fn, "s18w": fw}
     (w / "s18_tabelle.json").write_text(json.dumps(tab, ensure_ascii=False, indent=1), encoding="utf-8")
     for ph in FELD_JSON["phasen"]:
         nr = ph["nr"]
@@ -629,6 +639,79 @@ def teil_s7(w):
            f"S7 Abbruch: {name} ({(r.stdout + r.stderr).strip()[-140:]})")
 
 
+def teil_s8(w):
+    """Neue Rechenregeln, mit dem Ersatzmodell aus S5; zum Vergleich der Lauf R-20991231-M (Feld s18, Phase 1)."""
+    import ast
+    import numpy as np
+    import pandas as pd
+    from scipy.stats import kendalltau, norm
+    ersatz = w.parent / "ersatz"
+    r = s18(w, ["alles", "--feld", "s18n", "--lauf", "R-20991231-N", "--ausgabe", "output_t1_neu", "--sensitivitaet", "--sens-nur",
+                "latenz"], pythonpath=ersatz)
+    if not ok(r.returncode == 0, "S8 Lauf nach den neuen Rechenregeln durchgelaufen"
+              + ("" if r.returncode == 0 else f" ({(r.stdout + r.stderr)[-900:]})")):
+        return
+    r = s18(w, ["alles", "--feld", "s18w", "--lauf", "R-20991231-W", "--ausgabe", "output_t1_weit", "--phase", "1"],
+            pythonpath=ersatz)
+    if not ok(r.returncode == 0, "S8 weites Feld nach den Regeln des berichteten Laufs durchgelaufen"
+              + ("" if r.returncode == 0 else f" ({(r.stdout + r.stderr)[-900:]})")):
+        return
+    N, M, W = (w / o / "phase1" for o in ("output_t1_neu", "output_t1_modell", "output_t1_weit"))
+    lies = lambda p, d: pd.read_csv(p / d, index_col=0, float_precision="round_trip")
+    ergebnis = lambda p: json.loads((p / "schritt2_18_ergebnis.json").read_text(encoding="utf-8"))
+    a, b = lies(N, "indicators_18.csv"), lies(M, "indicators_18.csv")
+    df = pd.read_csv(w / "output_s18" / "s_p1.csv")
+    with open(w / "output_s18" / "prior" / "output_phase1" / "model_results.pkl", "rb") as f:
+        lab = np.asarray(pickle.load(f)["labels"])
+    mitte = pd.Series(df["Publication Year"].to_numpy(float)[lab >= 0]).groupby(lab[lab >= 0]).mean()
+    andere = [c for c in a.columns if c != "DS1_BEST" and not a[c].equals(b[c])]
+    ok(not andere and np.allclose(a["DS1_BEST"], (mitte - 2000) / 7, atol=1e-12) and np.allclose(b["DS1_BEST"], (mitte - 2000) / 15, atol=1e-12),
+       f"S8 DS1 an der Spanne der Phase (2000 bis 2007) statt des Feldes, die uebrigen 17 Fassungen unveraendert ({andere})")
+    ma, mb = lies(N, "signal_memberships.csv"), lies(M, "signal_memberships.csv")
+    ok("DS1" not in ergebnis(M)["ausgefallene_plaetze"] and np.abs(ma.to_numpy() - mb.to_numpy()).max() < 1e-9,
+       f"S8 wo DS1 schon zaehlte, bleiben die Zugehoerigkeiten gleich (groesste Abweichung {np.abs(ma.to_numpy() - mb.to_numpy()).max():.1e})")
+    mw, aus = lies(W, "signal_memberships.csv"), ergebnis(W)["ausgefallene_plaetze"]
+    ok(aus.get("DS1", "").startswith("streut zu wenig") and "DS1" in ergebnis(N)["gueltige_fassungen"]
+       and np.abs(ma.to_numpy() - mw.to_numpy()).max() > 1e-3,
+       f"S8 Feld ab 1000: nach den alten Regeln faellt DS1 aus und die Zugehoerigkeiten verschieben sich ({aus.get('DS1')})")
+    baum = ast.parse((HIER / "phasen.py").read_text(encoding="utf-8"))
+    regeln = next(ast.literal_eval(k.value) for k in baum.body
+                  if isinstance(k, ast.Assign) and getattr(k.targets[0], "id", None) == "NEUE_RECHENREGELN")
+    ok(ergebnis(N)["schalter"].get("rechenregeln") == regeln and "rechenregeln" not in ergebnis(W)["schalter"],
+       "S8 das Ergebnis nennt die Werte der neuen Rechenregeln; nach den alten steht dort nichts")
+    # Zitationsindikatoren ohne das laufende Jahr
+    out = w / "output_t1_neu" / "phase1" / "sensitivitaet"
+    ok({p.name for p in out.iterdir()} == {"sensitivity_latency.csv", "sensitivity_report.md", "sensitivitaet_ergebnis.json"}
+       and "nichts nachzurechnen" in pd.read_csv(out / "sensitivity_latency.csv").loc[0, "note"],
+       "S8 Phase 1 endet vor dem laufenden Jahr: nur die Zaehlung")
+    P = w / "output_t1_neu" / "phase2"
+    df = pd.read_csv(w / "output_s18" / "s_p2.csv")
+    with open(w / "output_s18" / "prior" / "output_phase2" / "model_results.pkl", "rb") as f:
+        df["topic"] = np.asarray(pickle.load(f)["labels"])
+    df = df.rename(columns={"Publication Year": "jahr", "Times Cited, WoS Core": "tc"})
+    je = pd.read_csv(P / "sensitivitaet" / "sensitivity_latency_topics.csv", index_col="topic", float_precision="round_trip")
+
+    def eigene(d):
+        d = d.assign(rang=d.groupby("jahr")["tc"].rank(pct=True), norm_=d["tc"] / d.groupby("jahr")["tc"].transform("mean"))
+        zeilen = {t: (2 * norm.cdf(np.log1p(g["norm_"]).std(ddof=1) / 2 ** 0.5) - 1, kendalltau(g["jahr"], g["rang"])[0])
+                  for t, g in d[d["topic"] >= 0].groupby("topic")}
+        return pd.DataFrame(zeilen, index=["DI4", "IP2"]).T
+    voll, ohne = eigene(df), eigene(df[df["jahr"] < 2015])
+    ok(list(je.index) == list(voll.index) and np.allclose(je[["DI4", "IP2"]], voll, atol=1e-9)
+       and np.allclose(je[["DI4_without", "IP2_without"]], ohne, atol=1e-9) and not np.allclose(voll, ohne, atol=1e-3),
+       "S8 Phase 2: DI4 und IP2 mit und ohne 2015 gleich der eigenen Rechnung mit pandas")
+    z = pd.read_csv(P / "sensitivitaet" / "sensitivity_latency_indicators.csv")
+    zt = lies(P, "zugehoerigkeiten.csv")
+    ok(z["indicators"].tolist() == ["DI4", "IP2", "DI4, IP2"] and int(z.loc[0, "n_excluded"]) == int((df["jahr"] == 2015).sum())
+       and int(z.loc[2, "n_configuration_changed"]) == int(je["changed"].sum()) and (je["argmax_baseline"] == zt["dominant"]).all()
+       and np.allclose(je["margin"], zt["margin"], atol=1e-9),
+       f"S8 Phase 2: drei Zeilen, ausgelassene Publikationen, Wechsel der Konfiguration ({z['n_configuration_changed'].tolist()}); "
+       "Ausgangslage wie in zugehoerigkeiten.csv")
+    ber = json.loads((P / "sensitivitaet" / "sensitivitaet_ergebnis.json").read_text(encoding="utf-8"))
+    ok({"sensitivity_latency_indicators.csv", "sensitivity_latency_topics.csv"} <= set(ber["dateien"]) and ber["selbsttest"]["bestanden"]
+       and ber["schalter"]["rechenregeln"] == regeln, "S8 Bericht der Sensitivitaet: neue Tabellen mit Pruefsumme, Werte der Rechenregeln")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--skripte", required=True, help="Ordner mit den V2.6-Skripten (v26_entwicklung, phase.py wird ersetzt)")
@@ -657,6 +740,7 @@ def main():
             teil_s5(w)
             teil_s6(w)
             teil_s7(w)
+            teil_s8(w)
     fehler = [t for b, t in ERGEBNIS if not b]
     zeilen = [f"T1 Schritt 2 mit 18 Fassungen: {len(ERGEBNIS)} Pruefungen, {len(fehler)} Fehler"]
     zeilen += [("ok     " if b else "FEHLER ") + t for b, t in ERGEBNIS]
