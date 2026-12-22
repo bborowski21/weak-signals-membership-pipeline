@@ -75,6 +75,11 @@ TOPIC_GUETE_STOPPWOERTER = None     # None: Begriffe der Topic-Guete mit Fuellwo
 DI3_OHNE_LAENDER = "adressen"       # "adressen": Laender aus den Adressen, wenn die Laenderliste fehlt; "leer": kein DI3
 BEGRIFFE_GLEICHSTAND = "wie_bisher" # "alphabetisch": gleiche Gewichte in den Begriffslisten nach dem Begriff geordnet
 BEGRIFFE_WOERTLICH = False          # True: "null" und "nan" bleiben beim Abgleich der Phasen Begriffe
+# Bens Entscheidungen vom 22.12.2026 vor dem Hauptlauf
+DS1_SPANNE = "feld"                 # "feld": DS1 misst das mittlere Jahr eines Topics an Y_MIN bis Y_MAX; "phase": am ersten
+                                    # und letzten Jahr der Phase. Zugehoerigkeiten aendern sich nur, wo DS1 sonst ausfiele
+ZITATIONEN_OHNE_LAUFENDES_JAHR = False   # True: Die Sensitivitaet rechnet IP2 und DI4 zusaetzlich ohne die Publikationen aus
+                                    # CURRENT_YEAR, die noch kaum zitiert sind
 
 # ---------------------------------------------------------------------------
 # Indikatorsatz: die 18 Plaetze von V2.6 (ab Pipeline V2.7 der einzige Satz).
@@ -122,6 +127,8 @@ DIM_SHORT_LIST = [DIM_SHORT_CODES[d] for d in DIM_NAMES]
 
 EFA_MIN_VARIANCE = 0.01
 EFA_PARALLEL_N_ITER = 200
+EFA_KMO_MIN = None                  # None: Faktorenanalyse in jeder Phase (berichteter Lauf); Zahl: unter diesem KMO nur der
+                                    # KMO, keine Faktoren und keine Ladungen (Bens Entscheidung vom 22.12.2026)
 
 
 MEMBERSHIP_SIGMOID_K = 1.0
@@ -169,6 +176,11 @@ SENSITIVITY_SIGMOID_K_GRID = [0.5, 1.0, 2.0]
 SENSITIVITY_LAMBDA_GRID    = [0.3, 0.5, 0.7]
 
 SENSITIVITY_SEEDS = [0, 1, 7, 42, 2026]
+SENSITIVITAET_WIEDERFINDEN = False  # True: Tabellen zur Einheitenbildung und zu den Startwerten kennzeichnen die Einstellung des
+                                    # Laufs als Kontrolle und nennen den ARI nur ueber Publikationen, die beide Zuordnungen
+                                    # einem Topic geben, deren Anteil und den Anteil wiedergefundener Topics
+SENSITIVITAET_JACCARD_MIN = 0.75    # ab dieser Ueberlappung (Jaccard) gilt ein Topic als wiedergefunden; wie die Voreinstellung
+                                    # recover von clusterboot (R-Paket fpc), dort auf Bootstrap-Stichproben bezogen
 
 SENSITIVITY_ABLATION_SET = "ALL"
 

@@ -15,6 +15,7 @@ Der Rechner ist die Schnittstelle, mit der step05_sensitivity.py arbeitet:
   neu(labels, reduziert)          Zugehoerigkeiten fuer eine neue Zuordnung (gueltige Plaetze an der neuen Tabelle bestimmt)
   review_absence(alpha)           DS3 je Topic mit anderem Prior
   feld_alternativen()             EO2 und IP3 mit alternativen Datenfeldern
+  ohne_laufendes_jahr(jahr)       DI4 und IP2 ohne die Publikationen ab diesem Jahr; None, wenn die Phase keine hat
   selbsttest(W)                   gibt der Rechner die Ausgaben des Teils rechnen wieder?
 Jeder Lesezugriff auf die Eingaben laeuft ueber die Module von V2.6 und steht damit im Zugriffsprotokoll des Laufs.
 """
@@ -156,6 +157,26 @@ class Rechner18:
                     [bk.renyi2(K.M["kwplus"][pos[t]]) for t in tids], [bk.renyi2(AK[pos[t]]) for t in tids])
         return pd.DataFrame(zeilen, columns=["indicator", "field_A", "field_B", "spearman_rho", "p_value", "n_topics",
                                              "note"])
+
+    def ohne_laufendes_jahr(self, jahr):
+        """DI4 und IP2 ohne die Publikationen ab jahr (noch kaum zitiert), alle uebrigen Plaetze wie im Lauf. Fehlende Werte
+        ersetzt der Median der Topics wie in Schritt 2. Rueckgabe None, wenn die Phase keine solchen Publikationen hat,
+        sonst Tabelle, Plaetze, Zahl der Ersetzungen und der Publikationen."""
+        jahre, tc, tids = np.asarray(self.K.jahr), np.asarray(self.K.tc), list(self.X0.index)
+        drin = jahre < jahr
+        if drin.all():
+            return None
+        alle = _rundreise(s18.zitationsindikatoren(jahre, tc, self.labels, tids))
+        if _abstand(alle.to_numpy(float), self.ref0[list(alle.columns)].to_numpy(float)) > 1e-9:
+            raise SystemExit("DI4 und IP2 mit allen Publikationen gleichen nicht den Werten von Schritt 2")
+        neu = _rundreise(s18.zitationsindikatoren(jahre[drin], tc[drin], self.labels[drin], tids))
+        X, ersetzt = self.X0.copy(), {}
+        for spalte in neu.columns:
+            platz, median = spalte.split("_")[0], neu[spalte].median()
+            ersetzt[platz] = int(neu[spalte].isna().sum())
+            X[platz] = neu[spalte].fillna(0.5 if median != median else median)
+        return {"indikatoren": X, "plaetze": list(ersetzt), "ersetzt": ersetzt, "publikationen": int(len(jahre)),
+                "ohne": int((~drin).sum())}
 
     # ------------------------------------------------------------ Pruefung
 

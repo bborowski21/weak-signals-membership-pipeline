@@ -52,6 +52,12 @@ NEUE_RECHENREGELN = {
     "DI3_OHNE_LAENDER": "leer",              # ohne Laenderdatei kein DI3 aus Adressen (Nr. 8)
     "BEGRIFFE_GLEICHSTAND": "alphabetisch",  # Gleichstaende in den Begriffslisten nach dem Begriff (Nr. 20)
     "BEGRIFFE_WOERTLICH": True,              # "null" und "nan" bleiben beim Abgleich der Phasen Begriffe (Nr. 20)
+    # Bens Entscheidungen vom 22.12.2026 vor dem Hauptlauf
+    "DS1_SPANNE": "phase",                   # DS1 an der Spanne der Phase statt des Feldes (Nr. 2)
+    "ZITATIONEN_OHNE_LAUFENDES_JAHR": True,  # Sensitivitaet: IP2 und DI4 zusaetzlich ohne das laufende Jahr (Nr. 14)
+    "EFA_KMO_MIN": 0.6,                      # Faktoren und Ladungen erst ab diesem KMO, sonst nur der KMO (Nr. 23)
+    "SENSITIVITY_MIN_TOPIC_SIZE_GRID": [30, 40, 50],   # ueber HDBSCAN_MIN_CLUSTER_SIZE, darunter aendert sich nichts (Nr. 16)
+    "SENSITIVITAET_WIEDERFINDEN": True,      # Kontrollen gekennzeichnet, ARI ohne Rauschen, wiedergefundene Topics (Nr. 16, 17)
 }
 # Dateien eines KATI-Ordners, die prepare_kati_data.prepare_phase liest: die Basis und die Zusatzdateien
 KATI_BASIS = "QC_{tag}_01.csv"

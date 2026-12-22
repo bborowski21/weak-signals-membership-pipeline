@@ -140,9 +140,12 @@ def pruefe_auswahl(eb, opt, bt, bk):
 
 def bestehende(bt, df, labels, red):
     """Die sieben bestehenden Indikatoren unter den 18, Zeile fuer Zeile wie backtest_phase1.indikatoren, ohne die
-    uebrigen neun Indikatoren von v2.5. Unter den sieben ist keiner, dessen fehlende Werte dort ersetzt werden."""
+    uebrigen neun Indikatoren von v2.5. Unter den sieben ist keiner, dessen fehlende Werte dort ersetzt werden.
+    DS1 misst das mittlere Erscheinungsjahr nach den neuen Rechenregeln an der Spanne der Phase (config.DS1_SPANNE)."""
+    import config
     import pandas as pd
     s2 = bt.s2
+    ds1_jahre = (bt.phs.JAHR_MIN, bt.phs.JAHR_MAX) if config.DS1_SPANNE == "phase" else None
     tem_df, prop = bt.tem(df, labels)
     prop.columns = prop.columns.astype(int)
     tids = sorted(set(labels[labels >= 0]))
@@ -151,7 +154,7 @@ def bestehende(bt, df, labels, red):
             "relative_proportion_inv": s2.compute_relative_proportion(prop, tids),
             "noise_ratio": s2.compute_noise_ratio(labels, red, tids),
             "journal_specificity": s2.compute_journal_specificity(df, tids, labels),
-            "temporal_novelty": s2.compute_temporal_novelty(df, tids, labels),
+            "temporal_novelty": s2.compute_temporal_novelty(df, tids, labels, jahre=ds1_jahre),
             "review_absence": s2.compute_review_absence(df, tids, labels),
             "geographic_concentration": s2.compute_geographic_concentration(df, tids, labels),
             "growth_rate": s2.compute_growth_rate(tem_df, tids),
@@ -276,6 +279,30 @@ def kandidaten(bk, K, keep, lab, lauf_seed):
             R["EO5_A1"][t] = np.nan
 
     return pd.DataFrame({c: [R[c].get(t, np.nan) for t in tids] for c in KANDIDATEN}, index=pd.Index(tids, name="topic"))
+
+
+def zitationsindikatoren(jahr, tc, labels, tids):
+    """IP2 A4 und DI4 A4 je Topic mit den Formeln aus kandidaten() fuer eine Auswahl von Dokumenten: jahr, tc und labels
+    enthalten nur die Dokumente, die zaehlen. Fuer alle Dokumente der Phase gleich den Spalten von kandidaten()."""
+    import numpy as np
+    import pandas as pd
+    from scipy.stats import kendalltau, norm
+    jahr, tc, labels = np.asarray(jahr), np.asarray(tc), np.asarray(labels)
+    rang, anteil = np.zeros(len(jahr)), np.zeros(len(jahr))
+    for y in np.unique(jahr):
+        w = np.where(jahr == y)[0]
+        rang[w] = pd.Series(tc[w]).rank(method="average").values / len(w)
+        mu = tc[w].mean()
+        anteil[w] = tc[w] / mu if mu > 0 else 0.0
+    zeilen = []
+    for t in tids:
+        p = np.where(labels == t)[0]
+        x = anteil[p]
+        zeilen.append({
+            "DI4_A4": (float(2 * norm.cdf(np.std(np.log1p(x), ddof=1) / np.sqrt(2)) - 1) if len(p) >= 3 and x.sum() > 0
+                       else np.nan),
+            "IP2_A4": (float(kendalltau(jahr[p], rang[p])[0]) if len(p) >= 4 and len(np.unique(jahr[p])) >= 2 else np.nan)})
+    return pd.DataFrame(zeilen, index=pd.Index(list(tids), name="topic"), columns=["DI4_A4", "IP2_A4"])
 
 
 def tabelle_18(bt, bk, ak):

@@ -254,10 +254,13 @@ def compute_journal_specificity(df: pd.DataFrame, topic_ids: list,
 
 
 def compute_temporal_novelty(df: pd.DataFrame, topic_ids: list,
-                              labels: np.ndarray) -> dict:
+                              labels: np.ndarray, jahre: tuple = None) -> dict:
+    """Mittleres Erscheinungsjahr eines Topics auf [0, 1]. jahre: erstes und letztes Jahr der Skala; ohne Angabe die
+    Jahresgrenzen des Feldes (Y_MIN, Y_MAX)."""
     df_t = df.copy()
     df_t["topic"] = labels
-    span = Y_MAX - Y_MIN
+    y_von, y_bis = (Y_MIN, Y_MAX) if jahre is None else jahre
+    span = y_bis - y_von
     results = {}
 
     for tid in topic_ids:
@@ -266,7 +269,7 @@ def compute_temporal_novelty(df: pd.DataFrame, topic_ids: list,
             results[tid] = 0.5
             continue
         mean_year = float(years.mean())
-        nov = (mean_year - Y_MIN) / span
+        nov = (mean_year - y_von) / span
         results[tid] = float(np.clip(nov, 0.0, 1.0))
 
     return results

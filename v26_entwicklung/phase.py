@@ -531,6 +531,8 @@ def beschreibung():
         if MODUS == "rechnung":
             d.update({"basis": relativ(BASIS), "ds3_prior": DS3_PRIOR[FELD.variante], "regeln": FELD.regeln,
                       "jahre_feld": [FELD.y_min, FELD.y_max, FELD.y_cutoff, FELD.current_year]})
+            if FELD.rechenregeln():
+                d["rechenregeln"] = FELD.rechenregeln()
     return d
 
 
