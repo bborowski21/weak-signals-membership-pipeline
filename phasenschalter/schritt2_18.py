@@ -31,7 +31,8 @@ Ausgaben je Phase unter <Wurzel>/phase<N>/ (Wurzel: --ausgabe oder <Basis>/<vari
   zugehoerigkeiten.csv       wie entblinden.py: n, Werte nach Ersetzung, Ersetzungen, Zugehoerigkeiten, Margin, dominante
                              Konfiguration, Stabilitaet im Multiversum; ohne die Spalten zum Wechsel gegenueber v2.5
   multiversum_dominant.csv, multiversum_varianten.csv   wie entblinden.py
-  schritt2_18_ergebnis.json  Kennzahlen, Pruefsummen der Ausgaben, Schalter
+  schritt2_18_ergebnis.json  Kennzahlen, Pruefsummen der Ausgaben, Schalter; ausgefallene_plaetze nennt die Fassungen, die in
+                             keine Zugehoerigkeit eingehen, mit Grund
 Jeder Lesezugriff auf die Eingaben steht vorher mit Laufkennung und Feld im Zugriffsprotokoll der explorativen
 Auswertungen (ueber phase.py; die Uebernahme eingefrorener Satzwerte ueber dieses Skript).
 
@@ -302,6 +303,17 @@ def dimensionswerte(eb, X, gueltig):
     return dims
 
 
+def ausgefallene(X, fehlt, gueltig, plaetze):
+    """Plaetze, die in keine Zugehoerigkeit eingehen, mit Grund: ohne Werte (etwa weil ein Datenfeld fehlt) oder mit einer
+    Standardabweichung unter 0,01 ueber die Topics (Regel von V2.6)."""
+    aus = {}
+    for p in plaetze:
+        if p not in gueltig:
+            aus[p] = ("ohne Werte" if bool(fehlt[p].astype(bool).all())
+                      else f"streut zu wenig, Standardabweichung {float(X[p].std()):.4f}")
+    return aus
+
+
 def runde(x, k=6):
     return None if x is None or x != x else round(float(x), k)
 
@@ -356,6 +368,9 @@ def teil_rechnen():
     basis = eb.zugehoerigkeit(X, gueltig)
     dom, tab_mv, stabil, zus_mv = eb.multiversum(X, gueltig, logn, basis)
     uhr(t0, f"Zugehoerigkeiten: {len(X)} Topics, gueltige Fassungen {len(gueltig)} von {len(eb.PLAETZE)}, Multiversum")
+    ausfall = ausgefallene(X, fehlt, gueltig, eb.PLAETZE)
+    for p, grund in ausfall.items():
+        print(f"ACHTUNG Phase {phs.PHASE}: {p} zaehlt in keiner Zugehoerigkeit mit ({grund})", flush=True)
     zt = pd.concat([n.rename("n"), X.add_prefix("wert_"), fehlt.add_prefix("ersetzt_").astype(int), basis], axis=1)
     zt["stabil_im_multiversum"] = stabil.astype(int)
     W.mkdir(parents=True, exist_ok=True)
@@ -368,7 +383,7 @@ def teil_rechnen():
     sha_m = z_l.get("modell_sha16", {}).get("pytorch_model.bin")
     erg = {"feld": phs.FELD.name, "phase": phs.PHASE, "lauf": phs.LAUF_ID, "fassungen": FASSUNGEN,
            "dokumente": int(len(df)), "zugeordnet": int((labels >= 0).sum()), "topics": int(len(X)),
-           "gueltige_fassungen": gueltig, "ersetzt_durch_median": {p: int(fehlt[p].sum()) for p in eb.PLAETZE if fehlt[p].any()},
+           "gueltige_fassungen": gueltig, "ausgefallene_plaetze": ausfall, "ersetzt_durch_median": {p: int(fehlt[p].sum()) for p in eb.PLAETZE if fehlt[p].any()},
            "fehlend_roh": {c: int(ref[c].isna().sum()) for c in FASSUNGEN if ref[c].isna().any()},
            "parameter": {"k": eb.K_BASIS, "lambda": eb.L_BASIS},
            "besetzung": {c: int((basis["dominant"] == c).sum()) for c in eb.KONFIG},
