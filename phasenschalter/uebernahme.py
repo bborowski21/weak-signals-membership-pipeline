@@ -19,6 +19,9 @@
 #   --klasse zeitschrift     Publikationen mit einem Proceedings- oder Buchtyp in der Typenliste entfallen
 #   --jahr-bis JJJJ          Publikationen mit spaeterem Jahr entfallen
 #   --zwei-jahre frueheres   steht eine Kennung mit mehreren Jahren in der Basis, bleibt nur die Zeile mit dem fruehesten
+#   --ohne-basis DATEI       Publikationen, deren Kennung auch in dieser Basisdatei eines anderen Feldes steht, entfallen; die
+#                            Datei ist die schon uebernommene Basis (QC_<Tag>_01.csv), damit fuer beide Felder dieselben Regeln
+#                            gelten. Fuer die Kontrollrechnung ohne gemeinsame Publikationen (Vorabfestlegung, Abschnitt 3)
 # Zusatzdateien werden nie gefiltert; die Aufbereitung verknuepft sie ueber die Kennung mit der Basis.
 #
 # Entstanden am 17.12.2026 ausserhalb der Pipeline (Uebernahme_Lieferung_17_12); seit dem Pruefbericht vom 21.12.2026 (Nr. 10)
@@ -34,7 +37,7 @@
 #   python3 -I -B phasenschalter/uebernahme.py plan --lieferung <Ordner> --praefix PIC --tag PIC_1970-2026 --ziel <Ordner>
 #   python3 -I -B phasenschalter/uebernahme.py lauf --lieferung <Ordner> --praefix PIC --tag PIC_1970-2026 --ziel <Ordner>
 #           --feld pic --lauf <Laufkennung> --beleg <Datei .json>
-#           [--klasse zeitschrift] [--jahr-bis 2026] [--zwei-jahre frueheres] [--referenzen <Datei> ...]
+#           [--klasse zeitschrift] [--jahr-bis 2026] [--zwei-jahre frueheres] [--ohne-basis <Datei>] [--referenzen <Datei> ...]
 #           [--laender <Datei>] [--citation-topics <Datei>] [--protokoll <zugriffsprotokoll.jsonl>] [--wurzel <Pipelineordner>]
 #   python3 -I -B phasenschalter/uebernahme.py pruefe --beleg <Datei .json> --ziel <Ordner>
 import argparse
@@ -172,12 +175,27 @@ def kopiere(quelle, ziel):
     return {"datenzeilen": max(zeilen - 1, 0), "genau_zwei_hoch_20_zeilen": zeilen - 1 == 1 << 20}
 
 
-def uebernimm_basis(a, quelle, ziel):
-    """Schreibt die Basisdatei; ohne Regeln bytegleich, mit Regeln ohne die ausgeschlossenen Datensaetze."""
-    regeln = a.klasse != "alle" or a.jahr_bis is not None or a.zwei_jahre != "erstes"
+def spalten(kopf):
+    return {c.strip().strip('"').lstrip("\ufeff").strip().lower(): i for i, c in enumerate(kopf)}
+
+
+def kennungen(pfad):
+    """Alle Kennungen einer Basisdatei (fuer --ohne-basis)."""
+    it = datensaetze(pfad)
+    kopf, _ = next(it)
+    i = spalten(kopf).get("uid")
+    if i is None:
+        raise Abbruch("Basisdatei des anderen Feldes ohne Spalte uid: " + Path(pfad).name)
+    return {felder[i].strip() for felder, _ in it if len(felder) == len(kopf)} - {""}
+
+
+def uebernimm_basis(a, quelle, ziel, fremd=None):
+    """Schreibt die Basisdatei; ohne Regeln bytegleich, mit Regeln ohne die ausgeschlossenen Datensaetze. fremd: Kennungen
+    eines anderen Feldes, die entfallen; gezaehlt wird nur, was nach den uebrigen Regeln geblieben waere."""
+    regeln = a.klasse != "alle" or a.jahr_bis is not None or a.zwei_jahre != "erstes" or fremd is not None
     it = datensaetze(quelle)
     kopf, kopf_roh = next(it)
-    idx = {c.strip().strip('"').lstrip("\ufeff").strip().lower(): i for i, c in enumerate(kopf)}
+    idx = spalten(kopf)
     for noetig in ("uid", "year", "doctypelist"):
         if noetig not in idx:
             raise Abbruch(f"Basisdatei ohne Spalte {noetig}")
@@ -218,6 +236,8 @@ def uebernimm_basis(a, quelle, ziel):
                     grund = "entfaellt_weitere_zeile_der_kennung"
                 else:
                     behalten_fuer.add(u)
+            if grund is None and fremd is not None and u in fremd:
+                grund = "entfaellt_auch_im_anderen_feld"
             if grund:
                 z[grund] += 1
                 continue
@@ -279,6 +299,9 @@ def lauf(a):
     if ziel == lief or lief in ziel.parents or ziel in lief.parents:
         raise Abbruch("Ziel und Lieferordner muessen getrennt sein")
     fehlend = [q.name for _, quellen, _ in plan for q in quellen if not q.is_file()]
+    andere = Path(a.ohne_basis) if a.ohne_basis else None
+    if andere is not None and not andere.is_file():
+        fehlend.append(andere.name)
     if fehlend:
         raise Abbruch("Quelle fehlt: " + ", ".join(fehlend))
     vorhanden = [z.name for _, _, z in plan if z.exists()]
@@ -290,6 +313,12 @@ def lauf(a):
     ziel.mkdir(parents=True, exist_ok=True)
     erg = {"lauf": a.lauf, "feld": a.feld, "zeit_utc": jetzt(), "praefix": a.praefix, "tag": a.tag,
            "regeln": {"klasse": a.klasse, "jahr_bis": a.jahr_bis, "zwei_jahre": a.zwei_jahre}, "dateien": []}
+    fremd = None
+    if andere is not None:
+        s = pruefsumme(andere)
+        protokolliere(a, andere, s, "Kennungen eines anderen Feldes (Uebernahme ohne gemeinsame Publikationen)")
+        fremd = kennungen(andere)
+        erg["regeln"]["ohne_basis"] = {"datei": andere.name, "sha256": s, "kennungen": len(fremd)}
     for art, quellen, z in plan:
         shas = []
         for q in quellen:
@@ -299,7 +328,7 @@ def lauf(a):
         e = {"art": art, "quelle": [q.name for q in quellen], "quelle_sha256": shas, "quelle_bytes": [q.stat().st_size for q in quellen],
              "ziel": z.name}
         if art == "basis":
-            e.update(uebernimm_basis(a, quellen[0], z))
+            e.update(uebernimm_basis(a, quellen[0], z, fremd))
         elif len(quellen) > 1:
             if art != "referenzen":
                 raise Abbruch("mehrere Teile gibt es nur fuer die Referenzen")
@@ -319,6 +348,8 @@ def lauf(a):
     beleg.write_text(json.dumps(erg, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     b = next(e for e in erg["dateien"] if e["art"] == "basis")
     print(f"Basis: {b['datensaetze_gelesen']} Datensaetze gelesen, {b['datensaetze_geschrieben']} geschrieben; Beleg {beleg.name}")
+    if fremd is not None:
+        print(f"Ohne die Publikationen aus {andere.name}: {b['zaehlung'].get('entfaellt_auch_im_anderen_feld', 0)} entfallen")
     return 0
 
 
@@ -353,6 +384,7 @@ def main():
             p.add_argument("--klasse", choices=("alle", "zeitschrift"), default="alle")
             p.add_argument("--jahr-bis", dest="jahr_bis", type=int, default=None)
             p.add_argument("--zwei-jahre", dest="zwei_jahre", choices=("erstes", "frueheres"), default="erstes")
+            p.add_argument("--ohne-basis", dest="ohne_basis", default=None)
     p = sub.add_parser("pruefe")
     for n in ("--beleg", "--ziel"):
         p.add_argument(n, required=True)

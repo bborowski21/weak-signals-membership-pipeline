@@ -159,6 +159,43 @@ for p in z2.iterdir():
 r = subprocess.run(py + ["pruefe", "--beleg", str(b2), "--ziel", str(kopie)], capture_output=True, text=True)
 pruefe("pruefe erkennt Abweichung", (r.returncode, "UEBERNAHME WEICHT AB" in r.stdout), (1, True))
 
+# ---------------------------------------------------------------- ohne die Publikationen eines anderen Feldes
+FREMD = tmp / "QC_T9_01.csv"
+FREMD.write_bytes(("\ufeff" + KOPF + Z5 + Z6 + Z7b + "Geheimtitel,WOS:99,2020,,1,1,Article,Geheimtext neunundneunzig\n").encode("utf-8"))
+z4, b4, vor = tmp / "ziel_ohne_gemeinsame", tmp / "beleg_ohne_gemeinsame.json", len(eintraege())
+regeln = ["--klasse", "zeitschrift", "--jahr-bis", "2026", "--zwei-jahre", "frueheres"]
+r = subprocess.run(py + ["lauf", "--lieferung", str(lief), "--praefix", "XX", "--tag", "T4", "--ziel", str(z4), "--beleg", str(b4)] + lauf
+                   + regeln + ["--ohne-basis", str(FREMD)], capture_output=True, text=True)
+pruefe("ohne gemeinsame: Rueckgabe", r.returncode, 0)
+pruefe("ohne gemeinsame: Basis genau die erwarteten Zeilen", (z4 / "QC_T4_01.csv").read_bytes(), (KOPF + Z1 + Z8).encode("utf-8"))
+aus4 = r.stdout
+B4 = json.loads(b4.read_text(encoding="utf-8"))
+eb = next(e for e in B4["dateien"] if e["art"] == "basis")
+pruefe("ohne gemeinsame: Zaehlung", eb["zaehlung"], {"entfaellt_auch_im_anderen_feld": 2, "entfaellt_jahr_nach_2026": 1, "entfaellt_klasse_buch": 1,
+                                                     "entfaellt_klasse_proceedings": 2, "entfaellt_weitere_zeile_der_kennung": 1, "klasse_buch": 1,
+                                                     "klasse_proceedings": 2, "klasse_zeitschrift": 6})
+pruefe("ohne gemeinsame: Summe geht auf", eb["datensaetze_geschrieben"] + sum(v for k, v in eb["zaehlung"].items() if k.startswith("entfaellt_")), eb["datensaetze_gelesen"])
+pruefe("ohne gemeinsame: Regel im Beleg", B4["regeln"], {"klasse": "zeitschrift", "jahr_bis": 2026, "zwei_jahre": "frueheres",
+                                                        "ohne_basis": {"datei": "QC_T9_01.csv", "sha256": sha(FREMD), "kennungen": 4}})
+pruefe("ohne gemeinsame: Meldung", "Ohne die Publikationen aus QC_T9_01.csv: 2 entfallen" in aus4)
+E4 = eintraege()[vor:]
+pruefe("ohne gemeinsame: die andere Basis steht vor allen anderen im Protokoll", (len(E4), E4[0]["datei"], E4[0]["sha256"], E4[1]["datei"]),
+       (9, "../QC_T9_01.csv", sha(FREMD), "../lieferung/XX_GeneralData.csv"))
+for q, z in NAMEN.items():
+    if q != "XX_GeneralData.csv":
+        pruefe("ohne gemeinsame: Zusatzdatei bytegleich " + q, sha(z4 / z.replace("T1", "T4")), sha(lief / q))
+pruefe("mit Regeln: ohne die Option keine Angabe im Beleg", "ohne_basis" in B2["regeln"], False)
+vor = len(eintraege())
+r = subprocess.run(py + ["lauf", "--lieferung", str(lief), "--praefix", "XX", "--tag", "T5", "--ziel", str(tmp / "ziel_v"), "--beleg", str(tmp / "beleg_v.json")] + lauf
+                   + regeln + ["--ohne-basis", str(tmp / "QC_fehlt_01.csv")], capture_output=True, text=True)
+pruefe("ohne gemeinsame: fehlende Basis des anderen Feldes bricht ab", (r.returncode != 0, "QC_fehlt_01.csv" in r.stdout + r.stderr, (tmp / "ziel_v").exists(),
+                                                                       len(eintraege()) - vor), (True, True, False, 0))
+kaputt = tmp / "QC_T8_01.csv"
+kaputt.write_bytes(b"title,year\nGeheimtitel,2001\n")
+r = subprocess.run(py + ["lauf", "--lieferung", str(lief), "--praefix", "XX", "--tag", "T6", "--ziel", str(tmp / "ziel_u"), "--beleg", str(tmp / "beleg_u.json")] + lauf
+                   + regeln + ["--ohne-basis", str(kaputt)], capture_output=True, text=True)
+pruefe("ohne gemeinsame: Basis ohne Kennungen bricht ab", (r.returncode != 0, "ohne Spalte uid" in r.stdout + r.stderr, (tmp / "beleg_u.json").exists()), (True, True, False))
+
 # ---------------------------------------------------------------- Zeilengrenze
 gross = tmp / "lieferung_gross"
 gross.mkdir()
@@ -180,7 +217,8 @@ import uebernahme  # noqa: E402
 pruefe("Voreinstellung: Pipelineordner", uebernahme.V26, hier.parent)
 
 # ---------------------------------------------------------------- keine Inhalte in Beleg und Ausgabe
-for text, wo in ((b1.read_text(encoding="utf-8"), "Beleg 1"), (b2.read_text(encoding="utf-8"), "Beleg 2"), (aus, "Ausgabe")):
+for text, wo in ((b1.read_text(encoding="utf-8"), "Beleg 1"), (b2.read_text(encoding="utf-8"), "Beleg 2"), (aus, "Ausgabe"),
+                 (b4.read_text(encoding="utf-8"), "Beleg 4"), (aus4, "Ausgabe 4")):
     for wort in ("Geheim", "geheim", "GEHEIM", "WOS:", "10.1/", "Physics", "0000-0001"):
         pruefe("kein Inhalt in %s: %s" % (wo, wort), wort in text, False)
 
