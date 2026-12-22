@@ -99,7 +99,7 @@ def load_phase(ph: int) -> dict:
     dim = pd.read_csv(d / "dimension_scores.csv", index_col=0)
     dim.index.name = "topic"
     classified = mem.join(dim, how="left")
-    kw_df = pd.read_csv(d / "topic_keywords.csv")
+    kw_df = indikatoren.begriffe(d)
     topic_kw = {tid: list(zip(g["keyword"].tolist(), g["score"].tolist())) for tid, g in kw_df.groupby("topic")}
     return {"classified": classified, "kw": topic_kw, "dir": d}
 
@@ -483,6 +483,10 @@ def fig5_ws_reference_coherence(data: dict) -> None:
     Korpusbasislinie rho = 1, dafuer ist Box plus Punktstreifen die direkte Form (und sie
     passt zu FigA10). Phasen: gefuellt gegen offen, gleiche Form (nominale Zweiergruppe).
     Erweiterbar auf alle vier Konfigurationen, falls die Ko-Autoren das wollen.
+
+    Seit dem Pruefbericht vom 21.12.2026 (Nr. 4 und 5): Topics ohne Referenzen haben keinen Wert und keinen Punkt; dann
+    nennt die Zeile die Zahl der Topics mit Wert. Beschriftet ist in der unteren Zeile das Topic mit dem kleinsten rho,
+    mit seinem Wert und nur, wenn es unter der Basislinie liegt.
     """
     FLOOR = 0.20
     ROW = {1: 1.0, 2: 0.0}
@@ -495,6 +499,13 @@ def fig5_ws_reference_coherence(data: dict) -> None:
         ro = pd.read_csv(PHASES[ph]["dir"] / f"reference_overlap_p{phase_nr(ph)}.csv").set_index("topic")["ratio_vs_global"]
         ws = df[df["signal_type"] == "Weak Signal"]
         raw = np.array([float(ro.get(t, np.nan)) for t in ws.index])
+        ids = ws.index[~np.isnan(raw)]
+        raw = raw[~np.isnan(raw)]
+        info[ph] = {"n": len(ws) if len(raw) == len(ws) else f"{len(raw)} of {len(ws)}",
+                    "below": [int(t) for t in ids[raw < 1.0]], "max": float(raw.max()) if len(raw) else 0.0}
+        if not len(raw):
+            print(f"    Fig4: Phase {phase_nr(ph)}: kein Weak-Signal-Topic mit Referenzen, Zeile bleibt leer")
+            continue
         xv = np.clip(raw, FLOOR, None)
         yb = ROW[ph]
         bp = ax.boxplot([xv], positions=[yb], vert=False, widths=0.52, showfliers=False,
@@ -513,10 +524,9 @@ def fig5_ws_reference_coherence(data: dict) -> None:
         med = float(np.nanmedian(raw))
         ax.text(med * 1.13, yb + 0.30, f"median {med:.1f}", ha="left", va="bottom",
                 fontsize=rp.FS["small"], color=rp.CLASS_EDGE["Weak Signal"])
-        info[ph] = {"n": len(ws), "med": med, "below": [int(t) for t in ws.index[raw < 1.0]]}
-        if ph == 2:
-            j = int(np.argmin(raw))
-            ax.annotate(f"T{ws.index[j]} ($\\rho_t$ = 0)", (xv[j], yv[j]), textcoords="offset points",
+        j = int(np.argmin(raw))
+        if ph == 2 and raw[j] < 1.0:
+            ax.annotate(f"T{ids[j]} ($\\rho_t$ = {raw[j]:.2g})", (xv[j], yv[j]), textcoords="offset points",
                         xytext=(-3, 9), ha="left", va="bottom", fontsize=rp.FS["small"], color=rp.TEXT, zorder=5)
     ax.axvline(1.0, color=rp.REF_LINE, ls="--", lw=0.8, zorder=1)
     ax.text(0.93, 1.52, "corpus baseline $\\rho_t$ = 1", ha="right", va="center",
@@ -524,11 +534,12 @@ def fig5_ws_reference_coherence(data: dict) -> None:
     ax.text(0.175, -0.40, "$\\leftarrow$ references more heterogeneous than the corpus", ha="left", va="center",
             fontsize=rp.FS["small"], color=rp.TEXT_MUTED)
     ax.set_xscale("log")
-    ax.set_xlim(FLOOR * 0.83, 140)
+    hoch = max(z["max"] for z in info.values())
+    ax.set_xlim(FLOOR * 0.83, 140 if hoch < 140 else 1.3 * hoch)       # kein Punkt jenseits des Rands
     ax.set_ylim(-0.48, 1.72)
-    ticks = [0.2, 0.5, 1, 2, 5, 10, 20, 50, 100]
+    ticks = [0.2, 0.5, 1, 2, 5, 10, 20, 50, 100] + [t for t in (200, 500, 1000) if t <= hoch]
     ax.xaxis.set_major_locator(FixedLocator(ticks))
-    ax.set_xticklabels(["0.2", "0.5", "1", "2", "5", "10", "20", "50", "100"])
+    ax.set_xticklabels([f"{t:g}" for t in ticks])
     ax.xaxis.set_minor_locator(matplotlib.ticker.NullLocator())
     ax.set_yticks([ROW[1], ROW[2]])
     ax.set_yticklabels([phase_label_n(1, info[1]['n']),

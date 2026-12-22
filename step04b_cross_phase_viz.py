@@ -418,8 +418,14 @@ def plot_ws_membership_scatter(df_p1: pd.DataFrame, df_p2: pd.DataFrame,
 
     Macht sichtbar, dass die WS-Klasse weit ueberwiegend referenz-kohaerent ist
     und nur wenige Topics unter die Korpus-Baseline (rho_t = 1) fallen.
+    Topics ohne Referenzen haben keinen Punkt; dann nennt die Legende die Zahl
+    der Topics mit Wert (Pruefbericht vom 21.12.2026, Nr. 4).
     Speichert PNG (FIG_DPI) und PDF.
     """
+    def hoehe(ro, t):
+        v = float(ro.get(t, np.nan))
+        return max(v, FLOOR) if v == v else np.nan
+
     FLOOR = 0.25  # Anzeigeboden fuer rho_t -> 0 auf der Log-Skala
     PHASE_COLORS = {1: "#2C3E50", 2: "#E67E22"}
     PHASE_LABELS = {1: _label_einzeilig(P1_NR, P1_JAHRE), 2: _label_einzeilig(P2_NR, P2_JAHRE)}
@@ -433,14 +439,16 @@ def plot_ws_membership_scatter(df_p1: pd.DataFrame, df_p2: pd.DataFrame,
         ws = df[df["signal_type"] == "Weak Signal"]
         counts[ph] = len(ws)
         x = ws["m_ws"].values
-        y = np.array([max(ro.get(t, FLOOR), FLOOR) for t in ws.index])
+        y = np.array([hoehe(ro, t) for t in ws.index])
+        mit = int(np.isfinite(y).sum())
+        zahl = f"n={len(ws)}" if mit == len(ws) else f"n={mit} von {len(ws)} mit Referenzen"
         ax.scatter(x, y, c=col, s=58, alpha=0.78, edgecolors="white",
                    linewidths=0.6, zorder=3,
-                   label=f"{PHASE_LABELS[ph]}  (n={len(ws)})")
+                   label=f"{PHASE_LABELS[ph]}  ({zahl})")
         if ph == 2:
             for t, lab in ANNOT_P2.items():
-                if t in ws.index:
-                    yt = max(ro.get(t, FLOOR), FLOOR)
+                if t in ws.index and np.isfinite(hoehe(ro, t)):
+                    yt = hoehe(ro, t)
                     ax.annotate(lab, (ws.loc[t, "m_ws"], yt),
                                 textcoords="offset points", xytext=(6, 4),
                                 fontsize=9, fontweight="bold", color=col, zorder=4)

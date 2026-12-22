@@ -1,11 +1,28 @@
 
+"""Schritt 2b: Referenzkohaerenz je Topic aus der Referenzliste von KATI (Spalten UID, UID_ref).
+
+RO_topic ist die mittlere Jaccard-Aehnlichkeit der Referenzen zweier Dokumente eines Topics, RO_global dasselbe fuer zwei
+beliebige Dokumente der Phase (Basislinie), ratio_vs_global der Quotient (rho im Paper).
+
+Zwei Rechenwege, gewaehlt ueber config.REF_BASISPAARE (gesetzt vom Treiber nach den Rechenregeln des Feldes):
+  None   wie im berichteten Lauf (run_phase): Basislinie und Topics aus je hoechstens 200 Paaren, Topics ohne
+         Referenzen bekommen 0.
+  Zahl   fuer neue Felder (run_phase_neu, Pruefbericht vom 21.12.2026, Nr. 3 und 4): Basislinie aus so vielen verschiedenen,
+         gleichverteilt gezogenen Paaren aller Dokumente mit Referenzen; Topics aus allen Paaren, ueber
+         config.REF_TOPICPAARE hinaus aus so vielen gezogenen. Dazu Standardfehler der Ziehung, Zahl der Paare und
+         mehr Stellen. Leere Kennungen in UID_ref zaehlen nicht als gemeinsame Referenz. Haben weniger als zwei
+         Dokumente eines Topics Referenzen, bleibt der Wert leer. Eine kleine Datei daneben
+         (<Ausgabe>_abdeckung.json) nennt die Abdeckung, auch je Jahr.
+"""
 import argparse
+import json
 from pathlib import Path
 from typing import Dict, Set, Tuple
 
 import numpy as np
 import pandas as pd
 
+import config
 from step02b_reference_overlap import jaccard, mean_pairwise_jaccard
 
 
@@ -137,6 +154,106 @@ def run_phase(phase: int,
 
 
 
+# ---------------------------------------------------------------- Rechenweg fuer neue Felder
+
+JAHR_MIN_DOKUMENTE = 20      # Abdeckung je Jahr erst ab so vielen Dokumenten beurteilen
+
+
+def ziehe_paare(n, hoechstens, rng):
+    """Verschiedene Paare (i, j), i < j, aus n Dokumenten: alle, wenn es hoechstens so viele gibt, sonst gleichverteilt ohne
+    Zuruecklegen gezogene. Rueckgabe (i, j, Zahl aller Paare)."""
+    alle = n * (n - 1) // 2
+    k = np.arange(alle) if alle <= hoechstens else np.sort(rng.choice(alle, size=hoechstens, replace=False, shuffle=False))
+    ende = np.cumsum(np.arange(n - 1, 0, -1))            # Paare (0, .), (1, .), ... liegen hintereinander
+    i = np.searchsorted(ende, k, side="right")
+    j = k - np.concatenate(([0], ende))[i] + i + 1
+    return i, j, alle
+
+
+def mittlere_ueberlappung(mengen, hoechstens, rng):
+    """Mittlere Jaccard-Aehnlichkeit ueber Paare nicht leerer Mengen. Rueckgabe (Mittel, Standardfehler, Zahl der Paare);
+    unter zwei Mengen ist das Mittel NaN. Der Standardfehler beschreibt die Ziehung der Paare aus allen Paaren dieser
+    Dokumente und ist 0, wenn alle gerechnet sind."""
+    if len(mengen) < 2:
+        return np.nan, np.nan, 0
+    i, j, alle = ziehe_paare(len(mengen), hoechstens, rng)
+    w = np.fromiter((jaccard(mengen[a], mengen[b]) for a, b in zip(i, j)), dtype=float, count=len(i))
+    se = float(np.std(w, ddof=1) * np.sqrt((1 - len(w) / alle) / len(w))) if len(w) > 1 else 0.0
+    return float(w.mean()), se, len(w)
+
+
+def abdeckung(topics):
+    """Anteil der Dokumente mit Referenzen, gesamt und je Jahr. Auffaellig ist ein Jahr mit mindestens
+    JAHR_MIN_DOKUMENTE Dokumenten, dessen Anteil unter der Haelfte des oberen Viertels der Jahre liegt: So sieht eine
+    abgeschnittene Liste aus."""
+    erg = {"dokumente": int(len(topics)), "mit_referenzen": int(topics["has_refs"].sum()),
+           "anteil": round(float(topics["has_refs"].mean()), 4) if len(topics) else None}
+    if "Year" in topics.columns:
+        g = topics.assign(Year=pd.to_numeric(topics["Year"], errors="coerce")).dropna(subset=["Year"])
+        g = g.groupby(g["Year"].astype(int))["has_refs"].agg(["size", "mean"])
+        erg["je_jahr"] = {int(y): [int(z["size"]), round(float(z["mean"]), 4)] for y, z in g.iterrows()}
+        gross = g[g["size"] >= JAHR_MIN_DOKUMENTE]["mean"]
+        grenze = 0.5 * float(gross.quantile(0.75)) if len(gross) else 0.0
+        erg["auffaellige_jahre"] = [int(y) for y, m in gross.items() if m < grenze]
+    return erg
+
+
+def run_phase_neu(phase: int, kati_path: Path, topics_path: Path, out_path: Path, basispaare: int,
+                  topicpaare: int, seed: int = SEED) -> Tuple[pd.DataFrame, float]:
+    """Referenzkohaerenz nach den Rechenregeln fuer neue Felder (siehe oben)."""
+    print(f"[step2b-kati] Phase {phase}: lade KATI-Refs ...")
+    df = pd.read_csv(kati_path, skipinitialspace=True, dtype=str, keep_default_na=False)
+    df.columns = [c.strip().strip('"') for c in df.columns]
+    if "UID" not in df.columns or "UID_ref" not in df.columns:
+        raise ValueError(f"KATI-Datei muss Spalten 'UID' und 'UID_ref' enthalten. Gefunden: {list(df.columns)}")
+    df = df[["UID", "UID_ref"]].apply(lambda s: s.map(_normalize_uid))
+    zeilen = len(df)
+    df = df[(df["UID"] != "") & (df["UID_ref"] != "")]
+    refs_by_uid = df.groupby("UID")["UID_ref"].apply(set).to_dict()
+    print(f"             {zeilen:,} Zeilen, davon {zeilen - len(df):,} ohne Kennung weggelassen; "
+          f"{len(refs_by_uid):,} UIDs mit Ref-Sets")
+
+    topics = pd.read_csv(topics_path, low_memory=False)
+    if "UID" not in topics.columns or "topic" not in topics.columns:
+        raise ValueError(f"Topic-Datei muss Spalten 'UID' und 'topic' enthalten. Gefunden: {list(topics.columns)}")
+    topics = topics[[c for c in ("UID", "topic", "Year") if c in topics.columns]].copy()
+    topics["refs"] = topics["UID"].map(_normalize_uid).map(refs_by_uid)
+    topics["has_refs"] = topics["refs"].map(lambda x: isinstance(x, set))
+    deckung = abdeckung(topics)
+    print(f"             {len(topics):,} Dokumente, davon {deckung['mit_referenzen']:,} mit Referenzen "
+          f"({100 * (deckung['anteil'] or 0):.1f} Prozent)")
+
+    mit = topics[topics["has_refs"]]
+    ro_global, se_global, n_global = mittlere_ueberlappung(mit["refs"].tolist(), basispaare, np.random.default_rng([seed, 0]))
+    print(f"[step2b-kati] RO_global = {ro_global:.6f}, Standardfehler {se_global:.6f}, aus {n_global:,} Paaren")
+
+    rows = []
+    for tid in sorted(int(t) for t in topics["topic"].unique() if t >= 0):
+        im_topic = topics["topic"] == tid
+        mengen = topics.loc[im_topic & topics["has_refs"], "refs"].tolist()
+        ro, se, paare = mittlere_ueberlappung(mengen, topicpaare, np.random.default_rng([seed, 1, tid]))
+        rows.append({"topic": tid, "n_docs": int(im_topic.sum()), "n_docs_with_refs": len(mengen),
+                     "coverage": round(len(mengen) / int(im_topic.sum()), 3),
+                     "RO_topic": round(ro, 8), "RO_global": round(ro_global, 8),
+                     "n_refs_mean": round(float(np.mean([len(m) for m in mengen])), 1) if mengen else 0.0,
+                     "ratio_vs_global": round(ro / ro_global, 4) if ro_global > 0 else np.nan,
+                     "n_pairs": paare, "RO_topic_se": round(se, 8), "RO_global_se": round(se_global, 8)})
+    result = pd.DataFrame(rows).set_index("topic")
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    result.to_csv(out_path)
+    rho = result["ratio_vs_global"]
+    deckung.update({"zeilen_referenzliste": zeilen, "zeilen_ohne_kennung": int(zeilen - len(df)),
+                    "RO_global": None if np.isnan(ro_global) else ro_global, "RO_global_se": None if np.isnan(se_global) else se_global,
+                    "paare_basislinie": n_global, "topics": int(len(result)), "topics_mit_wert": int(rho.notna().sum())})
+    out_path.with_name(out_path.stem + "_abdeckung.json").write_text(json.dumps(deckung, indent=1) + "\n", encoding="utf-8")
+    print(f"[step2b-kati] Gespeichert: {out_path}")
+    print(f"             {len(result)} Topics, davon {int(rho.notna().sum())} mit Wert; ueber 2: {int((rho > 2).sum())}, "
+          f"unter 1: {int((rho < 1).sum())}")
+    if deckung.get("auffaellige_jahre"):
+        print(f"             ACHTUNG: wenig Referenzen in den Jahren {', '.join(map(str, deckung['auffaellige_jahre']))}")
+    return result, ro_global
+
+
 def main():
     parser = argparse.ArgumentParser(
         description="Step 2b Runner mit KATI-Edge-List Eingang."
@@ -164,6 +281,11 @@ def main():
     kati_path = args.kati_refs or defaults["kati_refs"]
     topics_path = args.topics or defaults["topics"]
     out_path = args.out or defaults["out"]
+
+    if getattr(config, "REF_BASISPAARE", None):
+        run_phase_neu(phase=args.phase, kati_path=kati_path, topics_path=topics_path, out_path=out_path,
+                      basispaare=int(config.REF_BASISPAARE), topicpaare=int(config.REF_TOPICPAARE), seed=args.seed)
+        return
 
     run_phase(
         phase=args.phase,
