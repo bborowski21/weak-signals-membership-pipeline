@@ -26,7 +26,8 @@ Stufen der Auswertung (Pipeline V2.7, Umstellung der Schritte ab 3 auf die 18 Pl
   kreuz        je Paar benachbarter Phasen: Uebergaenge der dominanten Konfiguration (step06) und Abbildungen ueber das
                Paar (step04b)
   robustheit   einmal je Feld ueber alle Phasen: Perturbation (R.1), Nullmodelle (R.2), Klassenanteile unter den
-               Nullmodellen (R.3), Standardisierungsvarianten (R.4); Zugehoerigkeiten mit schicht18.py
+               Nullmodellen (R.3), Standardisierungsvarianten (R.4); Zugehoerigkeiten mit schicht18.py. Fuer Felder
+               mit den neuen Rechenregeln dazu die Monte-Carlo-Baender von V2.6 (R.5, monte_carlo_baender.py)
   sensitivitaet  je Phase: Ausgaben der Sensitivitaet mit den 18 Fassungen in den Ergebnisordner (ergebnis18.py). Gerechnet
                wird sie im Lauf von Schritt 2 (schritt2_18.py --sensitivitaet): Steht diese Stufe an, ruft die Stufe
                schritt2 den Schalter mit. Ist Schritt 2 schon ohne sie abgeschlossen, rechnet --sens-lauf <neue
@@ -1116,7 +1117,8 @@ def stufe_kreuz(ctx):
 
 
 def stufe_robustheit(ctx):
-    """Robustheit wie im berichteten Lauf (neulauf_voll.py, R.1 bis R.4), je Feld einmal ueber alle Phasen."""
+    """Robustheit wie im berichteten Lauf (neulauf_voll.py, R.1 bis R.4), je Feld einmal ueber alle Phasen; fuer Felder mit
+    den neuen Rechenregeln dazu die Monte-Carlo-Baender von V2.6 (R.5, monte_carlo_baender.py)."""
     F = ctx.F
     for ph in F.phasen:
         if ph.ausgabe != f"output_phase{ph.nr}":
@@ -1134,6 +1136,9 @@ def stufe_robustheit(ctx):
                   eingaben=aus_ergebnis(ctx, F.phasen, ["signal_memberships.csv", "nullmodel_replicates.csv"])))
     versuche(ctx, f"[{v}] R.4", "Standardisierungsvarianten",
              spec(ctx, "standardisation_variants", ["--root", ctx.R, "--code", V26, "--phasen", nummern], eingaben=basis))
+    if neue_regeln(ctx):          # der berichtete Lauf bleibt, wie er ist; V2.6 hat die Baender dort schon gerechnet (entblinden.py)
+        versuche(ctx, f"[{v}] R.5", "Monte-Carlo-Baender der Zugehoerigkeiten",
+                 spec(ctx, "monte_carlo_baender", ["--root", ctx.R, "--code", V26, "--phasen", nummern], eingaben=basis))
 
 
 def regeln_der_sensitivitaet(ctx, datei):

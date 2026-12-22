@@ -21,6 +21,7 @@ ganze Kette in Sekunden, und jede Entscheidung des Treibers (rechnen, uebersprin
       prepare_kati_data.py passen zusammen
   K15 Hinweise am Ende: Luecken der Lieferung, Referenzliste, ausgefallene Indikatoren; auch wenn nichts neu rechnet
   K16 Rechenregeln vom 22.12.2026: Phasen ohne Faktorenanalyse, Regeln im Stand der Schritte, Sensitivitaet nach anderen Regeln
+  K17 Monte-Carlo-Baender (R.5): nur mit den neuen Rechenregeln; ein Lauf ohne diesen Schritt rechnet nur ihn nach
 
 Aufruf (im Pipelineordner):  python3 -I -B phasenschalter/test_treiber_stand.py [--protokoll D]
 """
@@ -182,7 +183,8 @@ AUSWERTUNG = {"run_phase_efa": ("3", "efa_summary.json"), "run_phase_validation"
               "run_phase_viz": ("4", "radar_profiles.png"), "step06_cross_phase_transitions": ("6", "cross_phase_transitions.csv"),
               "step04b_cross_phase_viz": ("4b", "bild_4b.png"), "perturbation_experiment": ("R.1", "perturbation_topics.csv"),
               "nullmodel_experiment": ("R.2", "nullmodel_replicates.csv"), "nullmodel_class_shares": ("R.3", "klassenanteile_null.csv"),
-              "standardisation_variants": ("R.4", "standardisation_variants.csv"), "step05c_cross_phase_sensitivity": ("5c", "hybrid.csv"),
+              "standardisation_variants": ("R.4", "standardisation_variants.csv"), "monte_carlo_baender": ("R.5", "monte_carlo_zusammenfassung.csv"),
+              "step05c_cross_phase_sensitivity": ("5c", "hybrid.csv"),
               "paper_figures_rp": ("A.2", "Fig4.png"), "build_supplement": ("S", "topic_memberships.csv")}
 STUB_AUSWERTUNG = r'''
 import sys
@@ -855,6 +857,33 @@ def teil_k16(tmp):
     ok(r.returncode == 0 and z["2:R-20991231-s"] == 1 and z["5.1"] == 1 and z["5.2"] == 1, f"K16 mit --sens-lauf nachgerechnet und uebernommen ({dict(z)})")
 
 
+def teil_k17(tmp):
+    """Monte-Carlo-Baender (R.5): nur fuer Felder mit den neuen Rechenregeln; fehlt der Schritt in einem Lauf, rechnet der
+    Treiber unter derselben Laufkennung nur ihn nach."""
+    b = Baum(tmp, "k17a", feld())
+    r = b.lauf()
+    z = b.zaehler()
+    ok(r.returncode == 0 and z.get("R.4") == 1 and "R.5" not in z and "R.5" not in r.stdout
+       and not (b.ziel / "prior" / "monte_carlo_zusammenfassung.csv").exists(), f"K17 Regeln des berichteten Laufs: keine Monte-Carlo-Baender ({dict(z)})"[:300])
+    b = Baum(tmp, "k17b", feld("2026-12"))
+    r = b.lauf()
+    z = b.zaehler()
+    datei = b.ziel / "prior" / "monte_carlo_zusammenfassung.csv"
+    ok(r.returncode == 0 and z.get("R.4") == 1 and z.get("R.5") == 1 and datei.is_file()
+       and "monte_carlo_baender --root" in r.stdout and "--phasen 1,2" in r.stdout, "K17 neue Rechenregeln: R.5 einmal je Feld ueber alle Phasen")
+    r = b.lauf("--nur", "robustheit")
+    ok(r.returncode == 0 and not b.zaehler() and "schon erledigt: [prior] R.5" in r.stdout, "K17 zweiter Aufruf: schon erledigt")
+    h = b.herkunft()
+    vorher = len(h["schritte"])
+    h["schritte"] = [x for x in h["schritte"] if x["schritt"] != "[prior] R.5"]         # ein Lauf aus der Zeit vor R.5
+    b.schreibe_herkunft(h)
+    datei.unlink()
+    r = b.lauf("--nur", "robustheit")
+    z = b.zaehler()
+    ok(vorher - len(h["schritte"]) == 1 and r.returncode == 0 and dict(z) == {"R.5": 1} and datei.is_file()
+       and all(f"schon erledigt: [prior] R.{i}" in r.stdout for i in (1, 2, 3, 4)), f"K17 Lauf ohne R.5: nur R.5 wird nachgerechnet ({dict(z)})")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--protokoll", default=None)
@@ -874,6 +903,7 @@ def main():
         teil_k13(tmp)
         teil_k15(tmp)
         teil_k16(tmp)
+        teil_k17(tmp)
     teil_k14()
     fehler = [t for b, t in ERGEBNIS if not b]
     text = "\n".join([f"T1 Stand der Schritte im Treiber: {len(ERGEBNIS)} Pruefungen, {len(fehler)} Fehler"]
