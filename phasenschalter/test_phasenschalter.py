@@ -205,7 +205,7 @@ def teil_b(wurzel):
                                  "V26_AUSGABE": "x"}, "feste Wurzel"),
             ("Phase 3", {"V26_FELD": "quantum_bisher", "V26_MODUS": "wiedergabe", "V26_LAUF": "W-20261205",
                          "V26_PHASE": "3"}, "gibt es nicht"),
-            ("unbekanntes Feld", {"V26_FELD": "pic", "V26_MODUS": "wiedergabe", "V26_LAUF": "W-20261205"}, "gibt es nicht")):
+            ("unbekanntes Feld", {"V26_FELD": "kein_feld", "V26_MODUS": "wiedergabe", "V26_LAUF": "W-20261205"}, "gibt es nicht")):
         r = sonde(wurzel, "v26_entwicklung", env, {})
         ok(erwartet in r.get("abbruch", ""), f"B Abbruch {name} ({r.get('abbruch', r)})"[:220])
 
@@ -317,7 +317,7 @@ def teil_d(wurzel):
     falsch("falscher Modus", lambda F: F["phasen"][0]["v26"].update(modus_original="irgendwie"), "modus_original")
     falsch("Jahr als Text", lambda F: F["phasen"][0].update(jahre=["1990", 2004]), "ganze Zahl")
     try:
-        t.feld("pic")
+        t.feld("kein_feld")
         ok(False, "D unbekanntes Feld nicht abgewiesen")
     except SystemExit as e:
         ok("gibt es nicht" in str(e), "D unbekanntes Feld abgewiesen")

@@ -1,7 +1,7 @@
 {
  "version": 1,
- "stand": "2026-12-18",
- "hinweis": "Phasentabelle fuer den Phasenschalter (Fahrplan Rang 8). Pfade relativ zum Pipelineordner. Der Eintrag quantum_bisher gibt die zwei festen Phasen des berichteten Laufs v2.5.2 wieder; Werte fuer neue Felder legen Teil 2b und Nachtrag 1 fest. Die Eintraege mit _test im Namen gehoeren zu den Funktionstests T-20261217 und T-20261218 auf der Lieferung vom 16.12.2026 und sind kein Teil des Papers.",
+ "stand": "2026-12-22",
+ "hinweis": "Phasentabelle fuer den Phasenschalter (Fahrplan Rang 8). Pfade relativ zum Pipelineordner. Der Eintrag quantum_bisher gibt die zwei festen Phasen des berichteten Laufs v2.5.2 wieder. Die Felder quantum und pic gehoeren zum Lauf H-20261222 auf der Lieferung vom Dezember 2026; ihre Werte stehen in Teil 2b und Nachtrag 1. Die Eintraege mit _test im Namen gehoeren zu den Funktionstests T-20261217 und T-20261218 auf der Lieferung vom 16.12.2026 und sind kein Teil des Papers.",
  "felder": {
   "quantum_bisher": {
    "beschreibung": "Quantum Computing, berichteter Lauf v2.5.2 mit den Fenstern 2000 bis 2015 und 2016 bis 2025",
@@ -29,6 +29,49 @@
    "paare": [
     {"von": 1, "nach": 2, "ausgabe": "output_cross_phase"}
    ]
+  },
+  "quantum": {
+   "beschreibung": "Quantum Computing, Lieferung vom 16. bis 22.12.2026, nur Zeitschriftenbeitraege bis 2026, ausgewertet ab 1991. Phasen nach den Bruchjahren aus phasenwahl.py 1.1 (2002, 2007 und 2017; das Bruchjahr zaehlt zur frueheren Phase). Lauf H-20261222",
+   "synthetisch": false,
+   "wurzel": "output_lauf_H-20261222_quantum",
+   "variante": "prior",
+   "jahre_feld": {"y_min": 1991, "y_max": 2026, "y_cutoff": 2026, "current_year": 2026},
+   "kati": {"art": "je_feld", "ordner": "Lieferung_2026-12/quantum", "tag": "quantum", "refs": "QC_quantum References.csv",
+            "beleg": "Lieferung_2026-12/quantum/beleg.json"},
+   "phasen": [
+    {"nr": 1, "jahre": [1991, 2002], "label": "QC Phase 1 (1991-2002)", "publikationen": 2060,
+     "daten_roh": "wos_qc_phase1_1991_2002.csv", "daten_bereinigt": "wos_qc_phase1_1991_2002_clean.csv",
+     "ausgabe": "output_phase1", "v26": {"neu_ab": 1994, "kohorte_ab": 1998}},
+    {"nr": 2, "jahre": [2003, 2007], "label": "QC Phase 2 (2003-2007)", "publikationen": 4995,
+     "daten_roh": "wos_qc_phase2_2003_2007.csv", "daten_bereinigt": "wos_qc_phase2_2003_2007_clean.csv",
+     "ausgabe": "output_phase2", "v26": {"neu_ab": 2006, "kohorte_ab": 2003}},
+    {"nr": 3, "jahre": [2008, 2017], "label": "QC Phase 3 (2008-2017)", "publikationen": 19397,
+     "daten_roh": "wos_qc_phase3_2008_2017.csv", "daten_bereinigt": "wos_qc_phase3_2008_2017_clean.csv",
+     "ausgabe": "output_phase3", "v26": {"neu_ab": 2011, "kohorte_ab": 2013}},
+    {"nr": 4, "jahre": [2018, 2026], "label": "QC Phase 4 (2018-2026)", "publikationen": 44981,
+     "daten_roh": "wos_qc_phase4_2018_2026.csv", "daten_bereinigt": "wos_qc_phase4_2018_2026_clean.csv",
+     "ausgabe": "output_phase4", "v26": {"neu_ab": 2021, "kohorte_ab": 2022}}
+   ],
+   "paare": [
+    {"von": 1, "nach": 2, "ausgabe": "output_cross_phase_12"},
+    {"von": 2, "nach": 3, "ausgabe": "output_cross_phase_23"},
+    {"von": 3, "nach": 4, "ausgabe": "output_cross_phase_34"}
+   ]
+  },
+  "pic": {
+   "beschreibung": "PIC, Lieferung vom 16. bis 22.12.2026, nur Zeitschriftenbeitraege bis 2026, ausgewertet ab 2001. Phasen nach den Bruchjahren aus phasenwahl.py 1.1 (2000; das Bruchjahr zaehlt zur frueheren Phase). Lauf H-20261222. Die Jahre 1991 bis 2000 (626 Publikationen mit Abstract) werden nur beschrieben",
+   "synthetisch": false,
+   "wurzel": "output_lauf_H-20261222_pic",
+   "variante": "prior",
+   "jahre_feld": {"y_min": 2001, "y_max": 2026, "y_cutoff": 2026, "current_year": 2026},
+   "kati": {"art": "je_feld", "ordner": "Lieferung_2026-12/pic", "tag": "pic", "refs": "QC_pic References.csv",
+            "beleg": "Lieferung_2026-12/pic/beleg.json"},
+   "phasen": [
+    {"nr": 1, "jahre": [2001, 2026], "label": "PIC Phase 1 (2001-2026)", "publikationen": 15127,
+     "daten_roh": "wos_pic_phase1_2001_2026.csv", "daten_bereinigt": "wos_pic_phase1_2001_2026_clean.csv",
+     "ausgabe": "output_phase1", "v26": {"neu_ab": 2004, "kohorte_ab": 2022}}
+   ],
+   "paare": []
   },
   "pic_test": {
    "beschreibung": "Funktionstest T-20261217 (17.12.2026), kein Teil des Papers: PIC, Lieferung vom 16.12.2026, nur Zeitschriftenbeitraege bis 2026. Phasen nach den Bruchpunkten vom 27.11. (2002, 2011, 2023; Bruchjahr in der frueheren Phase); 2012 bis 2023 und 2024 bis 2026 zusammengelegt, weil DS2 A3 Dokumente ab dem vierten Jahr einer Phase zaehlt und eine Phase mit drei Jahren keines hat. Beginn mit dem ersten Jahr mit Abstract (1988)",
