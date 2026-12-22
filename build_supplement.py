@@ -13,6 +13,8 @@ Schreibt:
   topic_dimension_scores.csv                        (Topic, Phase, 5 Dimensionen, Konfiguration, Margin)
   topic_memberships.csv                             (Topic, Phase, 4 Memberships, Margin, Margin-Klasse)
   topic_indicators.csv                              (Topic, Phase, Indikatoren)
+  factor_analysis_suitability.csv                   (KMO und Bartlett-Test je Phase; nur nach den neuen Rechenregeln)
+  topic_citation_indicators_without_<Jahr>.csv      (Topic, Phase, DI4 und IP2 mit und ohne das laufende Jahr; ebenso)
   README_supplement.md
 Die Dateinamen tragen seit v2.4 keine S-Nummern mehr; die S-Nummern des Supplements
 bezeichnen dort Tabellen und Abbildungen.
@@ -22,11 +24,13 @@ Pipeline V2.7: Der Indikatorsatz kommt aus config (die 18 Plaetze von V2.6). Pha
 from __future__ import annotations
 
 import argparse
+import json
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
+import config
 from config import BASE_DIR, DIM_NAMES, INDICATOR_DIMENSIONS
 import indikatoren
 import rp_style as rp
@@ -52,6 +56,61 @@ def margin_class(m):
 def keywords(d: Path, n: int = 3) -> dict:
     kw = indikatoren.begriffe(d)
     return {t: ", ".join(g.sort_values("score", ascending=False)["keyword"].head(n)) for t, g in kw.groupby("topic")}
+
+
+def eignung_efa(out: Path) -> str:
+    """KMO und Bartlett-Test je Phase aus efa_summary.json (Schritt 3). Nur nach den neuen Rechenregeln (config.EFA_KMO_MIN):
+    Dort zeigt das Paper Ladungen erst ab der Schwelle. Rueckgabe: Zeile fuer die Tabelle im README, sonst leer."""
+    zeilen = []
+    for ph, d in PHASES.items():
+        f = d / "efa_summary.json"
+        s = json.loads(f.read_text(encoding="utf-8")) if f.is_file() else {}
+        if "loadings_reported" not in s:
+            continue
+        rund = lambda w, k: None if w is None else round(float(w), k)
+        zeilen.append({"phase": ph, "period": PHASE_YEARS[ph], "topics": s["n_topics"], "indicators": s["n_valid_indicators"],
+                       "kmo": rund(s["kmo"], 3), "bartlett_chi2": rund(s["bartlett_chi2"], 1),
+                       "bartlett_p": rund(s["bartlett_p"], 6), "kmo_threshold": s["kmo_min"],
+                       "loadings_reported": "yes" if s["loadings_reported"] else "no",
+                       "factors": s.get("n_reference") if s["loadings_reported"] else None})
+    if not zeilen:
+        return ""
+    t = pd.DataFrame(zeilen).astype({"factors": "Int64"})
+    t.to_csv(out / "factor_analysis_suitability.csv", index=False)
+    return (f"| `factor_analysis_suitability.csv` | Kaiser-Meyer-Olkin measure and Bartlett test of the indicator correlations per "
+            f"phase; factor loadings are reported from a KMO of {config.EFA_KMO_MIN} | {len(t)} |\n")
+
+
+def zitationen_ohne_jahr(out: Path) -> tuple:
+    """Die zwei Zitationsindikatoren mit und ohne die Publikationen des laufenden Jahres je Topic
+    (sensitivity_latency_topics.csv, Sensitivitaet). Rueckgabe: Zeile fuer die Tabelle im README und ein Absatz, sonst leer."""
+    teile, saetze = [], []
+    for ph, d in PHASES.items():
+        f, g = d / "sensitivity_latency_topics.csv", d / "sensitivity_latency_indicators.csv"
+        if not f.is_file() or not g.is_file():
+            continue
+        t, z = pd.read_csv(f), pd.read_csv(g)
+        t["configuration"] = t.pop("argmax_baseline").map(MEMB_LABEL)
+        t["configuration_without"] = t.pop("argmax_without").map(MEMB_LABEL)
+        t["configuration_changed"] = np.where(t.pop("changed"), "yes", "no")
+        zahl = [c for c in t.columns if t[c].dtype.kind == "f"]
+        t[zahl] = t[zahl].round(6)
+        t.insert(1, "phase", ph)
+        t.insert(2, "period", PHASE_YEARS[ph])
+        teile.append(t)
+        beide, je = z.iloc[-1], z[z["rho_indicator"].notna()]
+        saetze.append(f"Phase {ph}: {int(beide['n_excluded'])} of {int(beide['n_publications'])} publications left out, rank "
+                      "correlation " + ", ".join(f"{r.indicators} {r.rho_indicator:.2f}" for r in je.itertuples())
+                      + f", dominant configuration changed for {int(beide['n_configuration_changed'])} of {len(t)} topics")
+    if not teile:
+        return "", ""
+    name = f"topic_citation_indicators_without_{config.CURRENT_YEAR}.csv"
+    alle = pd.concat(teile)
+    alle.to_csv(out / name, index=False)
+    zeile = (f"| `{name}` | The two citation indicators per topic with and without the publications of {config.CURRENT_YEAR}, which "
+             f"had hardly been cited at the time of extraction, with the dominant configuration under both | {len(alle)} |\n")
+    return zeile, (f"\nCitation indicators without {config.CURRENT_YEAR} (`{name}`; the suffix `_without` marks the values without that "
+                   "year). " + "; ".join(saetze) + ".\n")
 
 
 def main() -> None:
@@ -100,6 +159,8 @@ def main() -> None:
     zeilen_korr = "\n".join(f"| `indicator_correlations_phase{ph}.csv` | Pearson correlations between the {k} indicators, "
                             f"Phase {ph} ({PHASE_YEARS[ph]}) | {k} |" for ph in nummern)
     satz_topics = ", ".join(f"Phase {ph} contains {anzahl[ph]} topics" for ph in nummern)
+    zeile_efa = eignung_efa(out)
+    zeile_zit, absatz_zit = zitationen_ohne_jahr(out)
     (out / "README_supplement.md").write_text(f"""# Supplementary data
 
 All files contain derived quantities only: indicator values computed from the topic model,
@@ -111,7 +172,7 @@ dimension scores, membership values and margins. No bibliographic records, no ra
 | `topic_dimension_scores.csv` | Dimension scores (means of z-standardised indicators) per topic, {phasen_wort}, with dominant configuration and margin | {gesamt} |
 | `topic_memberships.csv` | The four membership values per topic, {phasen_wort}, with margin and margin class | {gesamt} |
 | `topic_indicators.csv` | The {k} indicator values per topic, {phasen_wort} | {gesamt} |
-
+{zeile_efa}{zeile_zit}
 Columns common to the three topic-level files: `topic` (identifier within the phase), `phase`, `period`,
 `keywords_top3` (the three leading terms of the topic as in Supplementary Table S3: the highest-weighted terms of
 its concatenated titles and abstracts under a TF-IDF weighting fitted on the publications).
@@ -121,7 +182,7 @@ The dimension-score and membership files additionally carry `configuration` (arg
 
 These tables underlie the results reported in Section 4 of the manuscript and the corresponding supplementary figures.
 {satz_topics}.
-""", encoding="utf-8")
+{absatz_zit}""", encoding="utf-8")
 
     print(f"geschrieben nach {out}:")
     for f in sorted(out.iterdir()):

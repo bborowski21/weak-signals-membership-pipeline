@@ -72,6 +72,25 @@ def phase_label_n(ph: int, n: int) -> str:
 def referenz_faktoren(ph: int) -> int:
     """Zahl der Faktoren der Referenzloesung der EFA dieser Phase (efa_summary.json)."""
     return int(json.loads((PHASES[ph]["dir"] / "efa_summary.json").read_text())["n_reference"])
+
+
+def phasen_mit_ladungen(name: str) -> list:
+    """Die Phasen des Paars, fuer die Schritt 3 Faktoren gerechnet hat. Nach den neuen Rechenregeln fehlen sie, wenn der KMO
+    unter der Schwelle liegt (loadings_reported in efa_summary.json); die Abbildung zeigt dann nur die andere Phase."""
+    mit = []
+    for ph in (1, 2):
+        s = json.loads((PHASES[ph]["dir"] / "efa_summary.json").read_text())
+        if s.get("loadings_reported", True):
+            mit.append(ph)
+        else:
+            print(f"  {name}: {phase_label(ph)} ohne Faktoren ({s.get('reason')})")
+    if not mit:
+        print(f"  {name} uebersprungen: keine der beiden Phasen hat Faktoren")
+        for f in OUT_DIR.rglob(f"{name}_*"):                  # keine fruehere Fassung stehen lassen
+            f.unlink()
+    return mit
+
+
 MEMB = ["m_ws", "m_trend", "m_ec", "m_latent"]
 MEMB_LABEL = dict(SIGNAL_NAMES)                    # Namen der Konfigurationen aus config (Emergent, Complement)
 CLS = rp.CLASS_ORDER
@@ -600,6 +619,20 @@ def _loading_panel(ax, ph: int, k: int, show_ylabels: bool = True):
 
 
 def fig6_efa_loadings() -> None:
+    mit = phasen_mit_ladungen("Fig6")
+    if len(mit) == 1:                                         # nur eine Phase mit Faktoren: ein Feld, mittlere Breite
+        ph, k = mit[0], referenz_faktoren(mit[0])
+        fig, ax = rp.figure("mid", height_mm=105)
+        im = _loading_panel(ax, ph, k, True)
+        ax.set_xlabel(f"{phase_label(ph)}: {ZAHLWORT_KLEIN.get(k, k)} factors")
+        fig.subplots_adjust(left=0.36, right=0.80, top=0.97, bottom=0.08)
+        cax = fig.add_axes([0.85, 0.20, 0.018, 0.60])
+        cb = fig.colorbar(im, cax=cax)
+        cb.set_label("Pattern loading"); cb.ax.tick_params(labelsize=rp.FS["tick"], width=0.5)
+        cb.outline.set_linewidth(0.5)
+        rp.save(fig, "Fig6_efa_pattern_loadings", "mid", OUT_DIR)
+    if len(mit) < 2:
+        return
     k1, k2 = referenz_faktoren(1), referenz_faktoren(2)       # Referenzloesung der EFA je Phase
     fig, axes = rp.figure("double", height_mm=105, ncols=2, gridspec_kw={"width_ratios": [k1, k2]})
     im = _loading_panel(axes[0], 1, k1, True)
@@ -709,8 +742,15 @@ def figA2_extended_tem(data: dict) -> None:
 
 
 def figA3_scree() -> None:
-    fig, axes = rp.figure("double", height_mm=58, ncols=2, sharey=True)
-    for ax, ph, letter in zip(axes, (1, 2), "AB"):
+    mit = phasen_mit_ladungen("FigA3")
+    if not mit:
+        return
+    if len(mit) == 2:
+        breite, (fig, axes) = "double", rp.figure("double", height_mm=58, ncols=2, sharey=True)
+    else:
+        breite, (fig, ax) = "single", rp.figure("single", height_mm=62)
+        axes = [ax]
+    for ax, ph, letter in zip(axes, mit, "AB"):
         s = json.loads((PHASES[ph]["dir"] / "efa_summary.json").read_text())
         ev = np.array(s["eigenvalues"], dtype=float); pa = np.array(s["pa_thresholds_mean"], dtype=float)
         n_keep = int(s["n_parallel"]); x = np.arange(1, len(ev) + 1)
@@ -724,24 +764,37 @@ def figA3_scree() -> None:
         ax.axhline(1.0, color=rp.REF_LINE, ls=":", lw=0.7, label="Kaiser criterion ($\\lambda$ = 1)", zorder=1)
         ax.set_xticks(x); ax.set_xlabel("Factor number")
         ax.text(0.98, 0.97, phase_label(ph), transform=ax.transAxes, ha="right", va="top", fontsize=rp.FS["annot"])
-        rp.grid(ax); rp.panel(ax, letter)
+        rp.grid(ax)
+        if len(mit) == 2:
+            rp.panel(ax, letter)
     axes[0].set_ylabel("Eigenvalue")
     axes[0].legend(loc="upper right", bbox_to_anchor=(0.98, 0.88))
-    fig.subplots_adjust(left=0.07, right=0.99, top=0.90, bottom=0.20, wspace=0.08)
-    rp.save(fig, "FigA3_scree_parallel_analysis", "double", OUT_DIR)
+    if len(mit) == 2:
+        fig.subplots_adjust(left=0.07, right=0.99, top=0.90, bottom=0.20, wspace=0.08)
+    else:
+        fig.subplots_adjust(left=0.13, right=0.98, top=0.97, bottom=0.17)
+    rp.save(fig, "FigA3_scree_parallel_analysis", breite, OUT_DIR)
 
 
 def figA4_factor_correlations() -> None:
-    ks = (referenz_faktoren(1), referenz_faktoren(2))         # Referenzloesung der EFA je Phase
-    fig, axes = rp.figure("double", height_mm=62, ncols=2, gridspec_kw={"width_ratios": [ks[0] - 1, ks[1] - 1]})
+    mit = phasen_mit_ladungen("FigA4")
+    if not mit:
+        return
+    ks = tuple(referenz_faktoren(ph) for ph in mit)           # Referenzloesung der EFA je Phase
+    if len(mit) == 2:
+        breite, (fig, axes) = "double", rp.figure("double", height_mm=62, ncols=2,
+                                                  gridspec_kw={"width_ratios": [ks[0] - 1, ks[1] - 1]})
+    else:
+        breite, (fig, ax) = "single", rp.figure("single", height_mm=62)
+        axes = [ax]
     # EINE Skala fuer beide Panels: es gibt nur eine Farbleiste, panelweise Grenzen waeren falsch.
     lim = 0.1
-    for ph, k in zip((1, 2), ks):
+    for ph, k in zip(mit, ks):
         v = pd.read_csv(PHASES[ph]["dir"] / f"efa_phi_{k}f.csv", index_col=0).values.astype(float)
         off = v[~np.triu(np.ones_like(v, dtype=bool))]
         lim = max(lim, float(np.nanmax(np.abs(off))))
     lim = float(np.ceil(lim * 10) / 10)
-    for ax, ph, k, letter in zip(axes, (1, 2), ks, "AB"):
+    for ax, ph, k, letter in zip(axes, mit, ks, "AB"):
         phi = pd.read_csv(PHASES[ph]["dir"] / f"efa_phi_{k}f.csv", index_col=0)
         # Unteres Dreieck ohne Diagonale, wie FigA5: die obere Haelfte druckte jeden Wert doppelt,
         # und die Diagonale (1.00) spannte allein die Skala auf, sodass alle echten Werte weiss blieben.
@@ -763,11 +816,17 @@ def figA4_factor_correlations() -> None:
         for s in ax.spines.values():
             s.set_visible(False)
         ax.set_xlabel(f"{phase_label(ph)}, {k} factors")
-        rp.panel(ax, letter, x=-0.10)
-    cb = fig.colorbar(im, ax=axes, fraction=0.03, pad=0.03, aspect=25)
+        if len(mit) == 2:
+            rp.panel(ax, letter, x=-0.10)
+    if len(mit) == 2:
+        cb = fig.colorbar(im, ax=axes, fraction=0.03, pad=0.03, aspect=25)
+    else:
+        fig.subplots_adjust(left=0.09, right=0.76, top=0.97, bottom=0.19)
+        cb = fig.colorbar(im, cax=fig.add_axes([0.80, 0.26, 0.026, 0.64]))
     cb.set_label("Factor correlation $\\varphi$"); cb.ax.tick_params(labelsize=rp.FS["tick"], width=0.5); cb.outline.set_linewidth(0.5)
-    fig.subplots_adjust(left=0.06, right=0.88, top=0.90, bottom=0.16, wspace=0.25)
-    rp.save(fig, "FigA4_factor_correlations", "double", OUT_DIR)
+    if len(mit) == 2:
+        fig.subplots_adjust(left=0.06, right=0.88, top=0.90, bottom=0.16, wspace=0.25)
+    rp.save(fig, "FigA4_factor_correlations", breite, OUT_DIR)
 
 
 def figA5_indicator_correlations(ph: int) -> None:

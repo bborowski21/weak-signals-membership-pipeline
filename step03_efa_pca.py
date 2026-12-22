@@ -38,7 +38,7 @@ import warnings
 warnings.filterwarnings("ignore")
 
 from config import (
-    OUTPUT_DIR, EFA_MIN_VARIANCE, EFA_PARALLEL_N_ITER, DIM_COLORS,
+    OUTPUT_DIR, EFA_MIN_VARIANCE, EFA_PARALLEL_N_ITER, EFA_KMO_MIN, DIM_COLORS,
     DIM_SHORT_CODES, FIG_DPI,
 )
 import indikatoren
@@ -433,6 +433,47 @@ def plot_correlation_matrix(indicator_df: pd.DataFrame, valid_indicators: list,
 
 
 # ---------------------------------------------------------------------------
+# Schwelle fuer den KMO (nur nach den neuen Rechenregeln, config.EFA_KMO_MIN)
+# ---------------------------------------------------------------------------
+
+LADUNGSDATEIEN = ("efa_pattern_*f.csv", "efa_phi_*f.csv", "efa_communalities_*f.csv", "pca_loadings.csv",
+                  "loading_matrix_*f.png", "phi_matrix_*f.png", "scree_plot.png")
+
+
+def eignung(z_data: np.ndarray) -> dict:
+    """KMO und Bartlett-Test einer Phase. Mit hoechstens so vielen Topics wie Indikatoren ist die Korrelationsmatrix
+    singulaer; beide Masse sind dann nicht bestimmbar (NaN)."""
+    n, p = z_data.shape
+    if n <= p:
+        return {"kmo": float("nan"), "bartlett_chi2": float("nan"), "bartlett_p": float("nan")}
+    corr = np.corrcoef(z_data, rowvar=False)
+    chi_sq, p_val = bartlett_test(corr, n_obs=n)
+    return {"kmo": float(compute_kmo(corr)), "bartlett_chi2": float(chi_sq), "bartlett_p": float(p_val)}
+
+
+def nur_eignung(indicator_df: pd.DataFrame, valid_indicators: list, low_var: list, mass: dict, schwelle: float):
+    """Unter der Schwelle: nur KMO und Bartlett-Test in efa_summary.json, keine Faktoren, keine Ladungen, keine PCA. Reste
+    eines frueheren Laufs im selben Ordner entfallen, damit keine Ladungen stehen bleiben."""
+    for muster in LADUNGSDATEIEN:
+        for f in OUTPUT_DIR.glob(muster):
+            f.unlink()
+    wert = "nicht bestimmbar" if mass["kmo"] != mass["kmo"] else f"{mass['kmo']:.3f}"
+    grund = (f"KMO {wert} unter {schwelle}" if mass["kmo"] == mass["kmo"]
+             else f"KMO nicht bestimmbar: {len(indicator_df)} Topics bei {len(valid_indicators)} Indikatoren")
+    print(f"\n  Keine Faktorenanalyse: {grund}. Die Phase bekommt keine Ladungen.")
+    if len(indicator_df) >= 3:
+        plot_correlation_matrix(indicator_df, valid_indicators, str(OUTPUT_DIR / "correlation_matrix.png"))
+    summary = {"method": None, "kmo": None if mass["kmo"] != mass["kmo"] else mass["kmo"],
+               "bartlett_chi2": None if mass["bartlett_chi2"] != mass["bartlett_chi2"] else mass["bartlett_chi2"],
+               "bartlett_p": None if mass["bartlett_p"] != mass["bartlett_p"] else mass["bartlett_p"],
+               "kmo_min": schwelle, "loadings_reported": False, "reason": grund, "n_topics": int(len(indicator_df)),
+               "excluded_indicators": low_var, "n_valid_indicators": len(valid_indicators)}
+    with open(OUTPUT_DIR / "efa_summary.json", "w") as f:
+        json.dump(summary, f, indent=2)
+    return summary, None, None
+
+
+# ---------------------------------------------------------------------------
 # Hauptlauf
 # ---------------------------------------------------------------------------
 
@@ -457,6 +498,11 @@ def run():
     z_data = scaler.fit_transform(indicator_df)
     z_df = pd.DataFrame(z_data, index=indicator_df.index, columns=indicator_df.columns)
     n_obs = len(indicator_df)
+
+    if EFA_KMO_MIN is not None:
+        mass = eignung(z_data)
+        if not mass["kmo"] >= EFA_KMO_MIN:               # auch fuer NaN
+            return nur_eignung(indicator_df, valid_indicators, low_var, mass, EFA_KMO_MIN)
 
     # --- Stichprobeneignung (extraktionsunabhaengig) ---
     print("\n--- Stichprobeneignung ---")
@@ -631,6 +677,8 @@ def run():
         "excluded_indicators": low_var,
         "n_valid_indicators": len(valid_indicators),
     }
+    if EFA_KMO_MIN is not None:
+        summary.update({"kmo_min": EFA_KMO_MIN, "loadings_reported": True, "n_topics": int(n_obs)})
 
     with open(OUTPUT_DIR / "efa_summary.json", "w") as f:
         json.dump(summary, f, indent=2)
