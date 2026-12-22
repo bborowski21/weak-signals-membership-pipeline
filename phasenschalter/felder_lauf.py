@@ -117,7 +117,9 @@ ERGEBNIS_DATEIEN = ["indicators_18.csv", "dimension_scores.csv", "signal_members
                     "multiversum_dominant.csv", "multiversum_varianten.csv", "schritt2_18_ergebnis.json"]
 # Neue Rechenregeln und die Schritte, die sie betreffen: Aendert sich eine, bleiben die uebrigen Schritte gueltig.
 REGEL_NUR = {"REF_BASISPAARE": ("E.3",), "REF_TOPICPAARE": ("E.3",), "TOPIC_GUETE_STOPPWOERTER": ("E.4",),
-             "DI3_OHNE_LAENDER": ("2",), "BEGRIFFE_GLEICHSTAND": ("E.1",), "BEGRIFFE_WOERTLICH": ("E.2", "5c")}
+             "DI3_OHNE_LAENDER": ("2",), "BEGRIFFE_GLEICHSTAND": ("E.1",), "BEGRIFFE_WOERTLICH": ("E.2", "5c"),
+             "DS1_SPANNE": ("2",), "ZITATIONEN_OHNE_LAUFENDES_JAHR": ("5",), "EFA_KMO_MIN": ("3", "S"),
+             "SENSITIVITY_MIN_TOPIC_SIZE_GRID": ("5",), "SENSITIVITAET_WIEDERFINDEN": ("5",)}
 NICHT_FUER_EINHEITEN = ("REVIEW_ABSENCE_PRIOR", "Y_MIN", "Y_MAX", "Y_CUTOFF", "CURRENT_YEAR")
 CODE_ORDNER = ("", "phasenschalter", "v26_entwicklung")   # Skripte des Laufs, ohne Tests
 GESCHUETZT = ["output_neulauf_v2.5", "output_v26_entwicklung", "output_v26_bestaetigung", "output_v26_entblinden",
@@ -586,11 +588,20 @@ def teile_nach_jahr(feld_csv, F, D):
         teil.to_csv(D / ph.daten_roh, index=False)
         zaehl[ph.p] = int(len(teil))
     ausserhalb = int(len(df) - sum(zaehl.values()))
-    return {"zeilen_feld": int(len(df)), "je_phase": zaehl, "ausserhalb_der_phasen": ausserhalb}
+    draussen = jahr[~((jahr >= F.phasen[0].jahr_min) & (jahr <= F.phasen[-1].jahr_max))]
+    je_jahr = {("ohne Jahr" if j != j else str(int(j))): int(n)
+               for j, n in draussen.value_counts(dropna=False).sort_index().items()}
+    return {"zeilen_feld": int(len(df)), "je_phase": zaehl, "ausserhalb_der_phasen": ausserhalb,
+            "ausserhalb_je_jahr": je_jahr}
 
 
 def neue_regeln(ctx):
     return ctx.F.regeln != "berichtet"
+
+
+def regeln_fuer(werte, schritt_):
+    """Die Rechenregeln, die einen Schritt betreffen (REGEL_NUR; nicht genannte betreffen jeden)."""
+    return {k: w for k, w in (werte or {}).items() if schritt_ in REGEL_NUR.get(k, (schritt_,))}
 
 
 def dokumente(datei, ph):
@@ -655,7 +666,7 @@ def pruefe_teilung(ctx, erg):
         if F.jahre_grund:
             ctx.hinweise.append(f"{text}; Grund laut Tabelle: {F.jahre_grund}")
         else:
-            ab.append(text + "; jahre_feld anpassen oder den Grund in jahre_feld.grund nennen (die Jahre gehen in DS1 ein)")
+            ab.append(text + "; jahre_feld anpassen oder den Grund in jahre_feld.grund nennen")
     return ab
 
 
@@ -929,6 +940,10 @@ def quellen_abweichung(ctx, datei):
                         ("jahre_feld", [F.y_min, F.y_max, F.y_cutoff, F.current_year])):
             if k in s and s[k] != soll:
                 ab.append(f"Phase {ph.nr}: {k} {s[k]}, jetzt {soll}")
+        if "regeln" in s and s["regeln"] == F.regeln:         # Laeufe vor dem 22.12.2026 nennen keine Rechenregeln
+            ist, soll = regeln_fuer(s.get("rechenregeln"), "2"), regeln_fuer(F.rechenregeln(), "2")
+            ab += [f"Phase {ph.nr}: Rechenregel {k} {ist.get(k, 'nicht genannt')}, jetzt {soll.get(k, 'keine')}"
+                   for k in sorted(set(ist) | set(soll)) if ist.get(k) != soll.get(k)]
     return ab
 
 
@@ -981,7 +996,7 @@ def schritt2_stand(ctx, argv):
         return None
     s = {"modul": "phasenschalter/schritt2_18.py", "argumente": [ortsfrei(ctx, x) for x in argv],
          "tabelle": {"jahre_feld": [F.y_min, F.y_max, F.y_cutoff, F.current_year], "variante": F.variante,
-                     "regeln": {k: w for k, w in F.rechenregeln().items() if "2" in REGEL_NUR.get(k, ("2",))},
+                     "regeln": regeln_fuer(F.rechenregeln(), "2"),
                      "phasen": [[ph.nr, ph.jahr_min, ph.jahr_max, ph.neu_ab, ph.kohorte_ab, ph.daten_roh, ph.ausgabe]
                                 for ph in F.phasen]},
          "eingaben": eingaben_stand(ctx, [p for ph in F.phasen
@@ -1121,6 +1136,19 @@ def stufe_robustheit(ctx):
              spec(ctx, "standardisation_variants", ["--root", ctx.R, "--code", V26, "--phasen", nummern], eingaben=basis))
 
 
+def regeln_der_sensitivitaet(ctx, datei):
+    """Rechenregeln, nach denen die Sensitivitaet eines Laufs anders gerechnet ist als jetzt verlangt; leer, wenn sie passen
+    oder der Bericht fehlt (das meldet die Uebernahme) oder aus der Zeit vor den Rechenregeln stammt."""
+    if ctx.trocken or ctx.nur_pruefen or not datei.is_file():
+        return []
+    s = json.loads(datei.read_text(encoding="utf-8")).get("schalter") or {}
+    if s.get("regeln") != ctx.F.regeln:
+        return []
+    ist, soll = regeln_fuer(s.get("rechenregeln"), "5"), regeln_fuer(ctx.F.rechenregeln(), "5")
+    return [f"{k} {ist.get(k, 'nicht genannt')}, jetzt {soll.get(k, 'keine')}" for k in sorted(set(ist) | set(soll))
+            if ist.get(k) != soll.get(k)]
+
+
 def stufe_sensitivitaet(ctx):
     """Sensitivitaet mit den 18 Fassungen (Bauplan Sensitivitaet vom 17.12.2026). Je Phase liegen die Ausgaben im Lauf
     von Schritt 2 unter phase<N>/sensitivitaet/; diese Stufe legt sie in den Ergebnisordner der Phase. Mit --sens-lauf
@@ -1159,6 +1187,12 @@ def stufe_sensitivitaet(ctx):
                 ctx.fehlgeschlagen.append(f"[{v}] 5{nach}")
                 ctx.log(f"  GESCHEITERT [{v}] 5{nach}: {ex}; die Uebernahme je Phase entfaellt")
         for ph in (F.phasen if bereit else []):
+            ab = regeln_der_sensitivitaet(ctx, ctx.R / "v26" / lauf / ph.p / "sensitivitaet" / "sensitivitaet_ergebnis.json")
+            if ab:
+                ctx.fehlgeschlagen.append(f"[{v}] 5.{ph.nr}{nach}")
+                ctx.log(f"  GESCHEITERT [{v}] 5.{ph.nr}{nach}: Die Sensitivitaet von Phase {ph.nr} im Lauf {lauf} ist nach anderen "
+                        f"Rechenregeln gerechnet ({', '.join(ab)}); mit --sens-lauf <neue Laufkennung> nachrechnen")
+                continue
             quelle = f"R / 'v26' / {lauf!r} / {ph.p!r} / 'sensitivitaet'"
             versuche(ctx, f"[{v}] 5.{ph.nr}{nach}", f"Sensitivitaet in den Ergebnisordner, {ph.label}",
                      spec(ctx, "ergebnis18", [], aufruf=f"m.uebernimm_sensitivitaet({quelle}, R / {ph.ausgabe!r})",
@@ -1208,7 +1242,9 @@ def stufe_supplement(ctx):
     versuche(ctx, f"[{F.variante}] S", "Datendateien des Supplements (build_supplement.py)",
              spec(ctx, "build_supplement", ["--out", ctx.R / "supplement_rp"], vorher=vorher,
                   eingaben=aus_ergebnis(ctx, F.phasen, ["topic_keywords.csv", "signal_memberships.csv", "dimension_scores.csv",
-                                                        indikator_datei(ctx)])))
+                                                        indikator_datei(ctx)] + (["efa_summary.json", "sensitivity_latency_topics.csv",
+                                                                                  "sensitivity_latency_indicators.csv"]
+                                                                                 if neue_regeln(ctx) else []))))
 
 
 # ---------------------------------------------------------------- Hinweise am Ende
@@ -1257,10 +1293,28 @@ def hinweis_plaetze(ctx):
             ctx.hinweise.append(f"Phase {ph.nr}, Indikatoren: {'; '.join(teile)}")
 
 
+def hinweis_efa(ctx):
+    """Phasen ohne Faktorenanalyse, weil der KMO unter der Schwelle liegt oder nicht bestimmbar ist (efa_summary.json)."""
+    ohne = []
+    for ph in ctx.F.phasen:
+        f = ctx.R / ph.ausgabe / "efa_summary.json"
+        s = json.loads(f.read_text(encoding="utf-8")) if f.is_file() else {}
+        if s.get("loadings_reported") is False:
+            ohne.append(f"Phase {ph.nr} ({s.get('reason')})")
+    if ohne:
+        ctx.hinweise.append(f"Keine Faktorenanalyse fuer {', '.join(ohne)}. Der KMO jeder Phase steht in "
+                            "supplement_rp/factor_analysis_suitability.csv")
+
+
 def abschluss_hinweise(ctx, stufen):
     """Was der Lauf offen laesst: ausgefallene Indikatoren, veraltete Schritte, Schritte mit frueherem Codestand, Schritte
     ohne vermerkten Stand."""
     hinweis_plaetze(ctx)
+    hinweis_efa(ctx)
+    draussen = (ctx.herkunft.get("teilung") or {}).get("ausserhalb_je_jahr") if neue_regeln(ctx) else None
+    if draussen:
+        ctx.hinweise.append(f"{sum(draussen.values())} Publikationen mit Abstract liegen ausserhalb der Phasen und gehen in keine "
+                            f"Rechnung ein ({kurzliste([f'{j}: {n}' for j, n in draussen.items()], 14)})")
     alt = veraltete_schritte(ctx, stufen)
     if alt:
         nach_stufe = [s for s in STUFEN if s in {stufe_von(sid) for sid in alt}]
