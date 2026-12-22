@@ -1,6 +1,6 @@
 # Phasenschalter (Fahrplan Rang 8, Stufe 1) und Schritt 2 mit den 18 Fassungen, Stand 22.12.2026
 
-Feld und Phase sind Einträge der Tabelle `phasen.json` statt zweier fest eingebauter Phasen. Mit dem Eintrag `quantum_bisher` läuft alles wie im berichteten Lauf v2.5.2 und in V2.6. Neue Felder (Quantum Computing und PIC mit den Phasen aus den Bruchpunkten) kommen nach Teil 2b und Nachtrag 1 in die Tabelle. Bauplan: `Publikation/Analysen/Phasenschalter/Bauplan_Phasenschalter.md`.
+Feld und Phase sind Einträge der Tabelle `phasen.json` statt zweier fest eingebauter Phasen. Mit dem Eintrag `quantum_bisher` läuft alles wie im berichteten Lauf v2.5.2 und in V2.6. Seit dem 22.12. stehen die Felder `quantum` und `pic` der Lieferung vom Dezember 2026 in der Tabelle, mit den Phasen aus `phasenwahl.py` (Lauf H-20261222). Bauplan: `Publikation/Analysen/Phasenschalter/Bauplan_Phasenschalter.md`.
 
 ## Dateien in diesem Ordner
 
@@ -38,6 +38,7 @@ python3 -I -B phasenschalter/test_uebernahme.py
 python3 -I -B phasenschalter/test_phasenwahl.py
 python3 -I -B test_schicht18.py
 python3 -I -B test_sensitivitaet.py
+python3 -I -B test_efa_schwelle.py
 python3 -I -B test_referenzen.py
 python3 -I -B test_aufbereitung.py
 ```
@@ -59,7 +60,8 @@ Zu jedem Schritt steht in `felder_lauf_herkunft.json` sein Stand: Argumente, Ein
 - **Neue Referenzen:** Die neue Datei an die Stelle der alten legen und denselben Aufruf wiederholen.
 - **Einzelne Schritte wiederholen:** `--nur einheiten,saat --erneut --schritte E.3` oder `--nur robustheit --erneut --schritte R.2`. In der Stufe `einheiten` gehen nur E.2 bis E.5.
 - **Vor der Auswertung** prüft der Treiber, ob die Ergebnisse von Schritt 2 im Ergebnisordner zu Einheiten, Daten und Tabelle gehören. In der Stufe `saat` vergleicht er die Folge der Kennungen in der rohen Phasendatei mit der Topic-Zuordnung.
-- **Am Ende** stehen Hinweise: veraltete Schritte, ausgefallene Indikatoren mit Grund, Lücken der Lieferung und der Referenzliste.
+- **Rechenregeln** gehören zum Stand der Schritte, die sie betreffen (`REGEL_NUR` in `felder_lauf.py`). Ist die Sensitivität nach anderen Regeln gerechnet als jetzt verlangt, übernimmt der Treiber sie nicht und verlangt `--sens-lauf <neue Laufkennung>`.
+- **Am Ende** stehen Hinweise: veraltete Schritte, ausgefallene Indikatoren mit Grund, Phasen ohne Faktorenanalyse mit KMO, Publikationen außerhalb der Phasen je Jahr, Lücken der Lieferung und der Referenzliste.
 - **Vergleich zweier Läufe** (`--vergleich --gegen`): nicht bestanden, wenn keine Datei verglichen wurde oder einer der Läufe einen gescheiterten Schritt hat. Ein Feld ohne berichteten Lauf braucht `--gegen`.
 - Ordner aus der Zeit davor haben keinen vermerkten Stand. Der Treiber sagt es und rechnet dort nichts von selbst neu.
 
@@ -76,6 +78,11 @@ Zu jedem Schritt steht in `felder_lauf_herkunft.json` sein Stand: Argumente, Ein
 | DI3 ohne Länderdatei | aus den Adressen | kein Wert |
 | Gleiche Gewichte bei den Begriffen | Sortierverfahren | nach dem Alphabet |
 | Die Wörter „null“ und „nan“ im Abgleich der Phasen | fallen weg | bleiben Begriffe |
+| DS1 (mittleres Erscheinungsjahr eines Topics) | an der Spanne des Feldes | an der Spanne der Phase |
+| Faktorenanalyse | in jeder Phase | Faktoren und Ladungen ab einem KMO von 0,6, darunter nur KMO und Bartlett-Test |
+| IP2 und DI4 in der Sensitivität | Zählung der jüngsten Publikationen | dazu beide Indikatoren ohne die Publikationen des laufenden Jahres |
+| Mindestgröße der Topics in der Sensitivität | 5, 10, 15, 20 | 30, 40, 50 (unter 25 entsteht kein Topic) |
+| Vergleich der Zuordnungen in der Sensitivität | ARI und V-Maß über alle Publikationen | dazu ARI nur über Publikationen mit Topic in beiden Zuordnungen, deren Anteil, wiedergefundene Topics; die Einstellung des Laufs ist als Kontrolle gekennzeichnet |
 | Aufbereitung | fehlende Zusatzdatei gibt eine leere Spalte | hält an, wenn eine Zusatzdatei fehlt oder unter 20 Prozent der Publikationen trifft; Zitationszahlen ohne Tausendertrennzeichen; Publikationen nach UID geordnet |
 
 Angaben, die der Lader oder die Stufe `daten` für ein neues Feld prüft:
@@ -83,7 +90,7 @@ Angaben, die der Lader oder die Stufe `daten` für ein neues Feld prüft:
 - `wurzel` beginnt mit `output_`. Nur solche Ordner schließt `.gitignore` ganz aus.
 - `phasen[].v26.neu_ab` ist das erste Jahr der Phase plus drei. Eine andere Wahl braucht einen Grund in `v26.grund`.
 - `phasen[].publikationen` (freiwillig): erwartete Zahl der Publikationen mit Abstract. Weicht die Teilung ab, hält der Treiber an.
-- `jahre_feld` nennt das erste und das letzte Jahr der Dokumente in den Phasen. Eine andere Wahl braucht einen Grund in `jahre_feld.grund`.
+- `jahre_feld` nennt das erste und das letzte Jahr der Dokumente in den Phasen. Eine andere Wahl braucht einen Grund in `jahre_feld.grund`. Beginnt die Auswertung später als die Lieferung (Quantum und PIC ab 1991), beginnt auch die erste Phase dort; die früheren Publikationen gehen in keine Rechnung ein.
 - `kati.erlaubte_luecken` (freiwillig): Zusatzdateien, die fehlen dürfen; ohne Angabe nur `citation_topics`.
 - `kati.beleg` (freiwillig, empfohlen): Beleg von `uebernahme.py`, Pfad unter dem Ordner von `--kati`. Der Treiber prüft, ob die Dateien noch die der Übernahme sind, und trägt deren Regeln in die Herkunft ein.
 
@@ -174,7 +181,7 @@ $PY -I -B phasenschalter/phasenwahl.py zaehle --korpus "<Korpusdatei des Feldes>
 $PY -I -B phasenschalter/phasenwahl.py waehle --jahreswerte <jahreswerte.json> --ordner <Ausgabeordner> --feld <Feld> --name "<Name des Feldes>"
 ```
 
-Der Test liest keine Projektdaten (172 Prüfungen). `zaehle` liest die Korpusdatei und vermerkt den Zugriff vorher im Zugriffsprotokoll; in die Ausgabe gehen nur Jahreszahlen und Zählwerte. Stand auf den Zeitschriftenbeiträgen der Lieferung vom 16.12.2026: Quantum Computing 2002, 2007 und 2017, PIC 2000. Eine Stufe im Treiber und die endgültigen Felder der Phasentabelle folgen mit Teil 2b.
+Der Test liest keine Projektdaten (172 Prüfungen). `zaehle` liest die Korpusdatei und vermerkt den Zugriff vorher im Zugriffsprotokoll; in die Ausgabe gehen nur Jahreszahlen und Zählwerte. Stand auf den Zeitschriftenbeiträgen der Lieferung vom 16.12.2026: Quantum Computing 2002, 2007 und 2017, PIC 2000. Die Felder `quantum` und `pic` der Phasentabelle nutzen diese Bruchjahre; bei PIC wird nur die Phase ab 2001 gerechnet. Eine eigene Stufe im Treiber gibt es dafür nicht.
 
 ## Sensitivität mit den 18 Fassungen (18.12.2026)
 
@@ -189,9 +196,10 @@ caffeinate -i $PY -I -B phasenschalter/felder_lauf.py --feld <Feld> --lauf <Lauf
 - Ist Schritt 2 schon ohne die Sensitivität abgeschlossen, rechnet `--sens-lauf` einen neuen Lauf von Schritt 2 mit eigener Kennung. Er übernimmt die Satzwerte des Laufs von `--lauf` (`--satzwerte-von`, Kopie mit Prüfsumme, Lesezugriff vorher im Zugriffsprotokoll), rechnet `cache`, `vermerke` und `rechnen` neu und vergleicht `indicators_18.csv` und `signal_memberships.csv` mit dem früheren Lauf.
 - `--sens-raster klein` rechnet je Parameter nur einen Wert (für Proben), `--sens-nur` wählt Analysen aus (alpha, einheiten, felder, startwerte, latenz, rechtsrand).
 - Der Bericht des Teils (`sensitivitaet_ergebnis.json`) nennt Auswahl, Raster, den Selbsttest des Rechners, den Vergleich mit einem früheren Lauf und die Prüfsummen der Dateien.
+- Nach den Regeln für neue Felder kommen dazu: `sensitivity_latency_indicators.csv` (IP2 und DI4 ohne das laufende Jahr, einzeln und zusammen: Rangkorrelation, Zugehörigkeiten, Zahl der Topics mit anderer Konfiguration) und `sensitivity_latency_topics.csv` (dasselbe je Topic); in den Tabellen zur Einheitenbildung und zu den Startwerten die Spalten `control` bis `median_jaccard`, erklärt in `sensitivity_report.md`. Endet eine Phase vor dem laufenden Jahr, entfällt die Rechnung ohne dieses Jahr.
 - Probe am Funktionstest T-20261217 (Quantum, kein Teil des Papers): neuer Lauf T-20261218-S1 mit den Satzwerten von T-20261217, am 18.12. auf dem Mac in rund fünf Minuten. In allen drei Phasen besteht der Selbsttest bitgleich, die Ausgaben des Teils `rechnen` gleichen denen von T-20261217 Byte für Byte; alle sechs Analysen laufen, dazu das Gewicht im Abgleich für beide Paare. In der Lieferung vom 16.12. fehlt die Spalte Research Areas, die Zeile zu EO2 mit dem alternativen Feld bleibt deshalb leer (mit Vermerk); eine Phase mit zwei Topics liefert keine Rangkorrelationen.
 
 ## Grenzen
 
 - In V2.7 auf die 18 Fassungen umgestellt (Stand 18.12.): EFA/PCA, externe Validierung, Visualisierungen, Übergänge, Nullmodelle, Abbildungen, Supplement und Sensitivität. Offen sind die Phasengrenze und das Citation-Topic-Profil (`LIESMICH_V2.7.md`).
-- Phasen der neuen Felder, DS2 A3 und IP2 A5 je Phase und der Umgang mit 2026 kommen mit Teil 2b in die Tabelle; Nachtrag 1 regelt die Fassung zur Bitgleichheit.
+- Andere Phasen für dieselben Daten brauchen eigene Einträge in der Tabelle mit eigener `wurzel`; die übernommenen Dateien der Lieferung lassen sich dafür weiter nutzen.
