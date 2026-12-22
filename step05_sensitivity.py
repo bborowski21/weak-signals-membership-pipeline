@@ -63,10 +63,11 @@ except ImportError:
 
 MEMBERSHIP_COLS = ["m_ws", "m_trend", "m_ec", "m_latent"]
 ANALYSEN = ("alpha", "einheiten", "felder", "startwerte", "latenz", "rechtsrand")
+ANALYSEN_AUF_WUNSCH = ("wiederkehr",)  # nur, wenn nur sie nennt (rechnet je Startwert alle Indikatoren neu)
 LATENZ_BETROFFEN = "DI4, IP2"          # Plaetze mit Zitationen (in v2.5.2: "DI4, WP2")
 # kleines Raster fuer Proben: je Parameter ein Wert, ein Startwert
 RASTER_KLEIN = {"alpha": [2], "min_cluster": [15], "min_topic": SENSITIVITY_MIN_TOPIC_SIZE_GRID[1:2], "n_neighbors": [10],
-                "min_samples": [5], "seeds": [0]}
+                "min_samples": [5], "seeds": [0], "wiederkehr": config.WIEDERKEHR_STARTWERTE[:2]}
 STARTWERT_LAUF = 42                    # Startwert von UMAP in Schritt 1
 
 
@@ -478,6 +479,58 @@ def random_seed_stability(embeddings_sbert: np.ndarray,
 
 
 
+def wiederkehr(rechner, seeds, melde=print) -> tuple:
+    """Wie oft entsteht jedes Topic des Laufs mit anderen Startwerten von UMAP wieder, und mit welcher staerksten
+    Konfiguration? Je Startwert neue Einheiten mit den Einstellungen des Laufs und alle Indikatoren neu (rechner.neu).
+    Wieder entstanden ist ein Topic, wenn ein neues Topic mit ihm eine Ueberlappung (Jaccard) ab
+    config.SENSITIVITAET_JACCARD_MIN hat; ueber 0,5 ist das hoechstens eines.
+
+    Rueckgabe: Tabelle je Topic und Tabelle je Startwert.
+      n_recovered            Zahl der Startwerte, mit denen das Topic wieder entsteht
+      n_same_configuration   davon mit derselben staerksten Konfiguration wie im Lauf
+      n_m_ws ... n_m_latent  davon mit dieser staerksten Konfiguration
+      share_m_ws ...         je Startwert: Anteil der neuen Topics mit dieser staerksten Konfiguration"""
+    import hdbscan
+    from config import UMAP_N_NEIGHBORS, HDBSCAN_CLUSTER_METHOD
+
+    a, basis, seeds = np.asarray(rechner.labels), rechner.basis(), list(seeds)
+    ta = np.unique(a[a >= 0])
+    if ta.tolist() != list(basis.index):
+        raise SystemExit("wiederkehr: Zuordnung und Zugehoerigkeiten nennen verschiedene Topics")
+    na = np.array([(a == t).sum() for t in ta], float)
+    art = basis[MEMBERSHIP_COLS].idxmax(axis=1).to_numpy()
+    J = np.zeros((len(ta), len(seeds)))
+    neu = np.full((len(ta), len(seeds)), "", dtype=object)
+    laeufe = []
+    for k, seed in enumerate(seeds):
+        red = umap_reduktion(rechner.emb, UMAP_N_NEIGHBORS, seed)
+        b = hdbscan.HDBSCAN(min_cluster_size=HDBSCAN_MIN_CLUSTER_SIZE, min_samples=HDBSCAN_MIN_SAMPLES,
+                            cluster_selection_method=HDBSCAN_CLUSTER_METHOD).fit_predict(red)
+        z = {"seed": seed, "n_topics": len(set(b[b >= 0])), "n_noise": int((b == -1).sum()), "ari": float(adjusted_rand_score(a, b)),
+             **{n: w for n, w in wiederfinden(a, b, False).items() if n != "control"}}
+        if (b >= 0).any():
+            memb, tb, beide = rechner.neu(b, red), np.unique(b[b >= 0]), (a >= 0) & (b >= 0)
+            neu_art = memb[MEMBERSHIP_COLS].idxmax(axis=1).reindex(tb).to_numpy()
+            schnitt = np.zeros((len(ta), len(tb)))
+            np.add.at(schnitt, (np.searchsorted(ta, a[beide]), np.searchsorted(tb, b[beide])), 1)
+            nb = np.array([(b == t).sum() for t in tb], float)
+            j = schnitt / (na[:, None] + nb[None, :] - schnitt)
+            J[:, k] = j.max(axis=1)
+            da = J[:, k] >= config.SENSITIVITAET_JACCARD_MIN
+            neu[da, k] = neu_art[j.argmax(axis=1)[da]]
+            z["share_recovered_same_configuration"] = float((neu[da, k] == art[da]).mean()) if da.any() else np.nan
+            z.update({f"share_{c}": float((neu_art == c).mean()) for c in MEMBERSHIP_COLS})
+            z["share_margin_below_0_10"] = float((memb["margin"] < 0.10).mean())
+        laeufe.append(z)
+        melde(f"  Startwert {seed}: {z['n_topics']} Topics, {100 * z['share_topics_recovered']:.0f} Prozent der Topics wieder entstanden")
+    da = J >= config.SENSITIVITAET_JACCARD_MIN
+    je = pd.DataFrame({"topic": ta, "configuration": art, "margin": basis["margin"].to_numpy(), "n_publications": na.astype(int),
+                       "n_runs": len(seeds), "n_recovered": da.sum(axis=1), "n_same_configuration": (da & (neu == art[:, None])).sum(axis=1),
+                       "median_jaccard": np.median(J, axis=1), "min_jaccard": J.min(axis=1),
+                       **{f"n_{c}": (neu == c).sum(axis=1) for c in MEMBERSHIP_COLS}})
+    return je, pd.DataFrame(laeufe)
+
+
 def indexing_latency_variant(
         df: pd.DataFrame,
         labels: np.ndarray,
@@ -672,6 +725,12 @@ def write_report(output_dir: Path, results: dict, rechner=None):
          "Spearman-ρ zwischen dem Indikator mit dem Standardfeld und dem mit dem alternativen Feld.\n"),
         ("seeds", "## Startwerte von UMAP\n",
          "UMAP und HDBSCAN mit anderen Startwerten; ARI und V-Maß der Zuordnung der Dokumente gegen den Lauf.\n"),
+        ("recurrence", "## Wiederkehr der Topics\n",
+         "UMAP und HDBSCAN mit weiteren Startwerten, je Startwert alle Indikatoren neu. share_recovered_same_configuration: wieder "
+         "entstandene Topics mit derselben stärksten Konfiguration; share_m_ws bis share_m_latent: Anteile der Konfigurationen an "
+         "den neuen Topics. Übrige Spalten wie bei den Startwerten (Überlappung ab "
+         f"{config.SENSITIVITAET_JACCARD_MIN}). Je Topic steht in sensitivity_topic_recurrence.csv, wie oft es wieder entsteht und "
+         "mit welcher Konfiguration.\n"),
         ("latency", "## Indexierungslatenz\n",
          "Anteil der Dokumente der letzten zwölf Monate; betroffen sind die Indikatoren mit Zitationen.\n"),
         ("latency_indicators", "### Zitationsindikatoren ohne das laufende Jahr\n",
@@ -688,7 +747,7 @@ def write_report(output_dir: Path, results: dict, rechner=None):
               f"share_topics_recovered: Topics mit einer Überlappung (Jaccard) ab {config.SENSITIVITAET_JACCARD_MIN}.\n")
     for key, kopf, erklaerung in teile:
         if key in results:
-            md += [kopf, erklaerung] + ([wieder] if "ari_assigned" in results[key].columns else [])
+            md += [kopf, erklaerung] + ([wieder] if "control" in results[key].columns else [])
             md.append(_tabelle(results[key]) + "\n")
 
     report_path = output_dir / "sensitivity_report.md"
@@ -698,19 +757,20 @@ def write_report(output_dir: Path, results: dict, rechner=None):
 
 def analysen(rechner, output_dir, nur=None, raster=None, melde=print) -> dict:
     """Die Analysen einer Phase mit einem Rechner (Datenweg und Neuberechnung der Indikatoren, etwa
-    phasenschalter/rechner18.py). nur: Auswahl aus ANALYSEN; raster: None oder "voll" fuer die Raster aus config,
-    "klein" fuer eine Probe mit einem Wert je Parameter."""
+    phasenschalter/rechner18.py). nur: Auswahl aus ANALYSEN und ANALYSEN_AUF_WUNSCH, ohne Angabe alle aus ANALYSEN;
+    raster: None oder "voll" fuer die Raster aus config, "klein" fuer eine Probe mit einem Wert je Parameter."""
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
-    unbekannt = [n for n in (nur or []) if n not in ANALYSEN]
+    unbekannt = [n for n in (nur or []) if n not in ANALYSEN + ANALYSEN_AUF_WUNSCH]
     if unbekannt:
-        raise SystemExit("Unbekannte Analyse: " + ", ".join(unbekannt) + " (moeglich: " + ", ".join(ANALYSEN) + ")")
+        raise SystemExit("Unbekannte Analyse: " + ", ".join(unbekannt) + " (moeglich: " + ", ".join(ANALYSEN)
+                         + "; nur auf Wunsch: " + ", ".join(ANALYSEN_AUF_WUNSCH) + ")")
     if raster not in (None, "voll", "klein"):
         raise SystemExit("raster ist voll oder klein")
     g = RASTER_KLEIN if raster == "klein" else {
         "alpha": SENSITIVITY_ALPHA_GRID, "min_cluster": SENSITIVITY_MIN_CLUSTER_GRID,
         "min_topic": SENSITIVITY_MIN_TOPIC_SIZE_GRID, "n_neighbors": SENSITIVITY_N_NEIGHBORS_GRID,
-        "min_samples": SENSITIVITY_MIN_SAMPLES_GRID, "seeds": SENSITIVITY_SEEDS}
+        "min_samples": SENSITIVITY_MIN_SAMPLES_GRID, "seeds": SENSITIVITY_SEEDS, "wiederkehr": config.WIEDERKEHR_STARTWERTE}
 
     def will(n):
         return nur is None or n in nur
@@ -735,6 +795,11 @@ def analysen(rechner, output_dir, nur=None, raster=None, melde=print) -> dict:
         melde("Startwerte von UMAP ...")
         results["seeds"] = random_seed_stability(rechner.emb, rechner.labels, seeds=g["seeds"], reduktionen=reduktionen)
         results["seeds"].to_csv(output_dir / "sensitivity_seeds.csv", index=False)
+    if nur is not None and "wiederkehr" in nur:
+        melde("Wiederkehr der Topics (alle Indikatoren je Startwert neu) ...")
+        je_topic, results["recurrence"] = wiederkehr(rechner, g["wiederkehr"], melde)
+        je_topic.to_csv(output_dir / "sensitivity_topic_recurrence.csv", index=False)
+        results["recurrence"].to_csv(output_dir / "sensitivity_topic_recurrence_runs.csv", index=False)
     if will("latenz"):
         melde("Indexierungslatenz ...")
         results["latency"] = indexing_latency_variant(rechner.df, rechner.labels,

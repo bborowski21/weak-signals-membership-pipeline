@@ -181,6 +181,8 @@ SENSITIVITAET_WIEDERFINDEN = False  # True: Tabellen zur Einheitenbildung und zu
                                     # einem Topic geben, deren Anteil und den Anteil wiedergefundener Topics
 SENSITIVITAET_JACCARD_MIN = 0.75    # ab dieser Ueberlappung (Jaccard) gilt ein Topic als wiedergefunden; wie die Voreinstellung
                                     # recover von clusterboot (R-Paket fpc), dort auf Bootstrap-Stichproben bezogen
+WIEDERKEHR_STARTWERTE = list(range(101, 121))   # Startwerte von UMAP fuer die Analyse wiederkehr (step05_sensitivity), die nur
+                                                # auf Wunsch laeuft; andere als die der Tabelle zu den Startwerten
 
 SENSITIVITY_ABLATION_SET = "ALL"
 

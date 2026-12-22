@@ -23,6 +23,8 @@ geprueft wird die Logik der Analysen, nicht die Verfahren selbst.
       am Ende, die bisherigen Werte unveraendert; Erklaerung im Bericht.
   S15 Neue Rechenregeln: Zitationsindikatoren ohne das laufende Jahr einzeln und zusammen ersetzt, Tabelle je Topic, Wechsel
       der staerksten Konfiguration; endet die Phase vor dem laufenden Jahr, bleibt es bei der Zaehlung.
+  S16 Wiederkehr der Topics: laeuft nur auf Wunsch; Zahlen je Topic und je Startwert wie eine zweite, unabhaengige Rechnung;
+      gleiche Zuordnung mit gleichen Zugehoerigkeiten ergibt lauter Treffer; ein Startwert ohne Topics zaehlt als keiner.
 
 Aufruf (im Pipelineordner, braucht numpy, pandas, scipy, scikit-learn):  python3 -I -B test_sensitivitaet.py
 """
@@ -292,6 +294,70 @@ def teil_neue_regeln(tmp, config, s5):
        "S15 nach den Regeln des berichteten Laufs: keine Zusatzrechnung, Ausgabe wie bisher")
 
 
+def teil_wiederkehr(tmp, config, s5):
+    """S16: Wiederkehr der Topics."""
+    alt = config.WIEDERKEHR_STARTWERTE
+    ok(len(set(alt)) == 20 and not set(alt) & set(config.SENSITIVITY_SEEDS), "S16 zwanzig eigene Startwerte, keiner aus der Tabelle der Startwerte")
+    r = Rechner(seed=11, n=1500, k=12)
+    n0 = len(UMAP_AUFRUFE)
+    res = still(s5.analysen, r, tmp / "wiederkehr", nur=["wiederkehr"], melde=lambda *_: None)
+    ok({p.name for p in (tmp / "wiederkehr").iterdir()} == {"sensitivity_topic_recurrence.csv", "sensitivity_topic_recurrence_runs.csv", "sensitivity_report.md"}
+       and list(res) == ["recurrence"] and r.aufrufe["neu"] == 20
+       and [u["random_state"] for u in UMAP_AUFRUFE[n0:]] == alt and {u["n_neighbors"] for u in UMAP_AUFRUFE[n0:]} == {config.UMAP_N_NEIGHBORS},
+       "S16 auf Wunsch: zwei Tabellen und Bericht, je Startwert ein UMAP-Lauf mit den Einstellungen des Laufs und alle Indikatoren neu")
+    je, lf = (pd.read_csv(tmp / "wiederkehr" / f) for f in ("sensitivity_topic_recurrence.csv", "sensitivity_topic_recurrence_runs.csv"))
+    # zweite Rechnung mit Mengen statt Matrizen
+    q, a, art0 = Rechner(seed=11, n=1500, k=12), r.labels, r.basis()[KONFIG].idxmax(axis=1)
+    treffer, gleich, best, formen = {t: 0 for t in art0.index}, {t: 0 for t in art0.index}, {t: [] for t in art0.index}, []
+    for s in alt:
+        red = still(s5.umap_reduktion, q.emb, config.UMAP_N_NEIGHBORS, s)
+        b = _Hdbscan(config.HDBSCAN_MIN_CLUSTER_SIZE, config.HDBSCAN_MIN_SAMPLES, "eom").fit_predict(red)
+        art = q.neu(b, red)[KONFIG].idxmax(axis=1)
+        formen.append([float((art == c).mean()) for c in KONFIG])
+        M = {u: set(np.where(b == u)[0]) for u in set(b[b >= 0].tolist())}
+        for t in art0.index:
+            A = set(np.where(a == t)[0])
+            j, u = max((len(A & B) / len(A | B), u) for u, B in M.items())
+            best[t].append(j)
+            if j >= config.SENSITIVITAET_JACCARD_MIN:
+                treffer[t] += 1
+                gleich[t] += art[u] == art0[t]
+    je = je.set_index("topic")
+    ok(je["n_recovered"].to_dict() == treffer and je["n_same_configuration"].to_dict() == gleich and (je["n_runs"] == 20).all()
+       and np.allclose(je["median_jaccard"], [np.median(best[t]) for t in je.index]) and np.allclose(je["min_jaccard"], [min(best[t]) for t in je.index])
+       and (je[[f"n_{c}" for c in KONFIG]].sum(axis=1) == je["n_recovered"]).all() and je["configuration"].to_dict() == art0.to_dict()
+       and 0 < sum(treffer.values()) < 20 * len(treffer), f"S16 je Topic wie die zweite Rechnung ({sum(treffer.values())} Treffer, {sum(gleich.values())} mit gleicher Konfiguration)")
+    ok(np.allclose(lf[[f"share_{c}" for c in KONFIG]], formen) and np.allclose(lf["share_topics_recovered"] * len(treffer), (np.array([best[t] for t in je.index]) >= config.SENSITIVITAET_JACCARD_MIN).sum(axis=0))
+       and "control" not in lf and lf["seed"].tolist() == alt, "S16 je Startwert: Anteile der Konfigurationen und der wieder entstandenen Topics stimmen")
+
+    class Gleich(Rechner):                                    # jede Clusterung gibt den Lauf wieder
+        def neu(self, labels, reduziert):
+            self.aufrufe["neu"] += 1
+            return self.basis()
+    r, echt = Gleich(seed=11), sys.modules["hdbscan"].HDBSCAN
+    zaehler = []
+
+    class Fest:
+        def __init__(self, **k): pass
+
+        def fit_predict(self, R):
+            zaehler.append(1)
+            return np.full(len(R), -1) if len(zaehler) == 3 else r.labels.copy()
+    sys.modules["hdbscan"].HDBSCAN = Fest
+    try:
+        je, lf = still(s5.wiederkehr, r, [1, 2, 3, 4], lambda *_: None)
+    finally:
+        sys.modules["hdbscan"].HDBSCAN = echt
+    ok((je["n_recovered"] == 3).all() and (je["n_same_configuration"] == 3).all() and (je["min_jaccard"] == 0).all() and (je["median_jaccard"] == 1).all()
+       and lf["n_topics"].tolist() == [10, 10, 0, 10] and lf["share_topics_recovered"].tolist() == [1, 1, 0, 1] and r.aufrufe["neu"] == 3
+       and np.isnan(lf.loc[2, "share_m_ws"]) and lf.loc[0, "share_recovered_same_configuration"] == 1,
+       "S16 gleiche Zuordnung: drei von drei; der Startwert ohne Topics zaehlt als nicht wieder entstanden und ruft rechner.neu() nicht")
+    r = Rechner()
+    still(s5.analysen, r, tmp / "wk_klein", nur=["wiederkehr"], raster="klein", melde=lambda *_: None)
+    text = (tmp / "wk_klein" / "sensitivity_report.md").read_text(encoding="utf-8")
+    ok(r.aufrufe["neu"] == 2 and "## Wiederkehr der Topics" in text and "\u2014" not in text and "Zeilen mit control" not in text, "S16 kleines Raster: zwei Startwerte; Bericht mit eigenem Abschnitt")
+
+
 def main():
     platzhalter_einsetzen()
     import config
@@ -458,6 +524,7 @@ def main():
            + (f" (es fehlen {', '.join(sorted(SCHNITTSTELLE - namen))})" if not SCHNITTSTELLE <= namen else ""))
 
         teil_neue_regeln(tmp, config, s5)
+        teil_wiederkehr(tmp, config, s5)
 
     fehler = [t for b_, t in ERGEBNIS if not b_]
     print(f"T1 Sensitivitaet: {len(ERGEBNIS)} Pruefungen, {len(fehler)} Fehler")
