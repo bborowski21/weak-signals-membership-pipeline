@@ -50,7 +50,7 @@ def margin_class(m):
 
 
 def keywords(d: Path, n: int = 3) -> dict:
-    kw = pd.read_csv(d / "topic_keywords.csv")
+    kw = indikatoren.begriffe(d)
     return {t: ", ".join(g.sort_values("score", ascending=False)["keyword"].head(n)) for t, g in kw.groupby("topic")}
 
 

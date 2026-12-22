@@ -18,6 +18,8 @@ from pathlib import Path
 
 import pandas as pd
 
+import indikatoren
+
 # Reihenfolge wie beim Bau von Tabelle S3 für das Manuskript; sie zählt nur bei exakt gleichen Memberships.
 MEMB = ["m_ws", "m_ec", "m_trend", "m_latent"]
 NAME = {"m_ws": "Weak Signal", "m_ec": "Emergent", "m_trend": "Trend", "m_latent": "Complement"}   # 12.10.: Emergent statt Emerging Concept; 7.12.: Complement statt Latent
@@ -40,7 +42,7 @@ Topic & Phase & Leading terms & Dominant configuration \\
 
 
 def zeilen_der_phase(d: Path, ph: int) -> list:
-    kw = pd.read_csv(d / "topic_keywords.csv")
+    kw = indikatoren.begriffe(d)
     mem = pd.read_csv(d / "signal_memberships.csv", index_col=0)
     dominant = mem[MEMB].idxmax(axis=1)
     terme = {int(t): [str(w) for w in g.sort_values("score", ascending=False, kind="stable").keyword.head(3)]

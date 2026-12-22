@@ -10,6 +10,8 @@ import pandas as pd
 from scipy.sparse import csr_matrix
 from sklearn.metrics.pairwise import cosine_similarity
 
+import config
+
 
 BASE_DIR = Path(__file__).resolve().parent
 
@@ -24,10 +26,13 @@ DEFAULT_THRESHOLD = 0.25
 
 
 def load_topic_keywords(out_dir: Path, topk: int) -> pd.DataFrame:
+    """Begriffe je Topic. Nach den neuen Rechenregeln (config.BEGRIFFE_WOERTLICH) bleiben die Woerter "null" und "nan"
+    Begriffe; sonst liest pandas sie wie im berichteten Lauf als fehlend, und sie fallen aus dem Abgleich."""
     path = out_dir / "topic_keywords.csv"
     if not path.exists():
         raise FileNotFoundError(f"topic_keywords.csv fehlt in {out_dir}")
-    df = pd.read_csv(path)
+    woertlich = {"dtype": {"keyword": str}, "keep_default_na": False} if getattr(config, "BEGRIFFE_WOERTLICH", False) else {}
+    df = pd.read_csv(path, **woertlich)
     if not {"topic", "keyword", "score"}.issubset(df.columns):
         raise ValueError(
             f"topic_keywords.csv muss Spalten topic, keyword, score haben. "

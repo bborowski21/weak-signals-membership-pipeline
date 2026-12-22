@@ -11,6 +11,7 @@ from sklearn.feature_extraction.text import TfidfVectorizer
 import umap
 import hdbscan
 
+import config as _config
 from config import (
     DATA_PATH, OUTPUT_DIR,
     PHASE_YEAR_MIN, PHASE_YEAR_MAX,
@@ -128,10 +129,13 @@ def compute_topic_keywords(
 
     topic_tfidf = vectorizer.transform(topic_texts)
 
+    # Gleiche Gewichte: nach den neuen Rechenregeln entscheidet der Begriff (vocab ist alphabetisch geordnet), im
+    # berichteten Lauf das Sortierverfahren.
+    alphabetisch = getattr(_config, "BEGRIFFE_GLEICHSTAND", None) == "alphabetisch"
     topic_keywords = {}
     for i, tid in enumerate(topics):
         row = topic_tfidf[i].toarray().flatten()
-        top_idx = row.argsort()[-top_n:][::-1]
+        top_idx = np.argsort(-row, kind="stable")[:top_n] if alphabetisch else row.argsort()[-top_n:][::-1]
         topic_keywords[tid] = [(vocab[j], float(row[j])) for j in top_idx if row[j] > 0]
 
     return topic_keywords, vectorizer

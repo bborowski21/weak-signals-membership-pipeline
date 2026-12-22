@@ -14,6 +14,7 @@ from config import (
     OUTPUT_DIR, SIGNAL_COLORS, SIGNAL_NAMES, DIM_COLORS, DIM_NAMES,
     DIM_SHORT_CODES, DIM_SHORT_LIST, FIG_DPI,
 )
+import indikatoren
 
 
 DIM_LABELS_RADAR = DIM_SHORT_LIST
@@ -430,7 +431,7 @@ def run():
         if col not in classified.columns:
             classified[col] = dim_scores[col]
 
-    kw_df = pd.read_csv(OUTPUT_DIR / "topic_keywords.csv")
+    kw_df = indikatoren.begriffe(OUTPUT_DIR)
     topic_keywords = {}
     for tid in classified.index:
         kws = kw_df[kw_df["topic"] == tid].head(5)

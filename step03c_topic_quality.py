@@ -12,6 +12,10 @@ bereits trainierten BERTopic-Lösungen.
   Original-Default top-25 ab, was im Methodenabschnitt benannt wird).
 - Outlier-Topic (HDBSCAN-Label = -1) wird konsequent ausgeschlossen.
 - Tokenisierung identisch zu step01_topic_modeling.py.
+- Begriffe je Topic: im berichteten Lauf ohne Liste von Stoppwörtern. Nach den neuen
+  Rechenregeln (config.TOPIC_GUETE_STOPPWOERTER = "english") ohne die Füllwörter, die
+  auch Schritt 1 weglässt; in Phasen mit wenigen Topics rücken sie sonst nach vorn
+  (Prüfbericht vom 21.12.2026, Nr. 6). Gleiche Gewichte ordnet dann der Begriff.
 
 Ausgabe je Phase:
   output_phase{1,2}/topic_quality_summary.json
@@ -30,6 +34,8 @@ import pandas as pd
 from gensim.corpora.dictionary import Dictionary
 from gensim.models import CoherenceModel
 from sklearn.feature_extraction.text import CountVectorizer
+
+import config
 
 ROOT = Path(__file__).resolve().parent
 
@@ -85,9 +91,11 @@ def extract_topic_words_ctfidf(documents, labels, top_n):
     c-TF: Klassen-relativ-Frequenz (Term-Anteil innerhalb des Topics)
     c-IDF: log(1 + A / f_t), mit A = mittl. Klassen-Frequenz, f_t = Term-Klassenfreq.
     """
+    stoppwoerter = getattr(config, "TOPIC_GUETE_STOPPWOERTER", None)
     vectorizer = CountVectorizer(
         token_pattern=r"(?u)\b[a-z][a-z0-9\-]+\b",
         min_df=2,
+        stop_words=stoppwoerter,
     )
     X = vectorizer.fit_transform(documents)
     vocab = vectorizer.get_feature_names_out()
@@ -113,7 +121,7 @@ def extract_topic_words_ctfidf(documents, labels, top_n):
 
     topic_terms = {}
     for idx, t in enumerate(unique_labels):
-        top_indices = np.argsort(-ctfidf[idx])[:top_n]
+        top_indices = np.argsort(-ctfidf[idx], kind="stable" if stoppwoerter else None)[:top_n]
         topic_terms[t] = [vocab[i] for i in top_indices]
     return topic_terms
 
