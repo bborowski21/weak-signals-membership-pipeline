@@ -17,6 +17,8 @@ from pathlib import Path
 from sklearn.metrics import adjusted_rand_score, v_measure_score
 from scipy.stats import spearmanr
 
+import config
+
 try:
     from config import (
         OUTPUT_DIR,
@@ -63,8 +65,9 @@ MEMBERSHIP_COLS = ["m_ws", "m_trend", "m_ec", "m_latent"]
 ANALYSEN = ("alpha", "einheiten", "felder", "startwerte", "latenz", "rechtsrand")
 LATENZ_BETROFFEN = "DI4, IP2"          # Plaetze mit Zitationen (in v2.5.2: "DI4, WP2")
 # kleines Raster fuer Proben: je Parameter ein Wert, ein Startwert
-RASTER_KLEIN = {"alpha": [2], "min_cluster": [15], "min_topic": [10], "n_neighbors": [10], "min_samples": [5],
-                "seeds": [0]}
+RASTER_KLEIN = {"alpha": [2], "min_cluster": [15], "min_topic": SENSITIVITY_MIN_TOPIC_SIZE_GRID[1:2], "n_neighbors": [10],
+                "min_samples": [5], "seeds": [0]}
+STARTWERT_LAUF = 42                    # Startwert von UMAP in Schritt 1
 
 
 def _spearman_per_membership(base_memb: pd.DataFrame,
@@ -279,6 +282,34 @@ def _match_topics_by_overlap(baseline_labels: np.ndarray,
     return mapping
 
 
+def wiederfinden(baseline_labels: np.ndarray, new_labels: np.ndarray, kontrolle: bool) -> dict:
+    """Wie gut gibt eine neue Zuordnung die Topics des Laufs wieder? Nur nach den neuen Rechenregeln
+    (config.SENSITIVITAET_WIEDERFINDEN).
+      control                 yes: die Einstellung des Laufs selbst, keine Variante
+      share_assigned_both     Publikationen mit Topic in beiden Zuordnungen, Anteil an denen mit Topic im Lauf
+      ari_assigned            ARI nur ueber diese Publikationen; das Rauschen zaehlt nicht mit
+      n_topics_unmatched      Topics des Laufs, denen kein neues Topic zugeordnet ist (_match_topics_by_overlap)
+      share_topics_recovered  Topics des Laufs, die mit einem neuen Topic eine Ueberlappung (Jaccard) ab
+                              config.SENSITIVITAET_JACCARD_MIN haben, Anteil an allen
+      median_jaccard          Median der besten Ueberlappung je Topic des Laufs"""
+    a, b = np.asarray(baseline_labels), np.asarray(new_labels)
+    ta, tb, beide = np.unique(a[a >= 0]), np.unique(b[b >= 0]), (a >= 0) & (b >= 0)
+    beste = np.zeros(len(ta))
+    if len(tb):
+        schnitt = np.zeros((len(ta), len(tb)))
+        np.add.at(schnitt, (np.searchsorted(ta, a[beide]), np.searchsorted(tb, b[beide])), 1)
+        na = np.array([(a == t).sum() for t in ta], float)[:, None]
+        nb = np.array([(b == t).sum() for t in tb], float)[None, :]
+        beste = (schnitt / (na + nb - schnitt)).max(axis=1)
+    ohne = set(ta.tolist()) - {int(t) for t in _match_topics_by_overlap(a, b).values()}
+    return {"control": "yes" if kontrolle else "no",
+            "share_assigned_both": float(beide.sum() / max((a >= 0).sum(), 1)),
+            "ari_assigned": float(adjusted_rand_score(a[beide], b[beide])) if beide.sum() >= 2 else np.nan,
+            "n_topics_unmatched": len(ohne),
+            "share_topics_recovered": float((beste >= config.SENSITIVITAET_JACCARD_MIN).mean()) if len(ta) else np.nan,
+            "median_jaccard": float(np.median(beste)) if len(ta) else np.nan}
+
+
 def _spearman_membership_aligned(baseline_memberships: pd.DataFrame,
                                    new_memberships: pd.DataFrame,
                                    mapping: dict) -> dict:
@@ -368,11 +399,17 @@ def bertopic_hyperparameter_sensitivity(
             new_memb = pd.DataFrame(columns=MEMBERSHIP_COLS)
         rhos = _spearman_membership_aligned(
             baseline_memberships, new_memb, mapping)
+        mehr = {}
+        if config.SENSITIVITAET_WIEDERFINDEN:
+            kontrolle = {"hdbscan_min_cluster_size": value == HDBSCAN_MIN_CLUSTER_SIZE,
+                         "bertopic_min_topic_size": value <= HDBSCAN_MIN_CLUSTER_SIZE,
+                         "umap_n_neighbors": value == UMAP_N_NEIGHBORS, "hdbscan_min_samples": value == HDBSCAN_MIN_SAMPLES}
+            mehr = wiederfinden(baseline_labels, new_labels, kontrolle[param_name])
         return {
             "param": param_name, "value": value,
             "n_topics": len(set(new_labels[new_labels >= 0])),
             "n_noise": int((new_labels == -1).sum()),
-            **rhos,
+            **rhos, **mehr,
         }
 
     for mcs in min_cluster_grid:
@@ -434,7 +471,9 @@ def random_seed_stability(embeddings_sbert: np.ndarray,
         vmea = v_measure_score(baseline_labels, new_labels)
         records.append({"seed": seed, "ari": ari, "v_measure": vmea,
                         "n_topics": len(set(new_labels[new_labels >= 0])),
-                        "n_noise": int((new_labels == -1).sum())})
+                        "n_noise": int((new_labels == -1).sum()),
+                        **(wiederfinden(baseline_labels, new_labels, seed == STARTWERT_LAUF)
+                           if config.SENSITIVITAET_WIEDERFINDEN else {})})
     return pd.DataFrame(records)
 
 
@@ -467,6 +506,40 @@ def indexing_latency_variant(
         "note": ("Master-Batch: Re-Run dieser zwei Indikatoren unter "
                  "Maske (Year <= cutoff_boundary); Spearman-Vergleich."),
     }])
+
+
+def zitationen_ohne_laufendes_jahr(rechner, output_dir: Path, jahr: int):
+    """Nur nach den neuen Rechenregeln (config.ZITATIONEN_OHNE_LAUFENDES_JAHR): die Plaetze mit Zitationen ohne die
+    Publikationen des laufenden Jahres, einzeln und zusammen ersetzt. Je Zeile Rangkorrelation des Platzes, der
+    Zugehoerigkeiten und Zahl der Topics, deren staerkste Konfiguration wechselt. Dazu sensitivity_latency_topics.csv mit den
+    Werten je Topic. Rueckgabe None, wenn die Phase vor dem laufenden Jahr endet."""
+    erg = rechner.ohne_laufendes_jahr(jahr)
+    if erg is None:
+        return None
+    ind, basis, neu = rechner.indikatoren(), rechner.basis(), erg["indikatoren"]
+    vorher = basis[MEMBERSHIP_COLS].idxmax(axis=1)
+    je_topic, zeilen = pd.DataFrame(index=ind.index), []
+    for auswahl in [[p] for p in erg["plaetze"]] + ([erg["plaetze"]] if len(erg["plaetze"]) > 1 else []):
+        x = ind.copy()
+        x[auswahl] = neu[auswahl]
+        memb = rechner.zugehoerigkeiten(x)
+        nachher = memb[MEMBERSHIP_COLS].idxmax(axis=1).reindex(vorher.index)
+        eigen = np.nan
+        if len(auswahl) == 1:
+            p = auswahl[0]
+            je_topic[p], je_topic[f"{p}_without"] = ind[p], neu[p]
+            if len(ind) >= 3:
+                eigen = float(spearmanr(ind[p], neu[p])[0])
+        zeilen.append({"indicators": ", ".join(auswahl), "excluded_year": int(jahr), "n_publications": erg["publikationen"],
+                       "n_excluded": erg["ohne"], "n_replaced_by_median": int(sum(erg["ersetzt"][p] for p in auswahl)),
+                       "rho_indicator": eigen, **_spearman_per_membership(basis, memb), **_margin_shift(basis, memb),
+                       "n_configuration_changed": int((nachher != vorher).sum()),
+                       "share_configuration_changed": float((nachher != vorher).mean())})
+    je_topic["argmax_baseline"], je_topic["argmax_without"] = vorher, nachher       # alle Plaetze zusammen ersetzt
+    je_topic["changed"] = nachher != vorher
+    je_topic["margin"], je_topic["margin_without"] = basis["margin"], memb["margin"]
+    je_topic.rename_axis("topic").to_csv(Path(output_dir) / "sensitivity_latency_topics.csv")
+    return pd.DataFrame(zeilen)
 
 
 
@@ -601,14 +674,22 @@ def write_report(output_dir: Path, results: dict, rechner=None):
          "UMAP und HDBSCAN mit anderen Startwerten; ARI und V-Maß der Zuordnung der Dokumente gegen den Lauf.\n"),
         ("latency", "## Indexierungslatenz\n",
          "Anteil der Dokumente der letzten zwölf Monate; betroffen sind die Indikatoren mit Zitationen.\n"),
+        ("latency_indicators", "### Zitationsindikatoren ohne das laufende Jahr\n",
+         "DI4 und IP2 ohne die Publikationen des laufenden Jahres, einzeln und zusammen ersetzt: Spearman-ρ des Indikators "
+         "und der Zugehörigkeiten, dazu die Zahl der Topics, deren stärkste Konfiguration wechselt.\n"),
         ("growth_rightedge", "## Wachstum am rechten Rand\n",
          "Wachstumsrate (CAGR) gegen OLS-Steigung und Median zweier Hälften, mit und ohne letztes Jahr. Regel: "
          "ρ(OLS, Hälften) über 0,9 heißt CAGR beibehalten. argmax_stable_pct misst die Wirkung auf die stärkste "
          "Konfiguration. Dazu growth_rate_comparison.csv und wp1_membership_stability.csv.\n"),
     ]
+    wieder = ("Zeilen mit control = yes wiederholen die Einstellung des Laufs; sie müssen ihn wiedergeben und zählen nicht als "
+              "Variante. share_assigned_both: Publikationen mit Topic in beiden Zuordnungen, gemessen an denen mit Topic im "
+              "Lauf; ari_assigned: ARI nur über diese Publikationen; n_topics_unmatched: Topics des Laufs ohne Gegenstück; "
+              f"share_topics_recovered: Topics mit einer Überlappung (Jaccard) ab {config.SENSITIVITAET_JACCARD_MIN}.\n")
     for key, kopf, erklaerung in teile:
         if key in results:
-            md += [kopf, erklaerung, _tabelle(results[key]) + "\n"]
+            md += [kopf, erklaerung] + ([wieder] if "ari_assigned" in results[key].columns else [])
+            md.append(_tabelle(results[key]) + "\n")
 
     report_path = output_dir / "sensitivity_report.md"
     report_path.write_text("\n".join(md), encoding="utf-8")
@@ -658,6 +739,15 @@ def analysen(rechner, output_dir, nur=None, raster=None, melde=print) -> dict:
         melde("Indexierungslatenz ...")
         results["latency"] = indexing_latency_variant(rechner.df, rechner.labels,
                                                       betroffen=getattr(rechner, "latenz_betroffen", None))
+        if config.ZITATIONEN_OHNE_LAUFENDES_JAHR:
+            ohne = zitationen_ohne_laufendes_jahr(rechner, output_dir, config.CURRENT_YEAR)
+            results["latency"]["note"] = (
+                f"Zaehlung. Die Phase endet vor dem laufenden Jahr {config.CURRENT_YEAR}, es ist nichts nachzurechnen." if ohne is None
+                else f"Zaehlung. Die Indikatoren ohne Publikationen aus {config.CURRENT_YEAR} stehen in "
+                     "sensitivity_latency_indicators.csv und sensitivity_latency_topics.csv.")
+            if ohne is not None:
+                results["latency_indicators"] = ohne
+                ohne.to_csv(output_dir / "sensitivity_latency_indicators.csv", index=False)
         results["latency"].to_csv(output_dir / "sensitivity_latency.csv", index=False)
     if will("rechtsrand"):
         melde("Wachstum am rechten Rand ...")
