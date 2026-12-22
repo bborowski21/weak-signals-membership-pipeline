@@ -462,11 +462,11 @@ def teil_g11(w, tab):
        f"G11 --sens-lauf: neuer Lauf mit --satzwerte-von, Uebernahme aus dem neuen Lauf ({st['aufrufe'][-1]})"[:300])
     r = fl_lauf("output_t1_g11c", "sensitivitaet", ["--sens-lauf", "R-20991231-s", "--sens-raster", "klein", "--erneut"])
     ok(r.returncode == 0 and len(json.loads((zc / "stub_s18.json").read_text())["aufrufe"]) == 2
-       and "schon erledigt: [prior] 5" in r.stdout, "G11 --sens-lauf: der neue Lauf wird nicht ein zweites Mal aufgerufen")
+       and "schon erledigt: [prior] 5 (R-20991231-s)" in r.stdout, "G11 --sens-lauf: der neue Lauf wird nicht ein zweites Mal aufgerufen")
     # der neue Lauf scheitert
     r = fl_lauf("output_t1_g11d", "sensitivitaet", ["--sens-lauf", "R-20991231-s"], env={"STUB_RC": "3"})
     zd = (w / "output_t1_g11d").resolve()
-    ok(r.returncode == 1 and "GESCHEITERT [prior] 5:" in r.stdout and "die Uebernahme je Phase entfaellt" in r.stdout
+    ok(r.returncode == 1 and "GESCHEITERT [prior] 5 (R-20991231-s):" in r.stdout and "die Uebernahme je Phase entfaellt" in r.stdout
        and "uebernimm_sensitivitaet" not in r.stdout and (zd / "prior" / "output_paar_2_3" / "stub_s5c.json").is_file(),
        "G11 gescheiterter neuer Lauf: keine Uebernahme, das Gewicht im Abgleich laeuft trotzdem, Rueckgabe 1")
     shutil.copy2(HIER / "schritt2_18.py", w / "phasenschalter" / "schritt2_18.py")

@@ -14,6 +14,9 @@ temporaeren Ordner.
   P6  Vergleich mit einer frueheren Lieferung und mit einem Soll: Zaehlungen gesamt und je Jahr.
   P7  Verweigerungen: Laufkennung, Feld, fehlender Ordner, zweite Pruefung mit derselben Kennung, Lieferung im
       Ausgabeordner, Lieferung ohne Basisdatei.
+  P8  Abgeschnittene Listen (Pruefbericht vom 21.12.2026, Nr. 21): Referenzen fehlen ab einem Jahr, eine Datei endet an der
+      Grenze von 1.048.576 Zeilen; beides sperrt. Spalten mit "index" oder "collection" im Namen geben keine unbekannten
+      Werte aus (Nr. 41).
 
 Aufruf (im Pipelineordner):  python3 -I -B phasenschalter/test_eingangspruefung.py [--protokoll D]
 """
@@ -292,6 +295,51 @@ def main():
             ok(r.returncode != 0 and erwartet in (r.stdout + r.stderr), f"P7 verweigert: {name} ({(r.stdout + r.stderr)[-150:]})")
         ok(not any(p.name.startswith("output_") or p.suffix in (".json", ".md") for p in lief.iterdir()),
            "P7 der Lieferordner bleibt ohne neue Dateien")
+        # P8: abgeschnittene Referenzliste, Zeilengrenze, Werte in Spalten mit "index" im Namen
+        sys.path.insert(0, str(HIER))
+        import eingangspruefung as ep
+        import pandas as pd
+        lief8 = tmp / "Lieferung gekappt"
+        u8 = [f"WOS:{k:015d}" for k in range(900)]
+        j8 = [2001 + k % 26 for k in range(900)]                 # 2001 bis 2026, je Jahr 34 oder 35
+        export(lief8, "QC", "k", u8, j8, 5)
+        schreibe(lief8 / "QC_k References.csv", ["UID", "UID_ref"],
+                 [[u, f"WOS:R{k}"] for k, (u, j) in enumerate(zip(u8, j8)) if j <= 2019 or k % 9 == 0])
+        kw = (lief8 / "QC_k_manual KW.csv")
+        schreibe(kw, ["uid", "manualtagList", "indexTerms"], [[u, "x|y", f"geheimbegriff{k % 40}"] for k, u in enumerate(u8)])
+        r = pruefe(v, ["--lieferung", str(lief8), "--feld", "qc", "--lauf", "E-20991231-K"])
+        aus8 = v / "output_eingang_E-20991231-K" / "eingang_qc.json"
+        e8 = json.loads(aus8.read_text(encoding="utf-8")) if aus8.exists() else {}
+        rf = (e8.get("exporte") or [{}])[0].get("referenzen", {})
+        bef = [x for x in e8.get("befunde", []) if x[0] == "sperrt"]
+        ok(r.returncode == 1 and rf.get("jahre_mit_wenig_referenzen") == list(range(2020, 2027)) and len(bef) == 1
+           and "decken die Jahre 2020 bis 2026 kaum ab" in bef[0][1],
+           f"P8 Referenzen ab 2020 fast ohne Eintrag: gesperrt, Jahre genannt ({bef})")
+        je = rf.get("je_jahr_publikationen_und_mit_referenzen", {})
+        # 2004 und 2017 haben im Generator keine Abstracts und fehlen deshalb
+        ok(sorted(je) == [str(y) for y in range(2001, 2027) if y not in (2004, 2017)] and je["2001"][0] == je["2001"][1] and je["2026"][1] < je["2026"][0] / 2,
+           f"P8 Abdeckung je Jahr im Ergebnis (2001: {je.get('2001')}, 2026: {je.get('2026')}, {len(je)} Jahre)")
+        texte = aus8.read_text(encoding="utf-8") + aus8.with_suffix(".md").read_text(encoding="utf-8") + r.stdout
+        ed = (e8.get("exporte") or [{}])[0].get("edition") or {}
+        ok("geheimbegriff" not in texte and ed.get("manual_kw:indexTerms") == {"(andere Werte)": 900, "(verschiedene andere Werte)": 40}
+           and set(ed.get("basis:edition", {})) == {"SCI-EXPANDED", "ESCI", "CPCI-S"},
+           f"P8 Spalte indexTerms: nur Zahlen, keine Begriffe; bekannte Editionen weiter mit Namen ({ed.get('manual_kw:indexTerms')})")
+        ok(ep.zaehle_editionen(pd.Series(["SCI-EXPANDED|CPCI-S", "ssci; ESCI", "Quantum widget", ""]))
+           == {"SCI-EXPANDED": 1, "CPCI-S": 1, "ssci": 1, "ESCI": 1, "(andere Werte)": 2, "(verschiedene andere Werte)": 2},
+           "P8 Listen von Editionen getrennt gezaehlt")
+        ok([ep.nahe_zeilengrenze(n) for n in (1048576, 1048575, 1048219, 1047576, 1047575, 1048577, 2480387)]
+           == [True, True, True, True, False, False, False], "P8 Zeilengrenze: auch die Liste vom Mai (1.048.219 Zeilen) faellt auf")
+        ok(ep.jahre_kurz([2016, 2017, 2018, 2021]) == "2016 bis 2018, 2021" and ep.jahre_kurz([]) == "" and ep.jahre_kurz([1999]) == "1999",
+           "P8 Jahre in Kurzform")
+        je, duenn = ep.referenzen_je_jahr(pd.Series([1980] * 5 + [2000] * 40 + [2001] * 40 + [2002] * 40),
+                                          pd.Series([False] * 5 + [True] * 38 + [False] * 2 + [True] * 25 + [False] * 15 + [True] * 10 + [False] * 30))
+        ok(duenn == [2002] and je["1980"] == [5, 0], "P8 wenige Publikationen und maessige Luecken sperren nicht, ein Anteil unter der Haelfte schon")
+        with open(lief8 / "QC_k References.csv", "w", encoding="utf-8") as f:
+            f.write("UID,UID_ref\n")
+            f.write("".join(f"{u8[k % 900]},R{k}\n" for k in range(1048576 - 357)))
+        r = pruefe(v, ["--lieferung", str(lief8), "--feld", "qc", "--lauf", "E-20991231-G"])
+        ok(r.returncode == 1 and "QC_k References.csv endet nach 1048219 Datensaetzen, knapp an der Grenze von 1048576 Zeilen" in r.stdout
+           and "kaum ab" not in r.stdout, f"P8 Datei an der Zeilengrenze: gesperrt, auch bei voller Abdeckung ({r.stdout[-260:]})")
     fehler = [t for bb, t in ERGEBNIS if not bb]
     text = "\n".join([f"T1 Eingangspruefung: {len(ERGEBNIS)} Pruefungen, {len(fehler)} Fehler"]
                      + [("ok     " if bb else "FEHLER ") + t for bb, t in ERGEBNIS]) + "\n"

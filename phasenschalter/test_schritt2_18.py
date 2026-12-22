@@ -14,7 +14,8 @@ mit schritt2_18.py im Modus rechnung.
       und in den Kandidaten, ein geaendertes Byte im Multiversum.
   S3  Ausgaben in sich stimmig: Zugehoerigkeiten aus dimension_scores.csv bitgleich mit der Grundfassung;
       signal_memberships.csv wie die Spalten in zugehoerigkeiten.csv; Rohwerte in indicators_18.csv wie die Werte in
-      zugehoerigkeiten.csv, wo nichts ersetzt ist; Pruefsummen im Ergebnis; nur die 18 Fassungen in den Zwischendateien.
+      zugehoerigkeiten.csv, wo nichts ersetzt ist; Pruefsummen im Ergebnis; nur die 18 Fassungen in den Zwischendateien;
+      ausgefallene Plaetze mit Grund im Ergebnis und in der Ausgabe; Jahresgrenzen und Rechenregeln im Ergebnis.
   S4  Ablauf: erst Phase 1 (Lauf bleibt offen), dann der Rest (Abschluss im Register mit Ergebnisdatei); erneuter Aufruf
       tut nichts; Zugriffsprotokoll nur mit den Eingaben der Phasen und den uebernommenen Satzwerten; Verweigerungen
       (Feld mit eingefrorenen Ausgaben ohne --ausgabe, Laufkennung in falscher Form, vergebene Kennung).
@@ -371,6 +372,16 @@ def teil_s3(w):
         summen = {n: hashlib.sha256((P / n).read_bytes()).hexdigest()[:16] for n in e["dateien"]}
         ok(summen == e["dateien"] and e["topics"] == len(zz) and len(e["dateien"]) == 6,
            f"S3 Phase {nr}: Pruefsummen und Zahl der Topics im Ergebnis")
+        aus, gueltig = e["ausgefallene_plaetze"], e["gueltige_fassungen"]
+        plaetze = [f[:3] for f in fass]
+        log = (P / "logs" / "rechnen.log").read_text(encoding="utf-8")
+        leer = {p for p in aus if all(z[kz.index("ersetzt_" + p)] == "1" for z in zz)}
+        ok(set(aus) == set(plaetze) - set(gueltig) and leer == {p for p, g in aus.items() if g == "ohne Werte"}
+           and all(g == "ohne Werte" or g.startswith("streut zu wenig") for g in aus.values())
+           and all(f"ACHTUNG Phase {nr}: {p} zaehlt in keiner Zugehoerigkeit mit" in log for p in aus),
+           f"S3 Phase {nr}: ausgefallene Plaetze genannt, mit Grund ({aus})")
+        ok(e["schalter"]["regeln"] == "berichtet" and len(e["schalter"]["jahre_feld"]) == 4,
+           f"S3 Phase {nr}: Ergebnis nennt Rechenregeln und Jahresgrenzen ({e['schalter']['jahre_feld']})")
         kopf = {d: zellen(P / d)[0][1:] for d in ("backtest/referenz.csv", "kandidaten/referenz.csv", "kandidaten/eo4/referenz.csv")}
         ok(len(kopf["backtest/referenz.csv"]) == 7 and len(kopf["kandidaten/referenz.csv"]) == 10
            and kopf["kandidaten/eo4/referenz.csv"] == ["EO4_A1B", "EO4_A2B"],
