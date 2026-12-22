@@ -1,5 +1,21 @@
 
+"""Aufbereitung eines KATI-Exports fuer die Pipeline (prepare_phase): Basisdatei und Zusatzdateien zu einer CSV-Datei.
+
+Ohne streng verhaelt sich prepare_phase wie im berichteten Lauf: Fehlt eine Zusatzdatei, bleibt ihre Spalte leer. Mit streng
+(Liste erlaubter Luecken, gesetzt vom Treiber fuer Felder nach den neuen Rechenregeln; Pruefbericht vom 21.12.2026, Nr. 8,
+40 und 43) gilt ausserdem:
+  - Fehlt eine Zusatzdatei oder trifft sie unter MIN_DECKUNG der Publikationen, bricht die Aufbereitung ab, ausser streng
+    nennt sie (Namen in ZUSATZDATEIEN).
+  - Zitationszahlen werden als Text gelesen: Tausendertrennzeichen entfallen, leere und unlesbare Werte werden gezaehlt; ueber
+    MAX_OHNE_ZITATION der Publikationen bricht die Aufbereitung ab. Sonst zaehlen sie wie bisher als 0.
+  - Die Publikationen stehen nach UID geordnet in der Ausgabe. Die Topics haengen an der Reihenfolge der Dokumente; so gibt
+    ein neuer Export derselben Suche dieselbe Reihenfolge.
+  - Neben der Ausgabe liegt <Ausgabe>_deckung.json mit Zahlen zu Deckung, Zitationen, Proceedings und Buechern in der Basis
+    und Kennungen mit mehreren Jahren.
+"""
+import json
 import os
+import re
 from pathlib import Path
 
 import pandas as pd
@@ -34,6 +50,15 @@ PHASES = [
     },
 ]
 
+# Zusatzdateien eines Exports; dieselben Namen wie in phasenschalter/phasen.py
+ZUSATZDATEIEN = {"journals": "QC_{tag} journals.csv", "auto_kw": "QC_{tag}_auto KW.csv",
+                 "manual_kw": "QC_{tag}_manual KW.csv", "wos_kategorien": "QC_{tag} WoS Categories.csv",
+                 "adressen": "QC_{tag} Adress Org.csv", "laender": "QC_{tag} Countries.csv",
+                 "citation_topics": "QC_{tag} Citation Topics.csv", "autoren": "QC_{tag} Authors ORCID.csv"}
+MIN_DECKUNG = 0.20            # nur mit streng: Mindestanteil der Publikationen, die eine Zusatzdatei nennt
+MAX_OHNE_ZITATION = 0.01      # nur mit streng: Hoechstanteil leerer oder unlesbarer Zitationszahlen
+_TAUSENDER = re.compile("^\\d{1,3}(?:[.,' \u00a0\u2009\u202f\u2019]\\d{3})+$")
+
 PIPELINE_OUTPUT_COLUMNS = [
     "Title",
     "Year",
@@ -62,8 +87,8 @@ PIPELINE_OUTPUT_COLUMNS = [
 
 
 
-def _read_kati_csv(path: Path) -> pd.DataFrame:
-    df = pd.read_csv(path, skipinitialspace=True)
+def _read_kati_csv(path: Path, als_text: tuple = ()) -> pd.DataFrame:
+    df = pd.read_csv(path, skipinitialspace=True, dtype={c: str for c in als_text} or None)
     df.columns = [c.strip() for c in df.columns]
     df = df.loc[:, ~df.columns.str.startswith("Unnamed")]
 
@@ -148,18 +173,50 @@ def pivot_citation_topics(ct_df: pd.DataFrame) -> pd.DataFrame:
 
 
 
-def prepare_phase(phase_dir: Path, tag: str, dst_path: Path, label: str) -> None:
+def lies_zitationen(spalte: pd.Series):
+    """Zitationszahlen aus Text. Tausendertrennzeichen entfallen ("1,234" und "1.234" sind 1234). Rueckgabe: Zahlen, dabei
+    fehlend, was leer oder nicht als ganze Zahl lesbar ist, und wie oft das vorkommt."""
+    t = spalte.fillna("").astype(str).str.strip()
+    tausender = t.str.match(_TAUSENDER)
+    zahl = pd.to_numeric(t.where(~tausender, t.str.replace(r"\D", "", regex=True)), errors="coerce")
+    zahl = zahl.where((zahl >= 0) & (zahl == zahl.round()))
+    leer = t.isin(["", "nan", "None"])
+    return zahl, {"mit_trennzeichen": int(tausender.sum()), "leer": int(leer.sum()),
+                  "unlesbar": int((zahl.isna() & ~leer).sum())}
+
+
+def prepare_phase(phase_dir: Path, tag: str, dst_path: Path, label: str, streng: list = None) -> None:
     print(f"\n=== {label} ===")
     print(f"Quelle: {phase_dir}")
 
+    deckung = {}
+
+    def merke(name, uids):
+        """Anteil der Publikationen, die eine Zusatzdatei nennt (nur mit streng)."""
+        if streng is not None:
+            deckung[name] = round(float(df["UID"].isin(set(uids)).mean()), 4) if len(df) else 0.0
+
+    if streng is not None:
+        fehlend = [n for n, m in ZUSATZDATEIEN.items() if not (phase_dir / m.format(tag=tag)).exists()]
+        zuviel = [ZUSATZDATEIEN[n].format(tag=tag) for n in fehlend if n not in streng]
+        if zuviel:
+            raise SystemExit(f"{label}: Zusatzdateien fehlen: {', '.join(zuviel)}. Ohne sie fielen Indikatoren aus oder "
+                             "wuerden falsch. Soll das Feld ohne sie rechnen, sie in der Phasentabelle unter "
+                             "kati.erlaubte_luecken nennen")
+
     baseline_path = phase_dir / f"QC_{tag}_01.csv"
-    df = _read_kati_csv(baseline_path)
+    df = _read_kati_csv(baseline_path, als_text=("timescited",) if streng is not None else ())
     n_in = len(df)
 
     df = df[df["abstract"].notna() & (df["abstract"] != "")].copy()
     n_after_abstract = len(df)
     print(f"  Baseline: {n_in} → {n_after_abstract} (Abstracts nicht leer)")
 
+    if streng is not None:
+        typen = df["docTypeList"].fillna("").astype(str).str.lower()
+        proceedings = int(typen.str.contains("proceeding|book|chapter").sum())
+        mehrere_jahre = int((df.groupby("UID")["year"].nunique() > 1).sum())
+        print(f"  Baseline: {proceedings} mit Proceedings- oder Buchtyp, {mehrere_jahre} UIDs mit mehreren Jahren")
     df["docTypeList"] = df["docTypeList"].apply(clean_doctype)
 
     df = df.drop_duplicates(subset="UID", keep="first").copy()
@@ -169,6 +226,7 @@ def prepare_phase(phase_dir: Path, tag: str, dst_path: Path, label: str) -> None
     if journals_path.exists():
         jdf = _read_kati_csv(journals_path)
         jdf = jdf[["UID", "journal"]].drop_duplicates(subset="UID")
+        merke("journals", jdf["UID"])
         df = df.merge(jdf, on="UID", how="left")
         n_jour = df["journal"].fillna("").astype(bool).sum()
         print(f"  Journals: {n_jour}/{len(df)} Records gematcht")
@@ -181,6 +239,7 @@ def prepare_phase(phase_dir: Path, tag: str, dst_path: Path, label: str) -> None
         adf = _read_kati_csv(auto_path)
         adf = adf.rename(columns={"uid": "UID"})
         adf = adf[["UID", "autotagList"]].drop_duplicates(subset="UID")
+        merke("auto_kw", adf["UID"])
         df = df.merge(adf, on="UID", how="left")
         df["autotagList"] = df["autotagList"].fillna("").apply(normalize_keyword_list)
         n_auto = df["autotagList"].astype(bool).sum()
@@ -194,6 +253,7 @@ def prepare_phase(phase_dir: Path, tag: str, dst_path: Path, label: str) -> None
         mdf = _read_kati_csv(manual_path)
         mdf = mdf.rename(columns={"uid": "UID"})
         mdf = mdf[["UID", "manualtagList"]].drop_duplicates(subset="UID")
+        merke("manual_kw", mdf["UID"])
         df = df.merge(mdf, on="UID", how="left")
         df["manualtagList"] = df["manualtagList"].fillna("").apply(
             normalize_keyword_list
@@ -210,6 +270,7 @@ def prepare_phase(phase_dir: Path, tag: str, dst_path: Path, label: str) -> None
         wdf = wdf.rename(columns={"uid": "UID"})
         keep = [c for c in ["UID", "topicNameL", "RTW", "CTW"] if c in wdf.columns]
         wdf = wdf[keep].drop_duplicates(subset="UID")
+        merke("wos_kategorien", wdf["UID"])
         df = df.merge(wdf, on="UID", how="left")
         if "topicNameL" in df.columns:
             df["topicNameL"] = df["topicNameL"].fillna("").apply(
@@ -235,6 +296,7 @@ def prepare_phase(phase_dir: Path, tag: str, dst_path: Path, label: str) -> None
         odf = odf.rename(columns={"uid": "UID"})
         keep = [c for c in ["UID", "orgList", "adrList"] if c in odf.columns]
         odf = odf[keep].drop_duplicates(subset="UID")
+        merke("adressen", odf["UID"])
         df = df.merge(odf, on="UID", how="left")
         if "orgList" in df.columns:
             df["orgList"] = df["orgList"].fillna("").apply(normalize_org_list)
@@ -258,6 +320,7 @@ def prepare_phase(phase_dir: Path, tag: str, dst_path: Path, label: str) -> None
         keep = [c for c in ["UID", "countryList", "countryCount"]
                 if c in cdf.columns]
         cdf = cdf[keep].drop_duplicates(subset="UID")
+        merke("laender", cdf["UID"])
         df = df.merge(cdf, on="UID", how="left")
         if "countryList" in df.columns:
             df["countryList"] = df["countryList"].fillna("").apply(
@@ -279,6 +342,7 @@ def prepare_phase(phase_dir: Path, tag: str, dst_path: Path, label: str) -> None
     ct_path = phase_dir / f"QC_{tag} Citation Topics.csv"
     if ct_path.exists():
         ctdf_raw = _read_kati_csv(ct_path)
+        merke("citation_topics", ctdf_raw["UID"] if "UID" in ctdf_raw.columns else [])
         needed = {"UID", "cTopicLabel", "type"}
         if needed.issubset(ctdf_raw.columns):
             ctdf = pivot_citation_topics(ctdf_raw[list(needed)])
@@ -306,6 +370,7 @@ def prepare_phase(phase_dir: Path, tag: str, dst_path: Path, label: str) -> None
         for col in ("author", "orcid"):
             if col not in adf.columns:
                 adf[col] = ""
+        merke("autoren", adf["UID"])
         adf["author"] = adf["author"].fillna("").astype(str).str.strip()
         adf["orcid"]  = adf["orcid"].fillna("").astype(str).str.strip()
 
@@ -352,6 +417,26 @@ def prepare_phase(phase_dir: Path, tag: str, dst_path: Path, label: str) -> None
         df["Author Full Names"] = ""
         df["ORCIDs"]            = ""
 
+    zitationen = pd.to_numeric(df["timescited"], errors="coerce").fillna(0).astype(int)
+    if streng is not None:
+        zu_wenig = [f"{ZUSATZDATEIEN[n].format(tag=tag)} ({100 * a:.1f} Prozent)" for n, a in deckung.items()
+                    if a < MIN_DECKUNG and n not in streng]
+        if zu_wenig:
+            raise SystemExit(f"{label}: Zusatzdateien nennen kaum Publikationen der Basis: {', '.join(zu_wenig)}. Passen die "
+                             "UIDs zusammen? Erlaubte Luecken stehen in der Phasentabelle unter kati.erlaubte_luecken")
+        zahlen, z = lies_zitationen(df["timescited"])
+        print(f"  Zitationszahlen: {z['mit_trennzeichen']} mit Tausendertrennzeichen, {z['leer']} leer, {z['unlesbar']} unlesbar")
+        if z["leer"] + z["unlesbar"] > MAX_OHNE_ZITATION * len(df):
+            raise SystemExit(f"{label}: {z['leer'] + z['unlesbar']} von {len(df)} Publikationen ohne lesbare Zitationszahl; als 0 "
+                             "gezaehlt verzerrten sie IP2 und DI4")
+        zitationen = zahlen.fillna(0).astype(int)
+        df = df.assign(_zitationen=zitationen).sort_values("UID", kind="stable")
+        zitationen = df["_zitationen"]
+        Path(dst_path).with_name(Path(dst_path).stem + "_deckung.json").write_text(json.dumps(
+            {"publikationen_mit_abstract": int(len(df)), "deckung": deckung, "fehlende_dateien": fehlend,
+             "erlaubte_luecken": list(streng), "zitationen": z, "proceedings_oder_buch": proceedings,
+             "uids_mit_mehreren_jahren": mehrere_jahre}, indent=1) + "\n", encoding="utf-8")
+
     out = pd.DataFrame({
         "Title":                  df["title"],
         "Year":                   pd.to_numeric(df["year"], errors="coerce")
@@ -362,8 +447,7 @@ def prepare_phase(phase_dir: Path, tag: str, dst_path: Path, label: str) -> None
         "Author Keywords":        df.get("manualtagList", ""),
         "Keywords Plus":          df.get("autotagList", ""),
         "WoS Categories":         df.get("topicNameL", ""),
-        "Times Cited, WoS Core":  pd.to_numeric(df["timescited"], errors="coerce")
-                                    .fillna(0).astype(int),
+        "Times Cited, WoS Core":  zitationen,
         "RTW":                    pd.to_numeric(df.get("RTW", pd.NA),
                                                 errors="coerce"),
         "CTW":                    pd.to_numeric(df.get("CTW", pd.NA),

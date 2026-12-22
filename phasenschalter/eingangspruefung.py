@@ -11,8 +11,11 @@ mit denselben Spalten wie in der Lieferung vom Mai 2026). Geprueft werden:
   Basisdatei   Datensaetze, eindeutige UIDs, Dubletten, leere Abstracts, Jahre (je Jahr, ausserhalb des Fensters, ohne Jahr),
                Dokumenttypen (wie clean_doctype der Aufbereitung), Feldabdeckung, voraussichtlicher Umfang nach der Aufbereitung
   Zusatzdateien Abdeckung der Basis-UIDs, verwaiste UIDs, Zeilen je UID, Anteil gefuellter Werte
-  Referenzen   Zeilen, zitierende UIDs, Abdeckung, Referenzen je UID
-  Edition      Spalten, deren Namen auf Edition oder Datenbank deuten, mit Zaehlung der Werte; sonst Hinweis zur Klaerung
+  Zeilengrenze eine Datei, die knapp vor oder auf 1.048.576 Zeilen endet, ist vermutlich abgeschnitten (sperrt)
+  Referenzen   Zeilen, zitierende UIDs, Abdeckung, Referenzen je UID; Abdeckung je Jahr unter den Publikationen mit Abstract:
+               Jahre weit unter den uebrigen deuten auf eine abgeschnittene Liste (sperrt)
+  Edition      Spalten, deren Namen auf Edition oder Datenbank deuten, mit Zaehlung der bekannten Editionen; andere Werte nur als
+               Zahl, weil sie Begriffe aus Datensaetzen sein koennen; ohne solche Spalte Hinweis zur Klaerung
   Vergleich    mit --vergleich: UIDs gegen eine fruehere Lieferung (nur Basisdateien), gesamt und je Jahr
   Soll         mit --soll: erwartete Zahlen (gesamt, je Jahr) gegen die Basisdatei
 Jeder Lesezugriff steht vorher mit Laufkennung und Feld im Zugriffsprotokoll der explorativen Auswertungen
@@ -57,6 +60,17 @@ ERWARTET = {
 }
 ZAHLSPALTEN = {"RTW", "CTW", "countryCount", "timescited"}
 EDITION = re.compile(r"edition|collection|database|datenbank|index|source_?db", re.I)
+# Editionen des Web of Science, Kuerzel und Namen; nur diese Werte gibt die Pruefung aus
+EDITIONEN = {x.lower() for x in (
+    "SCI-EXPANDED", "SCIE", "SCI", "SSCI", "AHCI", "A&HCI", "ESCI", "CPCI-S", "CPCI-SSH", "ISTP", "ISSHP", "BKCI-S", "BKCI-SSH",
+    "BSCI", "BHCI", "CCR-EXPANDED", "IC", "WOS", "WOSCC", "Web of Science Core Collection", "Science Citation Index Expanded",
+    "Science Citation Index", "Social Sciences Citation Index", "Arts & Humanities Citation Index",
+    "Emerging Sources Citation Index", "Conference Proceedings Citation Index - Science",
+    "Conference Proceedings Citation Index - Social Science & Humanities", "Book Citation Index - Science",
+    "Book Citation Index - Social Sciences & Humanities")}
+ZEILENGRENZE = 1 << 20         # Zeilen eines Tabellenblatts; so endeten schon zwei Referenzlisten des Projekts
+ZEILENGRENZE_NAEHE = 1000
+JAHR_MIN_PUBLIKATIONEN = 20    # Abdeckung der Referenzen je Jahr erst ab so vielen Publikationen beurteilen
 IGNORIERT = {".DS_Store", "Thumbs.db", "desktop.ini"}
 
 
@@ -137,6 +151,53 @@ def gefuellt(s):
 
 def anteil(n, m):
     return None if not m else round(n / m, 4)
+
+
+def nahe_zeilengrenze(n):
+    """Endet eine Datei mit n Datensaetzen knapp vor oder auf der Zeilengrenze (mit oder ohne Kopfzeile gezaehlt)?"""
+    return ZEILENGRENZE - ZEILENGRENZE_NAEHE <= n <= ZEILENGRENZE
+
+
+def zaehle_editionen(spalte):
+    """Zaehlt bekannte Editionen; andere Werte nur als Zahl, ohne sie zu nennen. Listen mit | oder ; werden getrennt."""
+    bekannt, andere, verschiedene = {}, 0, set()
+    for wert, n in spalte.astype(str).str.strip().value_counts().items():
+        teile = [t.strip() for t in re.split(r"[|;]", wert) if t.strip()]
+        if teile and all(t.lower().replace("\u2013", "-") in EDITIONEN for t in teile):
+            for t in teile:
+                bekannt[t] = bekannt.get(t, 0) + int(n)
+        else:
+            andere += int(n)
+            verschiedene.add(wert)
+    if andere:
+        bekannt["(andere Werte)"] = andere
+        bekannt["(verschiedene andere Werte)"] = len(verschiedene)
+    return bekannt
+
+
+def referenzen_je_jahr(jahr, mit_referenz):
+    """Anteil der Publikationen mit Referenzen je Jahr. Rueckgabe ({Jahr: [Publikationen, davon mit Referenzen]}, auffaellige
+    Jahre): Jahre mit genug Publikationen, deren Anteil unter der Haelfte des oberen Viertels liegt."""
+    import pandas as pd
+    t = pd.DataFrame({"jahr": pd.to_numeric(jahr, errors="coerce"), "ref": mit_referenz}).dropna(subset=["jahr"])
+    g = t.groupby(t["jahr"].astype(int))["ref"].agg(["size", "sum"])
+    je = {str(y): [int(z["size"]), int(z["sum"])] for y, z in g.iterrows()}
+    gross = (g["sum"] / g["size"])[g["size"] >= JAHR_MIN_PUBLIKATIONEN]
+    grenze = 0.5 * float(gross.quantile(0.75)) if len(gross) else 0.0
+    return je, [int(y) for y, a in gross.items() if a < grenze]
+
+
+def jahre_kurz(jahre):
+    """[2016, 2017, 2018, 2021] gibt '2016 bis 2018, 2021'."""
+    aus, start, vor = [], None, None
+    for y in list(jahre) + [None]:
+        if start is not None and (y is None or y != vor + 1):
+            aus.append(str(start) if start == vor else f"{start} bis {vor}")
+            start = None
+        if start is None:
+            start = y
+        vor = y
+    return ", ".join(aus)
 
 
 def quantile(werte):
@@ -224,6 +285,9 @@ def pruefe_export(ex, ordner, lauf, feld, fenster, befunde):
             continue
         info.update({"lesbar": True, "datensaetze": int(len(df)), "spalten": int(df.shape[1]),
                      "mehrzeilige_felder": b["zeilenumbrueche"] - int(len(df)) - 1 > 0})
+        if nahe_zeilengrenze(len(df)):
+            befunde.append(("sperrt", f"{name}: {p.name} endet nach {len(df)} Datensaetzen, knapp an der Grenze von "
+                                      f"{ZEILENGRENZE} Zeilen; vermutlich abgeschnitten"))
         if df.shape[1] == 1 and any(z in df.columns[0] for z in (";", "\t", "|")):
             befunde.append(("hinweis", f"{name}: {p.name}: nur eine Spalte gelesen; anderes Trennzeichen als das Komma?"))
         fehlend = [c for c in noetig if c not in df.columns]
@@ -327,13 +391,25 @@ def pruefe_export(ex, ordner, lauf, feld, fenster, befunde):
                              "abdeckung_basis": anteil(len(zitierend & uids), len(uids)),
                              "zitierende_ohne_basis": len(zitierend - uids),
                              "referenzen_je_uid": quantile(je.values) if len(je) else None}
+        if basis is not None and {"UID", "year"} <= set(basis.columns):
+            b1 = basis.assign(_u=basis["UID"].map(normuid))
+            b1 = b1[(b1["_u"] != "") & (gefuellt(b1["abstract"]) if "abstract" in b1.columns else True)].drop_duplicates("_u")
+            mit = b1["_u"].isin(set(u[(u != "") & (r != "")]))
+            je_jahr, duenn = referenzen_je_jahr(b1["year"], mit)
+            erg["referenzen"]["je_jahr_publikationen_und_mit_referenzen"] = je_jahr
+            erg["referenzen"]["jahre_mit_wenig_referenzen"] = duenn
+            if duenn:
+                befunde.append(("sperrt", f"{name}: Referenzen decken die Jahre {jahre_kurz(duenn)} kaum ab (Anteil unter der "
+                                          "Haelfte der uebrigen Jahre); Liste vermutlich unvollstaendig"))
+            if not mit.any():
+                befunde.append(("sperrt", f"{name}: keine Publikation der Basisdatei hat Referenzen"))
 
     # Edition: Spalten, deren Name auf Edition oder Datenbank deutet
     ed = {}
     for art, df in tabellen.items():
         for c in df.columns:
             if EDITION.search(c):
-                ed[f"{art}:{c}"] = {str(k): int(v) for k, v in df[c].astype(str).str.strip().value_counts().head(25).items()}
+                ed[f"{art}:{c}"] = zaehle_editionen(df[c])
     erg["edition"] = ed or None
     if not ed:
         befunde.append(("klaeren", f"{name}: keine Spalte zur Edition oder Datenbank; Edition mit Marcus klaeren"))
@@ -411,6 +487,10 @@ def bericht_md(erg):
                       f"{b['dublette_zeilen']} Dubletten, {b.get('abstract_leer', '-')} ohne Abstract; Jahre {j.get('min')} bis "
                       f"{j.get('max')}, ohne gueltiges Jahr {j.get('ohne_gueltiges_jahr')}; nach der Aufbereitung voraussichtlich "
                       f"{b.get('nach_der_aufbereitung_voraussichtlich')} Datensaetze."]
+        rf = ex.get("referenzen")
+        if rf:
+            z += ["", f"Referenzen: {rf['zeilen']} Zeilen, Abdeckung der Basis {rf['abdeckung_basis']}, Jahre mit wenig Referenzen: "
+                      f"{jahre_kurz(rf.get('jahre_mit_wenig_referenzen') or []) or 'keine'}."]
         z.append("")
     if erg.get("vergleich"):
         v = erg["vergleich"]

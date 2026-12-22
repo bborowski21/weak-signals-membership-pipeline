@@ -11,6 +11,7 @@ from sklearn.metrics.pairwise import cosine_similarity
 from sklearn.neighbors import NearestNeighbors
 from sklearn.preprocessing import StandardScaler
 
+import config as _config
 from config import (
     OUTPUT_DIR, DATA_PATH, CURRENT_YEAR,
     PHASE_YEAR_MIN, PHASE_YEAR_MAX,
@@ -447,6 +448,8 @@ def _normalize_country(raw: str) -> str | None:
     if not raw:
         return None
     key = raw.strip().upper().rstrip(".")
+    if key.endswith(" USA"):                       # "CA 94305 USA": Bundesstaat und Postleitzahl vor dem Land
+        return "USA"
     if 1 < len(key) < 50:
         return _COUNTRY_ALIASES.get(key, key)
     return None
@@ -454,6 +457,10 @@ def _normalize_country(raw: str) -> str | None:
 
 def compute_geographic_concentration(df: pd.DataFrame, topic_ids: list,
                                       labels: np.ndarray) -> dict:
+    """Konzentration der Laender je Topic (HHI). Nach den neuen Rechenregeln (config.DI3_OHNE_LAENDER "leer") rechnet DI3 nur
+    aus der Laenderliste: Fehlt sie, hat kein Topic einen Wert; ein Topic ohne Laenderangabe ebenso. Sonst treten ohne
+    Liste die Adressen an ihre Stelle, und ein Topic ohne Angabe bekommt 1."""
+    nur_liste = getattr(_config, "DI3_OHNE_LAENDER", "adressen") == "leer"
     df_t = df.copy()
     df_t["topic"] = labels
 
@@ -474,11 +481,14 @@ def compute_geographic_concentration(df: pd.DataFrame, topic_ids: list,
                 countries.extend(record)
 
             if len(countries) < 2:
-                results[tid] = 1.0
+                results[tid] = float("nan") if nur_liste and not countries else 1.0
                 continue
 
             results[tid] = hhi(list(Counter(countries).values()))
         return results
+
+    if nur_liste:
+        return {tid: float("nan") for tid in topic_ids}
 
     src = "Addresses" if "Addresses" in df_t.columns else \
           ("Affiliations" if "Affiliations" in df_t.columns else None)
