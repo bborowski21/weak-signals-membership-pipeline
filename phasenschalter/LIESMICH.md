@@ -1,4 +1,4 @@
-# Phasenschalter (Fahrplan Rang 8, Stufe 1) und Schritt 2 mit den 18 Fassungen, Stand 4.12.2026
+# Phasenschalter (Fahrplan Rang 8, Stufe 1) und Schritt 2 mit den 18 Fassungen, Stand 22.12.2026
 
 Feld und Phase sind Einträge der Tabelle `phasen.json` statt zweier fest eingebauter Phasen. Mit dem Eintrag `quantum_bisher` läuft alles wie im berichteten Lauf v2.5.2 und in V2.6. Neue Felder (Quantum Computing und PIC mit den Phasen aus den Bruchpunkten) kommen nach Teil 2b und Nachtrag 1 in die Tabelle. Bauplan: `Publikation/Analysen/Phasenschalter/Bauplan_Phasenschalter.md`.
 
@@ -10,11 +10,12 @@ Feld und Phase sind Einträge der Tabelle `phasen.json` statt zweier fest eingeb
 - `rechner18.py`: Rechner der Sensitivität (18.12.2026). Rechnet im Modus rechnung die 18 Fassungen und die Zugehörigkeiten für eine beliebige Zuordnung der Dokumente, mit den Bausteinen aus `schritt2_18.py`; ein Selbsttest prüft vorher, dass er mit der Zuordnung des Laufs die Ausgaben des Teils `rechnen` wiedergibt.
 - `t2_schritt2.py`: T2 zu `schritt2_18.py` auf `quantum_bisher`: neuer Rechenweg gegen die V2.6-Batterie am selben Tag.
 - `eingangspruefung.py`: Eingangsprüfung einer KATI-Lieferung (Fahrplan Rang 10), nur Aufbau und Umfang, vor Teil 2b und Nachtrag 1.
+- `uebernahme.py`: legt eine KATI-Lieferung im Aufbau vom 17.12. unter den Namen ab, die die Aufbereitung liest, schließt nach Regeln Publikationen aus (Proceedings und Bücher, spätere Jahre, doppelte Jahre) und schreibt einen Beleg mit Prüfsummen. Seit dem 22.12.2026 im Repo; entstanden am 17.12. in `Publikation/Analysen/Feldvergleich_PIC/Uebernahme_Lieferung_17_12/`.
 - `phasenwahl.py`: bestimmt Bruchpunkte und Phasen eines Feldes aus dem Publikationsverlauf des Korpus (Fassung 1.1 vom 18.12.2026). Siehe Abschnitt „Phasenwahl aus dem Publikationsverlauf“.
 - `wiedergabe.py`: Wiedergabe der eingefrorenen V2.6-Zugehörigkeiten über den Schalter (T2).
 - `alter_lauf.py`: rechnet für T2 Schritt 1 bis 2 mit dem unveränderten alten Treiber `berichteter_lauf/neulauf_voll.py` in einen neuen Ordner, in drei Aufrufen, vor jedem Aufruf die Eingaben im Zugriffsprotokoll, danach Prüfung der Meldung seines Wächters.
 - `gegentest.py`: rechnet die V2.6-Batterie am selben Tag einmal über den neuen Schalter (Wiedergabe) und einmal über den alten Schalter in einer Schattenkopie und vergleicht bytegenau. So trennt er den Schalter von der Umgebung.
-- `test_phasenschalter.py`, `test_wiedergabe.py`, `test_felder_lauf.py`, `test_gegentest.py`, `test_schritt2_18.py`, `test_eingangspruefung.py`, `test_phasenwahl.py`: synthetische Tests (T1). Sie lesen keine Projektdaten und schreiben nur in temporäre Ordner. `test_schritt2_18.py` rechnet ein synthetisches Feld einmal mit der V2.6-Batterie und einmal mit `schritt2_18.py` und vergleicht wie im T2.
+- `test_phasenschalter.py`, `test_wiedergabe.py`, `test_felder_lauf.py`, `test_treiber_stand.py`, `test_gegentest.py`, `test_schritt2_18.py`, `test_eingangspruefung.py`, `test_uebernahme.py`, `test_phasenwahl.py`: synthetische Tests (T1). Sie lesen keine Projektdaten und schreiben nur in temporäre Ordner. `test_schritt2_18.py` rechnet ein synthetisches Feld einmal mit der V2.6-Batterie und einmal mit `schritt2_18.py` und vergleicht wie im T2.
 
 ## Geändert außerhalb dieses Ordners
 
@@ -29,12 +30,71 @@ Die Originale liegen in `Publikation/Analysen/Phasenschalter/Originale/`.
 python3 -I -B phasenschalter/test_phasenschalter.py --original "<Publikation>/Analysen/Phasenschalter/Originale/v26_entwicklung/phase.py"
 python3 -I -B phasenschalter/test_wiedergabe.py --skripte v26_entwicklung
 python3 -I -B phasenschalter/test_felder_lauf.py
+python3 -I -B phasenschalter/test_treiber_stand.py
 python3 -I -B phasenschalter/test_gegentest.py --skripte v26_entwicklung --original "<Publikation>/Analysen/Phasenschalter/Originale/v26_entwicklung/phase.py"
 python3 -I -B phasenschalter/test_schritt2_18.py --skripte v26_entwicklung
 python3 -I -B phasenschalter/test_eingangspruefung.py
+python3 -I -B phasenschalter/test_uebernahme.py
 python3 -I -B phasenschalter/test_phasenwahl.py
+python3 -I -B test_schicht18.py
 python3 -I -B test_sensitivitaet.py
+python3 -I -B test_referenzen.py
+python3 -I -B test_aufbereitung.py
 ```
+
+## Wann ein Schritt neu rechnet (22.12.2026)
+
+Zu jedem Schritt steht in `felder_lauf_herkunft.json` sein Stand: Argumente, Einstellungen, die Angaben der Phasentabelle und die Prüfsummen seiner Eingaben, dazu Laufkennung, Codestand und Commit. Ein späterer Aufruf vergleicht den Stand und entscheidet:
+
+| Was sich geändert hat | Was der Treiber tut |
+|---|---|
+| nichts | überspringt den Schritt („schon erledigt“) |
+| Phasen, Dateinamen oder Lieferung (Aufbereitung, Teilung, Bereinigung, Einheitenbildung) | hält an. Daten und Einheiten entstehen in einem Ordner nur einmal; für neue Phasen eine neue `wurzel` in die Tabelle eintragen oder `--ziel` angeben |
+| Referenzliste | rechnet E.3 neu, danach die Abbildungen, die sie nutzen (4b, A.2) |
+| Angaben für Schritt 2 (`neu_ab`, `kohorte_ab`, `jahre_feld`, Rechenregeln) | hält an; Schritt 2 braucht eine neue Laufkennung |
+| Eingaben oder Angaben eines Schritts der Auswertung | rechnet diesen Schritt neu |
+| nur der Code | überspringt und nennt am Ende die Schritte mit früherem Codestand; unter einer neuen Laufkennung rechnet die Auswertung neu |
+| letzter Versuch gescheitert oder abgebrochen | rechnet neu, auch wenn ein früherer Versuch gelungen war |
+
+- **Neue Referenzen:** Die neue Datei an die Stelle der alten legen und denselben Aufruf wiederholen.
+- **Einzelne Schritte wiederholen:** `--nur einheiten,saat --erneut --schritte E.3` oder `--nur robustheit --erneut --schritte R.2`. In der Stufe `einheiten` gehen nur E.2 bis E.5.
+- **Vor der Auswertung** prüft der Treiber, ob die Ergebnisse von Schritt 2 im Ergebnisordner zu Einheiten, Daten und Tabelle gehören. In der Stufe `saat` vergleicht er die Folge der Kennungen in der rohen Phasendatei mit der Topic-Zuordnung.
+- **Am Ende** stehen Hinweise: veraltete Schritte, ausgefallene Indikatoren mit Grund, Lücken der Lieferung und der Referenzliste.
+- **Vergleich zweier Läufe** (`--vergleich --gegen`): nicht bestanden, wenn keine Datei verglichen wurde oder einer der Läufe einen gescheiterten Schritt hat. Ein Feld ohne berichteten Lauf braucht `--gegen`.
+- Ordner aus der Zeit davor haben keinen vermerkten Stand. Der Treiber sagt es und rechnet dort nichts von selbst neu.
+
+## Rechenregeln und Angaben für neue Felder (22.12.2026)
+
+`regeln` in der Phasentabelle wählt zwischen den Regeln des berichteten Laufs (`berichtet`) und denen für neue Felder (`2026-12`). Ohne Angabe gilt `berichtet` für Felder mit eingefrorenen Ausgaben (`quantum_bisher`) und für synthetische, sonst `2026-12`. Die Werte stehen in `phasen.NEUE_RECHENREGELN`, die Voreinstellungen des berichteten Laufs in `config.py`.
+
+| Regel | berichteter Lauf | neue Felder |
+|---|---|---|
+| Referenzkohärenz, Basislinie | 200 Paare aus 500 Dokumenten | 200.000 verschiedene Paare aller Dokumente mit Referenzen, mit Standardfehler |
+| Referenzkohärenz je Topic | höchstens 200 Paare | alle Paare, ab 20.000 eine Stichprobe |
+| Topic ohne Referenzen | 0 | fehlender Wert |
+| Begriffe der Topic-Güte | mit Füllwörtern | ohne, wie in Schritt 1 |
+| DI3 ohne Länderdatei | aus den Adressen | kein Wert |
+| Gleiche Gewichte bei den Begriffen | Sortierverfahren | nach dem Alphabet |
+| Die Wörter „null“ und „nan“ im Abgleich der Phasen | fallen weg | bleiben Begriffe |
+| Aufbereitung | fehlende Zusatzdatei gibt eine leere Spalte | hält an, wenn eine Zusatzdatei fehlt oder unter 20 Prozent der Publikationen trifft; Zitationszahlen ohne Tausendertrennzeichen; Publikationen nach UID geordnet |
+
+Angaben, die der Lader oder die Stufe `daten` für ein neues Feld prüft:
+
+- `wurzel` beginnt mit `output_`. Nur solche Ordner schließt `.gitignore` ganz aus.
+- `phasen[].v26.neu_ab` ist das erste Jahr der Phase plus drei. Eine andere Wahl braucht einen Grund in `v26.grund`.
+- `phasen[].publikationen` (freiwillig): erwartete Zahl der Publikationen mit Abstract. Weicht die Teilung ab, hält der Treiber an.
+- `jahre_feld` nennt das erste und das letzte Jahr der Dokumente in den Phasen. Eine andere Wahl braucht einen Grund in `jahre_feld.grund`.
+- `kati.erlaubte_luecken` (freiwillig): Zusatzdateien, die fehlen dürfen; ohne Angabe nur `citation_topics`.
+- `kati.beleg` (freiwillig, empfohlen): Beleg von `uebernahme.py`, Pfad unter dem Ordner von `--kati`. Der Treiber prüft, ob die Dateien noch die der Übernahme sind, und trägt deren Regeln in die Herkunft ein.
+
+## Übernahme einer Lieferung (22.12.2026)
+
+```
+$PY -I -B phasenschalter/uebernahme.py plan --lieferung "<Ordner>" --praefix QC --tag quantum --ziel "../../Data Kati/<Ordner des Feldes>"
+$PY -I -B phasenschalter/uebernahme.py lauf --lieferung "<Ordner>" --praefix QC --tag quantum --ziel "../../Data Kati/<Ordner des Feldes>" --feld quantum --lauf <Laufkennung> --beleg "../../Data Kati/<Ordner des Feldes>/beleg.json" --klasse zeitschrift --jahr-bis 2026 --zwei-jahre frueheres --laender "<Datei>" --referenzen "<Datei>" ["<weitere Datei>"]
+```
+
+`plan` öffnet keine Datei. `lauf` überschreibt nichts und schreibt nie in den Lieferordner. Endet eine Datei knapp vor oder auf 1.048.576 Zeilen, meldet das Skript, dass sie vermutlich abgeschnitten ist.
 
 ## T2, Wiedergabe am alten Material (Pipeline-Umgebung auf dem Mac)
 
@@ -97,7 +157,7 @@ $PY -I -B phasenschalter/eingangspruefung.py --lieferung "<Ordner der Lieferung>
 $PY -I -B phasenschalter/eingangspruefung.py --lieferung "<Ordner der Lieferung>" --feld quantum --lauf E-<Datum> --fenster <von> <bis> --vergleich "../../Data Kati/Phase 1 2000-2015" --vergleich "../../Data Kati/Phase 2 2016-2025"
 ```
 
-`--plan` öffnet keine Datei; es zeigt nur, welche Dateien erkannt sind. Erwartet werden je Export die zehn Dateien der Lieferung vom Mai 2026 (`<Präfix>_<Tag>_01.csv` und neun Zusatzdateien). Ergebnis in `output_eingang_<Laufkennung>/eingang_<Feld>.json` und `.md`; die letzte Zeile meldet „AUFBAU VOLLSTAENDIG“ oder „AUFBAU UNVOLLSTAENDIG“ (gesperrt nur durch fehlende Dateien, fehlende Spalten oder unlesbare Dateien). `--vergleich` zählt die UIDs gegen eine frühere Lieferung, gesamt und je Jahr; `--soll <JSON>` vergleicht mit erwarteten Zahlen, wenn die Lieferung welche nennt (`{"gesamt": n, "je_jahr": {"2020": n}}`). Beginnen die Dateien nicht mit `QC_`, braucht `prepare_kati_data.py` den Präfix aus der Phasentabelle (Befund „Praefix“).
+`--plan` öffnet keine Datei; es zeigt nur, welche Dateien erkannt sind. Erwartet werden je Export die zehn Dateien der Lieferung vom Mai 2026 (`<Präfix>_<Tag>_01.csv` und neun Zusatzdateien). Ergebnis in `output_eingang_<Laufkennung>/eingang_<Feld>.json` und `.md`; die letzte Zeile meldet „AUFBAU VOLLSTAENDIG“ oder „AUFBAU UNVOLLSTAENDIG“ (gesperrt durch fehlende Dateien, fehlende Spalten, unlesbare Dateien, eine Datei knapp an der Grenze von 1.048.576 Zeilen und Jahre, in denen die Referenzen weit seltener sind als in den übrigen). Werte aus Spalten zur Edition nennt die Prüfung nur, wenn sie bekannte Editionen des Web of Science sind. `--vergleich` zählt die UIDs gegen eine frühere Lieferung, gesamt und je Jahr; `--soll <JSON>` vergleicht mit erwarteten Zahlen, wenn die Lieferung welche nennt (`{"gesamt": n, "je_jahr": {"2020": n}}`). Beginnen die Dateien nicht mit `QC_`, braucht `prepare_kati_data.py` den Präfix aus der Phasentabelle (Befund „Praefix“).
 
 ## Phasenwahl aus dem Publikationsverlauf (18.12.2026)
 
