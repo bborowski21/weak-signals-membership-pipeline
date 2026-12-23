@@ -33,7 +33,12 @@ Verfahren in Kurzform
      Fortschreibung, nennt der Bericht das und dazu die Bruchjahre ohne dieses Jahr. Mit
      "pruefen" entscheidet diese Pruefung, ob das Jahr in die Anpassung eingeht; mit "raus"
      bleibt es in jedem Fall draussen. Das Jahr zaehlt immer zur letzten Phase.
-  5. Unsicherheit. Intervalle fuer Bruchjahre und Wachstumsraten aus Resampling.
+  5. Unsicherheit. Intervalle fuer Bruchjahre und Wachstumsraten aus Resampling. Die Intervalle
+     der Bruchjahre halten ihr Niveau. Die der Wachstumsraten sind bei kurzen Reihen zu eng
+     (bei 36 Jahreswerten enthalten sie den wahren Wert in 86 bis 93 statt 95 Prozent der
+     Faelle). Der Befehl eiche misst das an Reihen aus dem angepassten Modell und waehlt das
+     Niveau der Ziehungen so, dass die Intervalle 95 Prozent erreichen; ohne Eichung heissen
+     sie in Tabelle, Abbildung und Bericht Naeherung.
   6. Pruefungen. Autokorrelation der Abweichungen, Variante mit autokorrelierten Fehlern
      (Kim et al. 2000, Abschnitt 2.3), Informationskriterien zum Vergleich, Stabilitaet
      gegenueber den technischen Einstellungen.
@@ -50,6 +55,7 @@ Aufruf
   python3 phasenwahl.py zaehle  --korpus feld.csv --feld quantum --aus jahreswerte.json
   python3 phasenwahl.py waehle  --jahreswerte jahreswerte.json --ordner ausgabe
   python3 phasenwahl.py zeichne --ergebnis ergebnis.json --aus abbildung
+  python3 phasenwahl.py eiche   --ergebnis ergebnis.json --ordner ausgabe
 
 Abhaengigkeiten: numpy; matplotlib nur fuer die Abbildung.
 """
@@ -66,8 +72,8 @@ import time
 
 import numpy as np
 
-VERSION = "1.1"
-STAND = "2026-12-18"
+VERSION = "1.2"
+STAND = "2026-12-23"
 MEDIAN_CHI2_1 = 0.454936423119572  # Median der Chi-Quadrat-Verteilung mit einem Freiheitsgrad
 SAAT = 20261217
 
@@ -707,7 +713,7 @@ def hebel(Xw):
 
 
 def resampling(t, z, v, pos, *, B=1999, rng=None, m_rand=2, m_zw=2, niveau=0.95, t_neu=None,
-               ziehung="vorzeichen"):
+               ziehung="vorzeichen", mit_ziehungen=False):
     """Resampling um das gewaehlte Modell.
 
     Je Ziehung: Abweichungen ziehen, zur Anpassung addieren, das Modell mit derselben
@@ -718,6 +724,8 @@ def resampling(t, z, v, pos, *, B=1999, rng=None, m_rand=2, m_zw=2, niveau=0.95,
     Bruchjahre und Steigungen (empirische Quantile), die Verteilung der Autokorrelation
     der Abweichungen unter Unabhaengigkeit und, mit t_neu, Ziehungen der Fortschreibung
     auf das Jahr t_neu samt je einer standardisierten Abweichung fuer dieses Jahr.
+    mit_ziehungen: gibt zusaetzlich die Steigungen und Lagen aller Ziehungen zurueck (fuer die
+    Eichung).
     """
     rng = rng or np.random.default_rng(SAAT)
     n, k = t.size, len(pos)
@@ -769,6 +777,150 @@ def resampling(t, z, v, pos, *, B=1999, rng=None, m_rand=2, m_zw=2, niveau=0.95,
         "intervall_unter_unabhaengigkeit": [float(_quantil(phis, al)), float(_quantil(phis, 1.0 - al))]}
     if t_neu is not None:
         erg["fortschreibung"] = {"eta": vorhersage, "abweichung": r_neu}
+    if mit_ziehungen:
+        erg["steigung_ziehungen"], erg["lagen_ziehungen"] = steig, lagen
+    return erg
+
+
+# --------------------------------------------------------------------------------------
+# Eichung der Intervalle der Wachstumsraten
+# --------------------------------------------------------------------------------------
+
+EICH_NIVEAUS = (0.95, 0.975, 0.99, 0.995)
+
+
+def ziehe_reihe(mu, s2, rng):
+    """Eine Reihe von Zaehlwerten mit Mittel mu und Varianz mu + s2 mu^2 (negative Binomialverteilung als
+    Poisson-Gamma-Mischung; mit s2 = 0 Poisson)."""
+    mu = np.asarray(mu, dtype=float)
+    if s2 and s2 > 0:
+        return rng.poisson(rng.gamma(1.0 / s2, mu * s2)).astype(float)
+    return rng.poisson(mu).astype(float)
+
+
+def _quantil_intervall(x, niveau):
+    al = (1.0 - niveau) / 2.0
+    return float(_quantil(x, al)), float(_quantil(x, 1.0 - al))
+
+
+def waehle_niveau(ueberdeckung, ziel):
+    """Das kleinste Niveau, bei dem jede Wachstumsrate mindestens ziel erreicht; None, wenn keines reicht.
+    ueberdeckung: Woerterbuch Niveau -> Anteile je Rate."""
+    reicht = [nv for nv in sorted(ueberdeckung) if (np.asarray(ueberdeckung[nv], dtype=float) >= ziel).all()]
+    return reicht[0] if reicht else None
+
+
+def eichung(erg, *, reihen=2000, B=1999, niveaus=EICH_NIVEAUS, ziel=0.95, saat=SAAT, melde=None):
+    """Eicht die Intervalle der Wachstumsraten eines Ergebnisses von analyse().
+
+    Die Intervalle aus resampling() sind Quantile der Ziehungen zum Niveau 95 Prozent. Bei kurzen
+    Reihen enthalten sie den wahren Wert seltener. Die Eichung misst das am angepassten Modell:
+    Sie zieht Reihen aus diesem Modell (Mittel je Jahr aus der Anpassung, Varianz mu + s2 mu^2),
+    passt jede mit derselben Zahl von Bruchpunkten neu an (Lagen neu gesucht), wertet sie wie die
+    echte Reihe aus und zaehlt je Wachstumsrate und Niveau der Ziehungen, wie oft das Intervall
+    die wahre Rate enthaelt. Geeicht heisst das kleinste Niveau aus niveaus, bei dem jede Rate
+    mindestens ziel erreicht. Die Intervalle der echten Reihe zu diesem Niveau stammen aus
+    denselben Ziehungen wie im Ergebnis (gleicher Startwert); zur Kontrolle muessen die Intervalle
+    zum Niveau 95 Prozent die des Ergebnisses wiedergeben.
+
+    Bruchjahre, ihre Intervalle und die Pruefung des letzten Jahres bleiben unberuehrt. Rueckgabe:
+    Woerterbuch fuer erg["eichung"]; die Intervalle je Abschnitt stehen unter "abschnitte".
+    """
+    sag = melde or (lambda *_: None)
+    ein, e = erg["einstellungen"], erg["ergebnis"]
+    if ein.get("modell", "zaehl") != "zaehl":
+        raise ValueError("die Eichung gibt es nur fuer das Zaehlmodell")
+    niveaus = tuple(float(x) for x in niveaus)
+    if not niveaus or min(niveaus) < 0.5 or max(niveaus) >= 1.0 or 0.95 not in niveaus:
+        raise ValueError("niveaus: Werte zwischen 0,5 und 1, darunter 0,95")
+    if not 0.0 < ziel < 1.0:
+        raise ValueError("ziel: ein Anteil zwischen 0 und 1")
+    t = np.asarray(e["anpassung"]["jahre"], dtype=float)
+    y = np.asarray(e["anpassung"]["werte"], dtype=float)
+    mu = np.asarray(e["anpassung"]["mittel"], dtype=float)
+    k, m_rand, m_zw, ziehung = int(e["k"]), int(ein["m_rand"]), int(ein["m_zw"]), ein["ziehung"]
+    s2 = erg["streuung"]["s2"] or 0.0
+    wahr = np.array([ab["steigung"] for ab in e["abschnitte"]], dtype=float)
+    pos = tuple(int(np.where(t == b)[0][0]) for b in e["bruchjahre"])
+
+    # ---- die echte Reihe: dieselben Ziehungen wie in analyse(), Kontrolle am Niveau 95 Prozent
+    na = zaehl_anpassung(t, y, "moment", k, m_rand, m_zw)
+    if tuple(int(i) for i in na["pos"]) != pos:
+        raise ValueError("die Anpassung gibt die Bruchjahre des Ergebnisses nicht wieder")
+    rs = resampling(t, na["z"], na["v"], pos, B=int(ein["B_res"]), m_rand=m_rand, m_zw=m_zw,
+                    rng=np.random.default_rng([int(ein["saat"]), 15485863]), ziehung=ziehung, mit_ziehungen=True)
+    echt = rs["steigung_ziehungen"]
+    proz = lambda x: 100.0 * (math.exp(x) - 1.0)
+    for j, ab in enumerate(e["abschnitte"]):
+        lo, hi = _quantil_intervall(echt[:, j], 0.95)
+        if max(abs(proz(lo) - ab["wachstum_intervall_prozent"][0]), abs(proz(hi) - ab["wachstum_intervall_prozent"][1])) > 1e-9:
+            raise ValueError("die Ziehungen geben das Intervall des Ergebnisses nicht wieder (Abschnitt %d)" % (j + 1))
+
+    # ---- Reihen aus dem angepassten Modell
+    rng = np.random.default_rng([int(saat), 32452843])
+    drin = {nv: np.zeros(k + 1, dtype=np.int64) for nv in niveaus}
+    drin_bruch = np.zeros(k, dtype=np.int64)
+    gleiche_lagen, gueltig, schaetz = 0, 0, []
+    t0 = time.time()
+    for s in range(int(reihen)):
+        ys = ziehe_reihe(mu, s2, rng)
+        try:
+            ns = zaehl_anpassung(t, ys, "moment", k, m_rand, m_zw)
+            ps = tuple(int(i) for i in ns["pos"])
+            r = resampling(t, ns["z"], ns["v"], ps, B=int(B), m_rand=m_rand, m_zw=m_zw,
+                           rng=np.random.default_rng([int(saat), 49979687, s]), ziehung=ziehung, mit_ziehungen=True)
+            st = anpassung(t, ns["z"], entkorrelierer(ns["v"]), ps)["steigungen"]
+        except Exception:      # eine Reihe, die sich nicht anpassen laesst, zaehlt nicht mit und wird berichtet
+            continue
+        gueltig += 1
+        schaetz.append(np.asarray(st, dtype=float))
+        gleiche_lagen += ps == pos
+        for nv in niveaus:
+            for j in range(k + 1):
+                lo, hi = _quantil_intervall(r["steigung_ziehungen"][:, j], nv)
+                drin[nv][j] += lo <= wahr[j] <= hi
+        for j in range(k):
+            lo, hi = r["bruch_intervalle"][j]
+            drin_bruch[j] += lo <= e["bruchjahre"][j] <= hi
+        if (s + 1) % 250 == 0:
+            sag("  Eichung: %d von %d Reihen, %.0f s" % (s + 1, int(reihen), time.time() - t0))
+    if gueltig < max(100, int(0.9 * int(reihen))):
+        raise ValueError("zu wenige Reihen liessen sich anpassen (%d von %d)" % (gueltig, int(reihen)))
+    ueber = {nv: (drin[nv] / gueltig) for nv in niveaus}
+    gewaehlt = waehle_niveau(ueber, ziel)
+    schaetz = np.array(schaetz)
+    name = lambda nv: ("%g" % (100.0 * nv))
+    abschnitte = []
+    for j, ab in enumerate(e["abschnitte"]):
+        je = {}
+        for nv in niveaus:
+            lo, hi = _quantil_intervall(echt[:, j], nv)
+            je[name(nv)] = [proz(lo), proz(hi)]
+        abschnitte.append({"nr": ab["nr"], "steigung": float(wahr[j]),
+                           "ueberdeckung": {name(nv): float(ueber[nv][j]) for nv in niveaus},
+                           "intervall_prozent": je,
+                           "schaetzung_mittel": float(schaetz[:, j].mean()), "schaetzung_streuung": float(schaetz[:, j].std(ddof=1))})
+    return {"modul_version": VERSION, "reihen": int(reihen), "reihen_angepasst": int(gueltig), "B": int(B),
+            "niveaus_prozent": [float(name(nv)) for nv in niveaus], "ziel": float(ziel), "saat": int(saat),
+            "verteilung": "negative Binomialverteilung" if s2 > 0 else "Poisson", "s2": float(s2),
+            "standardfehler_bei_ziel": float(math.sqrt(ziel * (1.0 - ziel) / gueltig)),
+            "niveau_geeicht_prozent": None if gewaehlt is None else float(name(gewaehlt)),
+            "art": "geeicht" if gewaehlt is not None else "naeherung",
+            "ueberdeckung_min_bei_95": float(ueber[0.95].min()), "ueberdeckung_max_bei_95": float(ueber[0.95].max()),
+            "ueberdeckung_bruchjahre_bei_95": [float(x) for x in drin_bruch / gueltig],
+            "anteil_gleiche_bruchjahre": float(gleiche_lagen / gueltig),
+            "abschnitte": abschnitte, "sekunden": round(time.time() - t0, 1)}
+
+
+def eiche_ergebnis(erg, **kw):
+    """Fuegt einem Ergebnis die Eichung hinzu: erg["eichung"] und je Abschnitt das geeichte Intervall."""
+    ei = eichung(erg, **kw)
+    erg["eichung"] = ei
+    for ab, z in zip(erg["ergebnis"]["abschnitte"], ei["abschnitte"]):
+        if ei["niveau_geeicht_prozent"] is not None:
+            ab["wachstum_intervall_geeicht_prozent"] = list(z["intervall_prozent"]["%g" % ei["niveau_geeicht_prozent"]])
+        else:
+            ab.pop("wachstum_intervall_geeicht_prozent", None)
     return erg
 
 
@@ -1086,6 +1238,10 @@ TEXTE = {
         "band": "95-%-Intervall des Bruchjahrs",
         "phase": "Phase {nr}",
         "kopf": ["Phase", "Jahre", "Wachstum je Jahr (95-%-Intervall)", "Verdopplung", "Publikationen", "mit Abstract"],
+        "kopf_rate": {"geeicht": "Wachstum je Jahr (95-%-Intervall, geeicht)", "naeherung": "Wachstum je Jahr (Intervall, Näherung)"},
+        "fuss_geeicht": "Intervalle der Wachstumsraten geeicht an {reihen} Reihen aus dem angepassten Modell (Niveau der Ziehungen {niveau} %).",
+        "fuss_naeherung": "Intervalle der Wachstumsraten: Näherung aus Resampling. Bei kurzen Reihen sind sie zu eng{zusatz}.",
+        "fuss_zusatz": " (gemessene Überdeckung {lo} bis {hi} % statt 95 %)",
         "bis": "bis", "jahre": "Jahre", "ohne": "kein Wachstum", "dez": ",", "tsd": ".",
         "fuss": "Verfahren: Joinpoint-Regression für Zählwerte auf der log-Skala, Bruchpunkte an ganzen Jahren; Intervalle aus Resampling. phasenwahl.py {version}, Lauf vom {datum}.",
         "letztes": "{jahr}: {wert} Publikationen statt rund {erw} nach der Fortschreibung; das Jahr gilt als unvollständig, geht nicht in die Anpassung ein und zählt zur letzten Phase.",
@@ -1105,6 +1261,10 @@ TEXTE = {
         "band": "95% interval of the break year",
         "phase": "Phase {nr}",
         "kopf": ["Phase", "Years", "Growth per year (95% interval)", "Doubling time", "Publications", "with abstract"],
+        "kopf_rate": {"geeicht": "Growth per year (95% interval, calibrated)", "naeherung": "Growth per year (interval, approximate)"},
+        "fuss_geeicht": "Intervals of the growth rates calibrated on {reihen} series drawn from the fitted model (level of the draws {niveau} %).",
+        "fuss_naeherung": "Intervals of the growth rates: approximation from resampling. For short series they are too narrow{zusatz}.",
+        "fuss_zusatz": " (measured coverage {lo} to {hi} % instead of 95 %)",
         "bis": "to", "jahre": "years", "ohne": "no growth", "dez": ".", "tsd": ",",
         "fuss": "Method: joinpoint regression for counts on the log scale, break points at whole years; intervals from resampling. phasenwahl.py {version}, run of {datum}.",
         "letztes": "{jahr}: {wert} publications instead of about {erw} by extrapolation; the year is treated as incomplete, is not used in the fit and belongs to the last phase.",
@@ -1120,12 +1280,43 @@ def _zahl(x, nk=0, sprache="de"):
     return s.replace(",", "\u0000").replace(".", T["dez"]).replace("\u0000", T["tsd"])
 
 
+def raten_art(erg):
+    """"geeicht", wenn das Ergebnis eine Eichung traegt, die 95 Prozent erreicht; sonst "naeherung"."""
+    ei = erg.get("eichung") or {}
+    return "geeicht" if ei.get("niveau_geeicht_prozent") is not None else "naeherung"
+
+
+def raten_intervall(erg, ab):
+    """Intervall der Wachstumsrate eines Abschnitts in Prozent: das geeichte, sonst das aus Resampling."""
+    if raten_art(erg) == "geeicht":
+        return ab["wachstum_intervall_geeicht_prozent"]
+    return ab["wachstum_intervall_prozent"]
+
+
+def kopfzeile(erg, sprache="de"):
+    """Kopf der Phasentabelle; die Spalte der Wachstumsrate nennt, ob das Intervall geeicht ist."""
+    T = TEXTE[sprache]
+    return T["kopf"][:2] + [T["kopf_rate"][raten_art(erg)]] + T["kopf"][3:]
+
+
+def fuss_raten(erg, sprache="de"):
+    """Fusszeile zu den Intervallen der Wachstumsraten."""
+    T, ei = TEXTE[sprache], erg.get("eichung") or {}
+    if raten_art(erg) == "geeicht":
+        return T["fuss_geeicht"].format(reihen=_zahl(ei["reihen_angepasst"], 0, sprache), niveau=_zahl(ei["niveau_geeicht_prozent"], 1, sprache))
+    zusatz = ""
+    if ei:
+        zusatz = T["fuss_zusatz"].format(lo=_zahl(100 * ei["ueberdeckung_min_bei_95"], 0, sprache),
+                                         hi=_zahl(100 * ei["ueberdeckung_max_bei_95"], 0, sprache))
+    return T["fuss_naeherung"].format(zusatz=zusatz)
+
+
 def phasen_zeilen(erg, sprache="de"):
     """Zeilen der Phasentabelle als Text, fuer Abbildung, CSV und Kurzbericht."""
     T = TEXTE[sprache]
     zeilen = []
     for ph, ab in zip(erg["phasen"], erg["ergebnis"]["abschnitte"]):
-        lo, hi = ab["wachstum_intervall_prozent"]
+        lo, hi = raten_intervall(erg, ab)
         w = "%s %% (%s %s %s)" % (_zahl(ab["wachstum_prozent"], 1, sprache), _zahl(lo, 1, sprache), T["bis"], _zahl(hi, 1, sprache))
         if ab["wachstum_prozent"] > 0:
             w = "+" + w
@@ -1142,16 +1333,17 @@ def schreibe_phasen_csv(erg, pfad):
         w = csv.writer(f, delimiter=";")
         w.writerow(["phase", "von", "bis", "jahre", "publikationen", "mit_abstract", "erstes_jahr_mit_abstract",
                     "wachstum_prozent_je_jahr", "wachstum_untergrenze", "wachstum_obergrenze", "verdopplung_jahre",
-                    "bruchjahr_am_ende", "bruchjahr_untergrenze", "bruchjahr_obergrenze"])
+                    "bruchjahr_am_ende", "bruchjahr_untergrenze", "bruchjahr_obergrenze", "intervall_der_rate"])
         k = erg["ergebnis"]["k"]
+        art = raten_art(erg)
         for i, (ph, ab) in enumerate(zip(erg["phasen"], erg["ergebnis"]["abschnitte"])):
             de = lambda x: "" if x is None else ("%.2f" % x).replace(".", ",")
             br = erg["ergebnis"]["bruchjahre"][i] if i < k else ""
             bi = erg["ergebnis"]["bruch_intervalle"][i] if i < k else ["", ""]
             w.writerow([ph["nr"], ph["von"], ph["bis"], ph["jahre"], ph["publikationen"], ph.get("mit_abstract", ""),
                         ph.get("erstes_jahr_mit_abstract", "") or "", de(ab["wachstum_prozent"]),
-                        de(ab["wachstum_intervall_prozent"][0]), de(ab["wachstum_intervall_prozent"][1]),
-                        de(ab["verdopplung_jahre"]), br, bi[0], bi[1]])
+                        de(raten_intervall(erg, ab)[0]), de(raten_intervall(erg, ab)[1]),
+                        de(ab["verdopplung_jahre"]), br, bi[0], bi[1], "geeicht" if art == "geeicht" else "Näherung"])
 
 
 def zeichne(erg, basis, sprache="de", formate=("png", "pdf"), dpi=200, titel=None):
@@ -1206,7 +1398,7 @@ def zeichne(erg, basis, sprache="de", formate=("png", "pdf"), dpi=200, titel=Non
     h_xachse = 0.42                                    # Beschriftung der Jahresachse
     h_tab = 0.42 + 0.27 * nz                           # Phasentabelle
     spaeter = erg["reihe"]["beginn"] > erg["reihe"]["erste_publikation"] + 1
-    h_fuss = 0.30 + (0.20 if (aus_jahr or drin_tief) else 0.0) + (0.20 if spaeter else 0.0) + 0.20
+    h_fuss = 0.30 + (0.20 if (aus_jahr or drin_tief) else 0.0) + (0.20 if spaeter else 0.0) + 0.20 + 0.20
     hoehe = h_kopf + h_achsen + h_xachse + h_tab + h_fuss
     rc = {"font.family": schrift, "font.size": 9.5, "axes.edgecolor": F["achse"], "axes.linewidth": 0.8,
           "xtick.color": F["tinte2"], "ytick.color": F["tinte2"], "text.color": F["tinte"],
@@ -1281,7 +1473,7 @@ def zeichne(erg, basis, sprache="de", formate=("png", "pdf"), dpi=200, titel=Non
         if mit_abs:
             spalten.append(("mit_abstract", re_, "right"))
         z0 = h_kopf + h_achsen + h_xachse
-        for (schl, x, ha), ueb in zip(spalten, T["kopf"]):
+        for (schl, x, ha), ueb in zip(spalten, kopfzeile(erg, sprache)):
             fig.text(x, yz(z0 + 0.12), ueb, fontsize=8.6, color=F["tinte2"], ha=ha, va="center")
         fig.add_artist(Line2D([li, re_], [yz(z0 + 0.27)] * 2, color=F["achse"], lw=0.8))
         for i, z in enumerate(zeilen):
@@ -1308,6 +1500,8 @@ def zeichne(erg, basis, sprache="de", formate=("png", "pdf"), dpi=200, titel=Non
         datum = erg.get("erstellt_utc", "")[:10]
         if sprache == "de" and len(datum) == 10:
             datum = "%s.%s.%s" % (datum[8:10], datum[5:7], datum[0:4])
+        fig.text(li, yz(z1), fuss_raten(erg, sprache), fontsize=7.8, color=F["tinte2"], va="center")
+        z1 += 0.20
         fig.text(li, yz(z1), T["fuss"].format(version=erg["modul"]["version"], datum=datum), fontsize=7.8, color=F["tinte2"], va="center")
         aus = []
         for fm_ in formate:
@@ -1321,6 +1515,12 @@ def zeichne(erg, basis, sprache="de", formate=("png", "pdf"), dpi=200, titel=Non
 # --------------------------------------------------------------------------------------
 # Kurzbericht und Kommandozeile
 # --------------------------------------------------------------------------------------
+
+def _aufzaehlung(teile):
+    """"a", "a und b", "a, b und c"."""
+    teile = list(teile)
+    return teile[0] if len(teile) == 1 else (", ".join(teile[:-1]) + " und " + teile[-1] if teile else "")
+
 
 def kurzbericht(erg):
     """Kurzbericht als Markdown: Ergebnis, Reihe, Tests, Pruefungen, Stabilitaet."""
@@ -1344,13 +1544,44 @@ def kurzbericht(erg):
         Z.append("%d Bruchpunkt%s: %s. Das Bruchjahr zählt zur früheren Phase." % (
             e["k"], "" if e["k"] == 1 else "e", "; ".join(teile)))
     Z.append("")
-    kopf = TEXTE["de"]["kopf"]
+    kopf = kopfzeile(erg, "de")
     mit_abs = "mit_abstract" in erg["phasen"][0]
     Z.append("| " + " | ".join(kopf if mit_abs else kopf[:5]) + " |")
     Z.append("|" + "---|" * (6 if mit_abs else 5))
     for z in phasen_zeilen(erg, "de"):
         zeile = [z["phase"], z["jahre"], z["wachstum"], z["verdopplung"], z["publikationen"]] + ([z["mit_abstract"]] if mit_abs else [])
         Z.append("| " + " | ".join(zeile) + " |")
+    Z.append("")
+    Z.append(fuss_raten(erg, "de"))
+    ei = erg.get("eichung")
+    if ei:
+        Z.append("")
+        Z.append("## Intervalle der Wachstumsraten")
+        Z.append("")
+        Z.append("Eichung mit phasenwahl.py %s an %s Reihen aus dem angepassten Modell (%s, übrige Streuung s = %s %%), jede mit "
+                 "%d Bruchpunkt%s neu angepasst und mit %s Ziehungen ausgewertet. Die Tabelle nennt, in welchem Anteil der Reihen das "
+                 "Intervall die wahre Rate enthält; der Standardfehler eines Anteils um 95 %% beträgt %s Prozentpunkte." % (
+                     ei["modul_version"], _zahl(ei["reihen_angepasst"]), ei["verteilung"], _zahl(100 * math.sqrt(ei["s2"]), 1), e["k"],
+                     "" if e["k"] == 1 else "en", _zahl(ei["B"]), _zahl(100 * ei["standardfehler_bei_ziel"], 1)))
+        Z.append("")
+        nvs = ["%g" % x for x in ei["niveaus_prozent"]]
+        Z.append("| Phase | " + " | ".join("Niveau %s %%" % n.replace(".", ",") for n in nvs) + " | Intervall der Rate |")
+        Z.append("|---|" + "---|" * (len(nvs) + 1))
+        for ab, z in zip(e["abschnitte"], ei["abschnitte"]):
+            lo, hi = raten_intervall(erg, ab)
+            Z.append("| %d | %s | %s bis %s %% |" % (ab["nr"], " | ".join(_zahl(100 * z["ueberdeckung"][n], 1) + " %" for n in nvs),
+                                                   _zahl(lo, 1), _zahl(hi, 1)))
+        Z.append("")
+        if ei["niveau_geeicht_prozent"] is not None:
+            Z.append("Geeicht: Mit dem Niveau %s %% der Ziehungen enthält das Intervall jeder Rate den wahren Wert in mindestens "
+                     "%s %% der Reihen. Die Tabelle der Phasen nennt diese Intervalle." % (
+                         _zahl(ei["niveau_geeicht_prozent"], 1), _zahl(100 * ei["ziel"])))
+        else:
+            Z.append("Kein geprüftes Niveau erreicht %s %% für jede Rate. Die Intervalle bleiben eine Näherung." % _zahl(100 * ei["ziel"]))
+        Z.append("Die Intervalle der Bruchjahre enthielten das wahre Bruchjahr in %s der Reihen; in %s %% der Reihen lagen alle "
+                 "Bruchjahre wie im Modell." % (
+                     _aufzaehlung([_zahl(100 * x, 1) + " %" for x in ei["ueberdeckung_bruchjahre_bei_95"]]) or "keinem Fall (kein Bruchpunkt)",
+                     _zahl(100 * ei["anteil_gleiche_bruchjahre"], 1)))
     Z.append("")
     Z.append("## Reihe")
     Z.append("")
@@ -1384,6 +1615,10 @@ def kurzbericht(erg):
                  "das sind %s %% des erwarteten Werts, p = %s. %s" % (
                      lj["jahr"], _zahl(lj["wert"]), _zahl(lj["erwartet"]), _zahl(lj["erwartet_intervall"][0]),
                      _zahl(lj["erwartet_intervall"][1]), _zahl(100 * lj["anteil_am_erwarteten"]), _zahl(lj["p_tief"], 4), urteil))
+        if al / 2.0 <= lj["p_tief"] <= 2.0 * al:
+            Z.append("")
+            Z.append("Der p-Wert liegt nahe an der Grenze von %s. Mit einer vorsichtigeren Berichtigung der Abweichungen kann er "
+                     "darüber liegen; die Einordnung des letzten Jahres ist deshalb unsicher." % _zahl(al, 2))
     else:
         Z.append("Letztes Jahr %d: %s (ohne Prüfung)." % (lj["jahr"], "in der Anpassung" if lj["in_anpassung"] else "nicht in der Anpassung"))
     Z.append("")
@@ -1552,6 +1787,15 @@ def main(argv=None):
     p.add_argument("--aus", required=True)
     p.add_argument("--sprache", default="de", choices=["de", "en"])
     p.add_argument("--titel", default=None)
+    p = sub.add_parser("eiche", help="Intervalle der Wachstumsraten an Reihen aus dem angepassten Modell eichen")
+    p.add_argument("--ergebnis", required=True, help="Ergebnis von waehle oder lauf (JSON)")
+    p.add_argument("--ordner", required=True, help="Ausgabeordner; das Ergebnis mit Eichung, Tabelle, Bericht und Abbildung")
+    p.add_argument("--reihen", type=int, default=2000)
+    p.add_argument("--ziehungen", type=int, default=1999)
+    p.add_argument("--saat", type=int, default=SAAT)
+    p.add_argument("--sprache", default="de", choices=["de", "en"])
+    p.add_argument("--ohne-abbildung", action="store_true")
+    p.add_argument("--still", action="store_true")
     a = ap.parse_args(argv)
 
     if a.befehl in ("zaehle", "lauf"):
@@ -1581,6 +1825,30 @@ def main(argv=None):
         with io.open(a.ergebnis, encoding="utf-8") as f:
             erg = json.load(f)
         print("geschrieben: %s" % ", ".join(zeichne(erg, a.aus, sprache=a.sprache, titel=a.titel)))
+        return 0
+    if a.befehl == "eiche":
+        with io.open(a.ergebnis, "rb") as f:
+            roh = f.read()
+        erg = json.loads(roh.decode("utf-8"))
+        if os.path.abspath(a.ordner) == os.path.abspath(os.path.dirname(a.ergebnis)):
+            raise SystemExit("Der Ausgabeordner muss ein anderer sein als der Ordner des Ergebnisses; das Ergebnis bleibt, wie es ist")
+        os.makedirs(a.ordner, exist_ok=True)
+        eiche_ergebnis(erg, reihen=a.reihen, B=a.ziehungen, saat=a.saat,
+                       melde=None if a.still else (lambda x: print(x, flush=True)))
+        erg["eichung"]["ergebnis_sha256"] = hashlib.sha256(roh).hexdigest()
+        feld = erg.get("feld") or "feld"
+        basis = os.path.join(a.ordner, "phasenwahl_%s" % feld)
+        _schreibe_json(erg, basis + ".json")
+        schreibe_phasen_csv(erg, basis + "_phasen.csv")
+        with io.open(basis + "_bericht.md", "w", encoding="utf-8") as f:
+            f.write(kurzbericht(erg))
+        bilder = [] if a.ohne_abbildung else zeichne(erg, basis, sprache=a.sprache)
+        ei = erg["eichung"]
+        print("Eichung %s: Ueberdeckung beim Niveau 95 %% zwischen %.1f und %.1f %%; %s" % (
+            feld, 100 * ei["ueberdeckung_min_bei_95"], 100 * ei["ueberdeckung_max_bei_95"],
+            ("geeicht mit dem Niveau %g %%" % ei["niveau_geeicht_prozent"]) if ei["niveau_geeicht_prozent"] is not None
+            else "kein Niveau erreicht das Ziel, die Intervalle bleiben eine Naeherung"))
+        print("geschrieben: %s" % ", ".join([basis + ".json", basis + "_phasen.csv", basis + "_bericht.md"] + bilder))
         return 0
     return 1
 

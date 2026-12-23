@@ -257,6 +257,189 @@ def t6_korpus(ordner):
     pruefe(rc == 0 and os.path.exists(os.path.join(ordner, "jw.json")), "Kommandozeile zaehle")
 
 
+def t8_eichung(ordner):
+    """Eichung der Intervalle der Wachstumsraten (ab 1.2) an einem erfundenen Ergebnis."""
+    import hashlib
+    rng = np.random.default_rng(7)
+    # E1 Reihen aus dem Modell: Mittel und Varianz mu + s2 mu^2
+    x = pw.ziehe_reihe(np.full(60000, 30.0), 0.05, rng)
+    pruefe(abs(x.mean() - 30.0) < 0.2 and abs(x.var() - 75.0) < 3.0, "Eichung: negative Binomialverteilung mit Mittel 30 und Varianz 75 (%.2f, %.2f)" % (x.mean(), x.var()))
+    x0 = pw.ziehe_reihe(np.full(60000, 30.0), 0.0, rng)
+    pruefe(abs(x0.mean() - 30.0) < 0.15 and abs(x0.var() - 30.0) < 1.0, "Eichung: Poisson bei s2 = 0")
+    pruefe((x >= 0).all() and (x == np.round(x)).all() and pw.ziehe_reihe([5.0, 7.0], None, rng).shape == (2,), "Eichung: ganze, nicht negative Werte")
+    # E2 erfundenes Ergebnis mit einem Bruchpunkt
+    n = 36
+    jahre = list(range(1991, 1991 + n))
+    y = erfinde(n, 3.0, [0.20, 0.06], [14], 0.03, np.random.default_rng(11))
+    erg = pw.analyse(jahre, [int(v) for v in y], feld="eich", B=499, B_vor=199, B_res=399, B_stab=99, stabil=False)
+    erg = json.loads(json.dumps(pw._json_tauglich(erg)))        # wie aus der Datei gelesen
+    e = erg["ergebnis"]
+    pruefe(e["k"] == 1 and abs(e["bruchjahre"][0] - 2005) <= 2, "Eichung: erfundenes Ergebnis mit einem Bruchpunkt (%s)" % e["bruchjahre"])
+    ei = pw.eichung(erg, reihen=150, B=199)
+    nv = ["95", "97.5", "99", "99.5"]
+    pruefe(ei["niveaus_prozent"] == [95.0, 97.5, 99.0, 99.5] and ei["reihen"] == 150 and 135 <= ei["reihen_angepasst"] <= 150
+           and ei["B"] == 199 and ei["modul_version"] == pw.VERSION and len(ei["abschnitte"]) == 2, "Eichung: Angaben vollstaendig")
+    pruefe(all(0.0 <= z["ueberdeckung"][a] <= z["ueberdeckung"][b] <= 1.0 for z in ei["abschnitte"] for a, b in zip(nv, nv[1:])),
+           "Eichung: Ueberdeckung waechst mit dem Niveau")
+    pruefe(all(z["intervall_prozent"][b][0] <= z["intervall_prozent"][a][0] <= z["intervall_prozent"][a][1] <= z["intervall_prozent"][b][1]
+               for z in ei["abschnitte"] for a, b in zip(nv, nv[1:])), "Eichung: Intervalle der echten Reihe ineinander")
+    pruefe(all(max(abs(z["intervall_prozent"]["95"][i] - ab["wachstum_intervall_prozent"][i]) for i in (0, 1)) < 1e-9
+               for z, ab in zip(ei["abschnitte"], e["abschnitte"])), "Eichung: Niveau 95 gibt das Intervall des Ergebnisses wieder")
+    pruefe(all(z["intervall_prozent"]["95"][0] <= 100 * (np.exp(z["steigung"]) - 1) <= z["intervall_prozent"]["95"][1] for z in ei["abschnitte"]),
+           "Eichung: Rate der echten Reihe im eigenen Intervall")
+    pruefe(abs(ei["ueberdeckung_min_bei_95"] - min(z["ueberdeckung"]["95"] for z in ei["abschnitte"])) < 1e-12
+           and abs(ei["ueberdeckung_max_bei_95"] - max(z["ueberdeckung"]["95"] for z in ei["abschnitte"])) < 1e-12
+           and len(ei["ueberdeckung_bruchjahre_bei_95"]) == 1 and 0.5 < ei["ueberdeckung_bruchjahre_bei_95"][0] <= 1.0
+           and 0.0 < ei["anteil_gleiche_bruchjahre"] <= 1.0, "Eichung: Zusammenfassung passt zu den Abschnitten")
+    soll = [a for a in nv if all(z["ueberdeckung"][a] >= 0.95 for z in ei["abschnitte"])]
+    pruefe(ei["niveau_geeicht_prozent"] == (float(soll[0]) if soll else None) and ei["art"] == ("geeicht" if soll else "naeherung"),
+           "Eichung: kleinstes Niveau, das 95 Prozent fuer jede Rate erreicht (%s)" % ei["niveau_geeicht_prozent"])
+    pruefe(abs(ei["standardfehler_bei_ziel"] - (0.95 * 0.05 / ei["reihen_angepasst"]) ** 0.5) < 1e-12, "Eichung: Standardfehler")
+    ei2 = pw.eichung(erg, reihen=150, B=199)
+    pruefe({k: v for k, v in ei.items() if k != "sekunden"} == {k: v for k, v in ei2.items() if k != "sekunden"}, "Eichung: gleicher Startwert, gleiches Ergebnis")
+    ei3 = pw.eichung(erg, reihen=150, B=199, saat=5)
+    pruefe([z["ueberdeckung"] for z in ei3["abschnitte"]] != [z["ueberdeckung"] for z in ei["abschnitte"]]
+           and [z["intervall_prozent"] for z in ei3["abschnitte"]] == [z["intervall_prozent"] for z in ei["abschnitte"]],
+           "Eichung: anderer Startwert, andere Reihen, dieselben Intervalle der echten Reihe")
+    # Wahl des Niveaus: jede Rate muss das Ziel erreichen
+    ue = {0.95: [0.96, 0.90, 0.93], 0.975: [0.97, 0.94, 0.95], 0.99: [0.99, 0.95, 0.96], 0.995: [0.995, 0.97, 0.98]}
+    pruefe(pw.waehle_niveau(ue, 0.95) == 0.99 and pw.waehle_niveau(ue, 0.97) == 0.995 and pw.waehle_niveau(ue, 0.98) is None
+           and pw.waehle_niveau({0.99: [0.96], 0.95: [0.95]}, 0.95) == 0.95 and pw.waehle_niveau({0.95: [0.949999]}, 0.95) is None,
+           "Eichung: gewaehlt wird das kleinste Niveau, bei dem jede Rate das Ziel erreicht; genau das Ziel reicht")
+    pruefe(all(z["intervall_prozent"]["99.5"][0] < z["intervall_prozent"]["95"][0] and z["intervall_prozent"]["95"][1] < z["intervall_prozent"]["99.5"][1]
+               for z in ei["abschnitte"]), "Eichung: das Intervall zum Niveau 99,5 ist breiter als das zum Niveau 95")
+    # jede Reihe bekommt eigene Ziehungen; die echte Reihe die des Ergebnisses
+    echt_res, staende = pw.resampling, []
+
+    def merke(*a, **k):
+        staende.append(str(k["rng"].bit_generator.state["state"]))
+        return echt_res(*a, **k)
+    pw.resampling = merke
+    try:
+        pw.eichung(erg, reihen=120, B=49)
+    finally:
+        pw.resampling = echt_res
+    pruefe(len(staende) >= 109 and len(set(staende)) == len(staende), "Eichung: jede Reihe hat eigene Ziehungen (%d Aufrufe, %d verschiedene Zustaende)" % (len(staende), len(set(staende))))
+    # Reihen, die sich nicht anpassen lassen, zaehlen nicht mit; zu viele davon brechen ab
+    echt_fit = pw.zaehl_anpassung
+
+    def stoere(jede):
+        zaehler = {"n": 0}
+
+        def fit(*a, **k):
+            zaehler["n"] += 1
+            if zaehler["n"] > 1 and (zaehler["n"] - 2) % jede == 0:      # der erste Aufruf gilt der echten Reihe
+                raise ValueError("erfundene Stoerung")
+            return echt_fit(*a, **k)
+        return fit
+    pw.zaehl_anpassung = stoere(10)
+    try:
+        teil = pw.eichung(erg, reihen=120, B=99)
+    finally:
+        pw.zaehl_anpassung = echt_fit
+    werte = [z["ueberdeckung"][a] * 108 for z in teil["abschnitte"] for a in nv]
+    pruefe(teil["reihen"] == 120 and teil["reihen_angepasst"] == 108 and all(abs(w - round(w)) < 1e-9 for w in werte)
+           and abs(teil["standardfehler_bei_ziel"] - (0.95 * 0.05 / 108) ** 0.5) < 1e-12 and any(abs(w * 0.9 - round(w * 0.9)) > 1e-6 for w in werte),
+           "Eichung: Anteile ueber die angepassten Reihen (108 von 120)")
+    pw.zaehl_anpassung = stoere(5)
+    try:
+        pw.eichung(erg, reihen=120, B=99)
+        pruefe(False, "Eichung: zu wenige anpassbare Reihen werden abgelehnt")
+    except ValueError as ex:
+        pruefe("zu wenige Reihen" in str(ex), "Eichung: zu wenige anpassbare Reihen werden abgelehnt")
+    finally:
+        pw.zaehl_anpassung = echt_fit
+    tief = pw.eichung(erg, reihen=120, B=99, ziel=0.01)
+    hoch = pw.eichung(erg, reihen=120, B=99, niveaus=(0.95,), ziel=0.999999)
+    pruefe(tief["niveau_geeicht_prozent"] == 95.0 and tief["art"] == "geeicht" and hoch["niveau_geeicht_prozent"] is None
+           and hoch["art"] == "naeherung", "Eichung: Ziel entscheidet ueber geeicht oder Naeherung")
+    for name, aend in (("Intervall verfaelscht", lambda d: d["ergebnis"]["abschnitte"][0]["wachstum_intervall_prozent"].__setitem__(0, d["ergebnis"]["abschnitte"][0]["wachstum_intervall_prozent"][0] + 0.01)),
+                       ("Bruchjahr verfaelscht", lambda d: d["ergebnis"]["bruchjahre"].__setitem__(0, d["ergebnis"]["bruchjahre"][0] + 6)),
+                       ("anderes Modell", lambda d: d["einstellungen"].__setitem__("modell", "log")),
+                       ("anderer Startwert der Ziehungen", lambda d: d["einstellungen"].__setitem__("saat", 99))):
+        d = json.loads(json.dumps(erg))
+        aend(d)
+        try:
+            pw.eichung(d, reihen=120, B=99)
+            pruefe(False, "Eichung: %s wird abgelehnt" % name)
+        except ValueError:
+            pruefe(True, "")
+    for arg in ({"niveaus": (0.99,)}, {"niveaus": (0.95, 1.0)}, {"ziel": 1.0}, {"ziel": 0.0}):
+        try:
+            pw.eichung(erg, reihen=120, B=99, **arg)
+            pruefe(False, "Eichung: unzulaessige Angabe %s wird abgelehnt" % arg)
+        except ValueError:
+            pruefe(True, "")
+    # E3 Tabelle, Kopf, CSV und Bericht mit und ohne Eichung
+    ohne = json.loads(json.dumps(erg))
+    pruefe(pw.raten_art(ohne) == "naeherung" and pw.kopfzeile(ohne, "de")[2] == "Wachstum je Jahr (Intervall, N\u00e4herung)"
+           and pw.kopfzeile(ohne, "en")[2] == "Growth per year (interval, approximate)" and len(pw.kopfzeile(ohne)) == 6,
+           "Eichung: ohne Eichung heisst das Intervall Naeherung")
+    pruefe("zu eng" in pw.fuss_raten(ohne, "de") and "Überdeckung" not in pw.fuss_raten(ohne, "de") and "too narrow" in pw.fuss_raten(ohne, "en"),
+           "Eichung: Fusszeile ohne Eichung")
+    mit = json.loads(json.dumps(erg))
+    mit["eichung"] = json.loads(json.dumps(ei))
+    mit["eichung"]["niveau_geeicht_prozent"], mit["eichung"]["art"] = 99.0, "geeicht"
+    for ab, z in zip(mit["ergebnis"]["abschnitte"], ei["abschnitte"]):
+        ab["wachstum_intervall_geeicht_prozent"] = list(z["intervall_prozent"]["99"])
+    z0 = pw.phasen_zeilen(mit, "de")[0]["wachstum"]
+    lo, hi = ei["abschnitte"][0]["intervall_prozent"]["99"]
+    pruefe(pw.raten_art(mit) == "geeicht" and pw._zahl(lo, 1) in z0 and pw._zahl(hi, 1) in z0
+           and pw.raten_intervall(mit, mit["ergebnis"]["abschnitte"][0]) == [lo, hi]
+           and pw.raten_intervall(ohne, ohne["ergebnis"]["abschnitte"][0]) == ohne["ergebnis"]["abschnitte"][0]["wachstum_intervall_prozent"],
+           "Eichung: Tabelle nennt das geeichte Intervall")
+    pruefe(pw.kopfzeile(mit, "de")[2] == "Wachstum je Jahr (95-%-Intervall, geeicht)" and pw.kopfzeile(mit, "en")[2] == "Growth per year (95% interval, calibrated)"
+           and "99,0 %" in pw.fuss_raten(mit, "de") and "geeicht an" in pw.fuss_raten(mit, "de"), "Eichung: Kopf und Fusszeile mit Eichung")
+    schwach = json.loads(json.dumps(mit))
+    schwach["eichung"]["niveau_geeicht_prozent"], schwach["eichung"]["art"] = None, "naeherung"
+    pruefe(pw.raten_art(schwach) == "naeherung" and "gemessene Überdeckung" in pw.fuss_raten(schwach, "de")
+           and pw.raten_intervall(schwach, schwach["ergebnis"]["abschnitte"][0]) == schwach["ergebnis"]["abschnitte"][0]["wachstum_intervall_prozent"],
+           "Eichung: ohne erreichtes Ziel bleibt es bei der Naeherung, mit gemessener Ueberdeckung")
+    for d, wort in ((mit, "geeicht"), (ohne, "N\u00e4herung")):
+        pfad = os.path.join(ordner, "eich_%s.csv" % wort[:3])
+        pw.schreibe_phasen_csv(d, pfad)
+        zl = list(csv.reader(io.open(pfad, encoding="utf-8-sig"), delimiter=";"))
+        pruefe(len(zl[0]) == 15 and zl[0][-1] == "intervall_der_rate" and all(z[-1] == wort for z in zl[1:]), "Eichung: CSV nennt die Art des Intervalls (%s)" % wort)
+    text = pw.kurzbericht(mit)
+    pruefe("## Intervalle der Wachstumsraten" in text and "Niveau 97,5 %" in text and "Geeicht: Mit dem Niveau 99,0 %" in text
+           and ("Eichung mit phasenwahl.py %s an " % pw.VERSION) in text
+           and "\u2014" not in text and "\u2013" not in text, "Eichung: Kurzbericht mit Eichung")
+    text0 = pw.kurzbericht(ohne)
+    pruefe("## Intervalle der Wachstumsraten" not in text0 and "Näherung aus Resampling" in text0, "Eichung: Kurzbericht ohne Eichung")
+    pruefe("Kein geprüftes Niveau erreicht" in pw.kurzbericht(schwach), "Eichung: Kurzbericht, wenn kein Niveau reicht")
+    # E4 letztes Jahr nahe an der Grenze
+    nah, fern = json.loads(json.dumps(ohne)), json.loads(json.dumps(ohne))
+    nah["letztes_jahr"]["p_tief"], fern["letztes_jahr"]["p_tief"] = 0.046, 0.5
+    pruefe("nahe an der Grenze von 0,05" in pw.kurzbericht(nah) and "nahe an der Grenze" not in pw.kurzbericht(fern), "Eichung: Naehe des letzten Jahres zur Grenze genannt")
+    # E5 Kommandozeile: das Ergebnis bleibt, die Ausgabe kommt in einen anderen Ordner
+    a, b = os.path.join(ordner, "eich_a"), os.path.join(ordner, "eich_b")
+    os.makedirs(a)
+    pw._schreibe_json(erg, os.path.join(a, "phasenwahl_eich.json"))
+    h = hashlib.sha256(io.open(os.path.join(a, "phasenwahl_eich.json"), "rb").read()).hexdigest()
+    try:
+        pw.main(["eiche", "--ergebnis", os.path.join(a, "phasenwahl_eich.json"), "--ordner", a, "--reihen", "120", "--ziehungen", "99", "--still"])
+        pruefe(False, "Eichung: derselbe Ordner wird abgelehnt")
+    except SystemExit:
+        pruefe(True, "")
+    rc = pw.main(["eiche", "--ergebnis", os.path.join(a, "phasenwahl_eich.json"), "--ordner", b, "--reihen", "120", "--ziehungen", "99",
+                  "--still", "--ohne-abbildung"])
+    neu = json.load(io.open(os.path.join(b, "phasenwahl_eich.json"), encoding="utf-8"))
+    pruefe(rc == 0 and neu["eichung"]["ergebnis_sha256"] == h and neu["eichung"]["reihen"] == 120
+           and hashlib.sha256(io.open(os.path.join(a, "phasenwahl_eich.json"), "rb").read()).hexdigest() == h
+           and sorted(os.listdir(b)) == ["phasenwahl_eich.json", "phasenwahl_eich_bericht.md", "phasenwahl_eich_phasen.csv"]
+           and sorted(os.listdir(a)) == ["phasenwahl_eich.json"], "Eichung: Kommandozeile schreibt in den neuen Ordner, das Ergebnis bleibt")
+    alt_ohne = {k: v for k, v in erg.items()}
+    neu_ohne = {k: v for k, v in neu.items() if k != "eichung"}
+    for ab in neu_ohne["ergebnis"]["abschnitte"]:
+        ab.pop("wachstum_intervall_geeicht_prozent", None)
+    pruefe(neu_ohne == alt_ohne, "Eichung: alles Uebrige im Ergebnis bleibt gleich")
+    try:
+        bilder = pw.zeichne(mit, os.path.join(ordner, "eich_bild"), sprache="de") + pw.zeichne(ohne, os.path.join(ordner, "eich_bild_ohne"), sprache="en")
+        pruefe(all(os.path.getsize(x) > 20000 for x in bilder if x.endswith(".png")), "Eichung: Abbildungen mit und ohne Eichung")
+    except ImportError:
+        print("Hinweis: matplotlib fehlt, Abbildung nicht geprueft")
+
+
 def t7_quelltext():
     """Der Quelltext enthaelt keine Gedankenstriche."""
     for name in ("phasenwahl.py", "test_phasenwahl.py", os.path.join("pruefung", "test_phasenwahl.py"), os.path.join("pruefung", "simulation.py"),
@@ -271,7 +454,7 @@ def main():
     with tempfile.TemporaryDirectory() as ordner:
         for name, f in (("Suche", t1_suche), ("Reihe", t2_reihe), ("Zaehlmodell", t3_zaehlmodell), ("Test und Kern", t4_test_und_kern),
                         ("Auswertung", lambda: t5_auswertung(ordner)), ("Letztes Jahr", lambda: t5b_letztes_jahr(ordner)),
-                        ("Korpus", lambda: t6_korpus(ordner)), ("Quelltext", t7_quelltext)):
+                        ("Korpus", lambda: t6_korpus(ordner)), ("Eichung", lambda: t8_eichung(ordner)), ("Quelltext", t7_quelltext)):
             vorher = dict(ZAHL)
             f()
             print("%-14s %3d Pruefungen, %d Fehler" % (name, ZAHL["pruefungen"] - vorher["pruefungen"], ZAHL["fehler"] - vorher["fehler"]), flush=True)
