@@ -1,6 +1,6 @@
 # Phasenschalter (Fahrplan Rang 8, Stufe 1) und Schritt 2 mit den 18 Fassungen, Stand 22.12.2026
 
-Feld und Phase sind Einträge der Tabelle `phasen.json` statt zweier fest eingebauter Phasen. Mit dem Eintrag `quantum_bisher` läuft alles wie im berichteten Lauf v2.5.2 und in V2.6. Seit dem 22.12. stehen die Felder `quantum` und `pic` der Lieferung vom Dezember 2026 in der Tabelle, mit den Phasen aus `phasenwahl.py` (Lauf H-20261222). Der Eintrag `pic_ohne_gemeinsame` ist die Kontrollrechnung K-20261222: PIC ohne die Publikationen, die auch bei Quantum Computing stehen. Bauplan: `Publikation/Analysen/Phasenschalter/Bauplan_Phasenschalter.md`.
+Feld und Phase sind Einträge der Tabelle `phasen.json` statt zweier fest eingebauter Phasen. Mit dem Eintrag `quantum_bisher` läuft alles wie im berichteten Lauf v2.5.2 und in V2.6. Seit dem 22.12. stehen die Felder `quantum` und `pic` der Lieferung vom Dezember 2026 in der Tabelle, mit den Phasen aus `phasenwahl.py` (Lauf H-20261222). Der Eintrag `pic_ohne_gemeinsame` ist die Kontrollrechnung K-20261222: PIC ohne die Publikationen, die auch bei Quantum Computing stehen. Die Einträge `quantum_frueher`, `quantum_spaeter`, `pic_frueher` und `pic_spaeter` gehören zum Lauf G-20261223: dieselben Daten wie `quantum` und `pic`, alle Phasengrenzen ein Jahr früher oder später; den Vergleich rechnet `grenzverschiebung.py` im Pipelineordner. Bauplan: `Publikation/Analysen/Phasenschalter/Bauplan_Phasenschalter.md`.
 
 ## Dateien in diesem Ordner
 
@@ -40,6 +40,7 @@ python3 -I -B test_schicht18.py
 python3 -I -B test_sensitivitaet.py
 python3 -I -B test_efa_schwelle.py
 python3 -I -B test_monte_carlo_baender.py
+python3 -I -B test_grenzverschiebung.py
 python3 -I -B test_referenzen.py
 python3 -I -B test_aufbereitung.py
 ```
@@ -205,5 +206,5 @@ caffeinate -i $PY -I -B phasenschalter/felder_lauf.py --feld <Feld> --lauf <Lauf
 
 ## Grenzen
 
-- In V2.7 auf die 18 Fassungen umgestellt (Stand 18.12.): EFA/PCA, externe Validierung, Visualisierungen, Übergänge, Nullmodelle, Abbildungen, Supplement und Sensitivität. Offen sind die Phasengrenze und das Citation-Topic-Profil (`LIESMICH_V2.7.md`).
+- In V2.7 auf die 18 Fassungen umgestellt (Stand 18.12.): EFA/PCA, externe Validierung, Visualisierungen, Übergänge, Nullmodelle, Abbildungen, Supplement und Sensitivität. Offen sind die Abbildung zur Phasengrenze und das Citation-Topic-Profil (`LIESMICH_V2.7.md`).
 - Andere Phasen für dieselben Daten brauchen eigene Einträge in der Tabelle mit eigener `wurzel`; die übernommenen Dateien der Lieferung lassen sich dafür weiter nutzen.
