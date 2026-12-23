@@ -33,6 +33,14 @@ mit schritt2_18.py im Modus rechnung.
       Zugehoerigkeiten wie nach den Regeln des berichteten Laufs; ein weites Feld laesst DS1 nach den alten Regeln ausfallen,
       nach den neuen nicht. Zitationsindikatoren ohne das laufende Jahr gegen eine eigene Rechnung mit pandas; in einer
       Phase, die vorher endet, nur die Zaehlung. Das Ergebnis nennt die Werte der Rechenregeln.
+  S9  Analysen auf Wunsch mit dem Rechner der 18 Fassungen (Rechnungen R2 und R3 vom 23.12.2026): Halbierung mit bestandenem
+      Selbsttest (PE1 und IP1 des Laufs auf allen Dokumenten wiedergegeben); DS2 mit dem ersten Jahr aus dem ganzen Feld gegen
+      eine eigene Rechnung mit pandas, in der ersten Phase nichts zu rechnen, der Lesezugriff auf die fruehere Phase im
+      Zugriffsprotokoll; Kennwerte fuer die Uebergaenge mit Zentroiden wie eine eigene Rechnung und Begriffen wie in
+      Schritt 1, also aus der bereinigten Phasendatei und nicht aus der rohen, die Schritt 2 liest (Lesezugriff im
+      Zugriffsprotokoll; Abbruch vor der ersten Clusterung, wenn die Begriffe des Laufs nicht wiedergegeben werden oder
+      die bereinigte Datei andere Dokumente behaelt). Der Prior nennt, ob DS3 zaehlt; die Uebernahme verweigert eine
+      Tabelle ohne diese Angabe, wenn DS3 nicht zaehlt.
 
 Aufruf (im Pipelineordner, braucht numpy, pandas, scipy, scikit-learn):
   python3 -I -B phasenschalter/test_schritt2_18.py --skripte <V2.6-Skripte> [--protokoll D]
@@ -42,6 +50,7 @@ import csv
 import json
 import os
 import pickle
+import re
 import shutil
 import subprocess
 import sys
@@ -173,7 +182,8 @@ def baue_baum(w, skripte):
     for f in ("phasen.py", "phasen.json", "schritt2_18.py", "t2_schritt2.py", "wiedergabe.py", "felder_lauf.py",
               "rechner18.py"):
         shutil.copy2(HIER / f, w / "phasenschalter" / f)
-    for f in ("config.py", "step02_indicators.py", "step05_sensitivity.py", "step01c_tem_robustness.py"):
+    for f in ("config.py", "step02_indicators.py", "step05_sensitivity.py", "step01c_tem_robustness.py",
+              "step01_topic_modeling.py"):
         shutil.copy2(V26_ECHT / f, w / f)
     tab = json.loads((HIER / "phasen.json").read_text(encoding="utf-8"))
     f5 = json.loads(json.dumps(FELD_JSON))
@@ -712,6 +722,238 @@ def teil_s8(w):
        and ber["schalter"]["rechenregeln"] == regeln, "S8 Bericht der Sensitivitaet: neue Tabellen mit Pruefsumme, Werte der Rechenregeln")
 
 
+ERSATZ_SBERT = '''class SentenceTransformer:
+    def __init__(self, *a, **k):
+        raise RuntimeError("Platzhalter: in diesem Test wird kein Modell geladen")
+'''
+
+
+BEGRIFFE_SCHRITT1 = r'''
+import pickle, sys
+from pathlib import Path
+import numpy as np
+import pandas as pd
+sys.path.insert(0, ".")
+import step01_topic_modeling as s1
+datei, pkl, j0, j1, ziel = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4]), sys.argv[5]
+s1.PHASE_YEAR_MIN, s1.PHASE_YEAR_MAX = j0, j1
+df = s1.load_and_clean(Path(datei))
+with open(pkl, "rb") as f:
+    labels = np.asarray(pickle.load(f)["labels"])
+begriffe, _ = s1.compute_topic_keywords(df, labels)
+pd.DataFrame([{"topic": t, "keyword": k, "score": w} for t, kws in begriffe.items() for k, w in kws]).to_csv(ziel, index=False)
+'''
+
+
+def begriffe_schritt1(w, ersatz, datei, pkl, jahre, ziel):
+    """topic_keywords.csv, wie Schritt 1 sie aus einer Phasendatei bildet (load_and_clean, compute_topic_keywords), in
+    einem eigenen Prozess im Pipelineordner. Rueckgabe: Begriffe je Topic in der Folge der Datei."""
+    import pandas as pd
+    r = lauf_py(w, ["-c", BEGRIFFE_SCHRITT1, str(datei), str(pkl), str(jahre[0]), str(jahre[1]), str(ziel)], pythonpath=ersatz)
+    if r.returncode != 0:
+        raise SystemExit("Begriffe wie in Schritt 1 nicht gebildet: " + (r.stdout + r.stderr)[-800:])
+    t = pd.read_csv(ziel, dtype={"keyword": str}, keep_default_na=False)
+    return {int(k): g["keyword"].tolist() for k, g in t.groupby("topic", sort=True) if int(k) != -1}
+
+
+def bereinigte_dateien(w, basis, ersatz):
+    """Bereinigte Phasendateien fuer S9, deren Text sich von den rohen unterscheidet: ohne die Verlagssaetze und ohne
+    einen Begriff, der in der rohen Fassung zu den Begriffen eines Topics gehoert. Dazu topic_keywords.csv je Phase, wie
+    Schritt 1 sie aus der bereinigten Datei bildet. Rueckgabe je Phase: Begriffe aus der bereinigten und aus der rohen
+    Fassung, der entfernte Begriff."""
+    import re
+    import pandas as pd
+    aus = {}
+    for ph in FELD_JSON["phasen"]:
+        nr = ph["nr"]
+        roh = pd.read_csv(basis / ph["daten_roh"])
+        ref = basis / "prior" / ph["ausgabe"]
+        kanon = pd.DataFrame({"Title": roh["Title"], "Abstract": roh["Abstract"], "Year": roh["Publication Year"]})
+        kanon.to_csv(basis / f"s9_roh_p{nr}.csv", index=False)
+        aus_roh = begriffe_schritt1(w, ersatz, basis / f"s9_roh_p{nr}.csv", ref / "model_results.pkl", ph["jahre"], basis / f"s9_begriffe_roh_p{nr}.csv")
+        wort = aus_roh[3][0]
+        rein = kanon.copy()
+        for spalte in ("Title", "Abstract"):
+            rein[spalte] = (rein[spalte].fillna("").str.replace(r"\(c\) \d{4} Elsevier Ltd\. All rights reserved\.", "", regex=True)
+                            .str.replace("Published by AIP Publishing.", "", regex=False)
+                            .str.replace(rf"(?i)\b{re.escape(wort)}\b", "", regex=True).str.replace(r"\s+", " ", regex=True).str.strip())
+        rein.loc[roh["Abstract"].isna(), "Abstract"] = None
+        rein.to_csv(basis / ph["daten_bereinigt"], index=False)
+        aus[nr] = {"bereinigt": begriffe_schritt1(w, ersatz, basis / ph["daten_bereinigt"], ref / "model_results.pkl", ph["jahre"], ref / "topic_keywords.csv"),
+                   "roh": aus_roh, "wort": wort, "roh_datei": basis / f"s9_begriffe_roh_p{nr}.csv"}
+    return aus
+
+
+def phrasen_eigen(text):
+    """Zweite Umsetzung von backtest_kandidaten.phrasen: Uni- und Bigramme in Laeufen aus Inhaltswoertern."""
+    import re
+    from sklearn.feature_extraction.text import ENGLISH_STOP_WORDS
+    aus = set()
+    for seg in re.split(r"[.,;:!?()\[\]{}\"/]+", text.lower()):
+        lauf = []
+        for roh in seg.split() + [None]:
+            w = roh.strip("-'") if roh is not None else ""
+            if roh is not None and len(w) >= 2 and w not in ENGLISH_STOP_WORDS and re.fullmatch(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*", w):
+                lauf.append(w)
+                continue
+            aus.update(lauf)
+            aus.update(a + " " + b for a, b in zip(lauf, lauf[1:]))
+            lauf = []
+    return aus
+
+
+def teil_s9(w):
+    """Analysen auf Wunsch im Lauf R-20991231-S9 (Basis und Satzwerte aus S7, kleines Raster)."""
+    import numpy as np
+    import pandas as pd
+    from scipy.stats import spearmanr
+    ersatz = w.parent / "ersatz"
+    (ersatz / "sentence_transformers").mkdir(parents=True, exist_ok=True)
+    (ersatz / "sentence_transformers" / "__init__.py").write_text(ERSATZ_SBERT, encoding="utf-8")
+    basis, A, L = w / "output_s7_basis", "R-20991231-S7A", "R-20991231-S9"
+    kw = bereinigte_dateien(w, basis, ersatz)
+    ok(all(k["wort"] in k["roh"][3] and k["wort"] not in k["bereinigt"][3] and k["roh"] != k["bereinigt"] for k in kw.values()),
+       f"S9 Vorbereitung: Die Begriffe aus der rohen und aus der bereinigten Phasendatei unterscheiden sich ({[k['wort'] for k in kw.values()]})")
+    r = s18(w, ["alles", "--feld", "s18", "--basis", "output_s7_basis", "--lauf", L, "--satzwerte-von", A, "--sensitivitaet", "--sens-nur",
+                "alpha,halbierung,ds2_feld,uebergaenge", "--sens-raster", "klein"], pythonpath=ersatz)
+    if not ok(r.returncode == 0, "S9 Lauf mit den Analysen auf Wunsch durchgelaufen" + ("" if r.returncode == 0 else f" ({(r.stdout + r.stderr)[-1200:]})")):
+        return
+    W = basis / "prior" / "v26" / L
+    P1, P2 = W / "phase1" / "sensitivitaet", W / "phase2" / "sensitivitaet"
+    namen = {p.name for p in P2.iterdir()}
+    ok(namen == {"sensitivity_parameter_alpha.csv", "sensitivity_splithalf.csv", "sensitivity_splithalf_runs.csv", "sensitivity_ds2_field.csv",
+                 "sensitivity_ds2_field_topics.csv", "sensitivity_transition_clusterings.csv", "sensitivity_report.md", "sensitivitaet_ergebnis.json",
+                 "uebergaenge"} and {p.name for p in P1.iterdir()} == namen - {"sensitivity_ds2_field_topics.csv"},
+       f"S9 Dateien der vier Analysen; in der ersten Phase keine Tabelle je Topic zu DS2 ({sorted(namen)})")
+    # Halbierung: Selbsttest bestanden (sonst waere der Lauf abgebrochen), Tabellen in der richtigen Form
+    sh = pd.read_csv(P2 / "sensitivity_splithalf.csv", keep_default_na=False, na_values=[""])
+    lf = pd.read_csv(P2 / "sensitivity_splithalf_runs.csv")
+    ok(sh["indicator"].tolist() == ["IP1", "PE1"] and (sh["n_topics"] == 6).all() and len(lf) == 6 and (lf["n_topics"] == 6).all()
+       and sh["note"].str.contains("not computable").all() and lf["rho"].isna().all(),
+       "S9 Halbierung: Selbsttest des Rechners bestanden, drei Teilungen, bei sechs Topics keine Rangkorrelation (erst ueber zehn)")
+    # DS2 mit dem ersten Jahr aus dem ganzen Feld, gegen eine eigene Rechnung
+    z1 = pd.read_csv(P1 / "sensitivity_ds2_field.csv", keep_default_na=False).iloc[0]
+    z2 = pd.read_csv(P2 / "sensitivity_ds2_field.csv", keep_default_na=False, na_values=[""]).iloc[0]
+    je = pd.read_csv(P2 / "sensitivity_ds2_field_topics.csv", index_col="topic", float_precision="round_trip")
+    ok("first phase" in z1["note"], "S9 DS2 ueber das Feld: in der ersten Phase nichts zu rechnen")
+    d1, d2 = pd.read_csv(basis / "s_p1.csv"), pd.read_csv(basis / "s_p2.csv")
+    with open(basis / "prior" / "output_phase2" / "model_results.pkl", "rb") as f:
+        lab = np.asarray(pickle.load(f)["labels"])
+    text = lambda d: (d["Title"].fillna("") + ". " + d["Abstract"].fillna("")).tolist()
+    ph2, ph1 = [phrasen_eigen(x) for x in text(d2)], [phrasen_eigen(x) for x in text(d1)]
+    j2, j1 = d2["Publication Year"].to_numpy(int), d1["Publication Year"].to_numpy(int)
+    zahl = {}
+    for menge in ph2:
+        for q in menge:
+            zahl[q] = zahl.get(q, 0) + 1
+    vok = {q for q, c in zahl.items() if 2 <= c <= 0.25 * len(ph2)}
+    erst2, erst1 = {}, {}
+    for menge, jahr in zip(ph2, j2):
+        for q in menge & vok:
+            erst2[q] = min(erst2.get(q, 10 ** 6), int(jahr))
+    for menge, jahr in zip(ph1, j1):
+        for q in menge & vok:
+            erst1[q] = min(erst1.get(q, 10 ** 6), int(jahr))
+
+    def ds2(erst):
+        anteil = np.array([np.mean([erst[q] >= jahr - 2 for q in menge & vok]) if menge & vok else np.nan for menge, jahr in zip(ph2, j2)])
+        norm = np.full(len(anteil), np.nan)
+        for jahr in np.unique(j2):
+            m = (j2 == jahr) & ~np.isnan(anteil)
+            norm[m] = anteil[m] - anteil[m].mean()
+        return pd.Series({t_: float(np.nanmean(norm[(lab == t_) & (j2 >= 2011) & ~np.isnan(norm)])) for t_ in sorted(set(lab[lab >= 0].tolist()))})
+    feld_erst = {q: min(erst2[q], erst1.get(q, 10 ** 6)) for q in erst2}
+    eigen_phase, eigen_feld = ds2(erst2), ds2(feld_erst)
+    lauf = pd.read_csv(W / "phase2" / "indicators_18.csv", index_col=0, float_precision="round_trip")["DS2_A3"]
+    ok(list(je.index) == list(lauf.index) and np.allclose(je["ds2_phase"], lauf, atol=1e-12) and np.allclose(je["ds2_phase"], eigen_phase, atol=1e-9),
+       "S9 DS2 mit dem ersten Jahr aus der Phase: wie der Lauf und wie die eigene Rechnung")
+    zaehlt = [(q, jahr) for menge, jahr, t_ in zip(ph2, j2, lab) if jahr >= 2011 and t_ >= 0 for q in menge & vok]
+    neu = sum(1 for q, jahr in zaehlt if erst2[q] >= jahr - 2)
+    aelter = sum(1 for q, jahr in zaehlt if erst2[q] >= jahr - 2 and feld_erst[q] < jahr - 2)
+    ok(np.allclose(je["ds2_field"], eigen_feld, atol=1e-9) and not np.allclose(eigen_feld, eigen_phase, atol=1e-3)
+       and abs(z2["spearman_rho"] - spearmanr(eigen_phase, eigen_feld)[0]) < 1e-9 and int(z2["new_phrase_occurrences"]) == neu
+       and int(z2["of_these_older_in_field"]) == aelter > 0 and abs(z2["share_older_in_field"] - aelter / neu) < 1e-12
+       and int(z2["phrases_in_vocabulary"]) == len(vok) and int(z2["phrases_with_earlier_first_year"]) == sum(1 for q in erst2 if erst1.get(q, 10 ** 6) < erst2[q])
+       and str(z2["earlier_phases"]) == "1" and int(z2["earlier_documents"]) == len(d1) and int(z2["n_topics"]) == 6,
+       f"S9 DS2 mit dem ersten Jahr aus dem ganzen Feld: Werte je Topic, Rangkorrelation und Anteil aelterer Phrasen wie die eigene Rechnung "
+       f"({aelter} von {neu} Eintraegen aelter)")
+    zt = pd.read_csv(W / "phase2" / "zugehoerigkeiten.csv", index_col=0)
+    ok((je["configuration"] == zt["dominant"]).all() and int(z2["n_changed_configuration"]) == int((je["configuration"] != je["configuration_field"]).sum())
+       and np.allclose(je["margin"], zt["margin"], atol=1e-9), "S9 DS2 ueber das Feld: Ausgangslage wie in zugehoerigkeiten.csv, Wechsel der Konfiguration gezaehlt")
+    eig = [json.loads(x) for x in (w / "output_v26_explorativ" / "zugriffsprotokoll.jsonl").read_text(encoding="utf-8").splitlines() if x.strip()]
+    ds = [(e["datei"], e["phase"], e["skript"]) for e in eig if e.get("lauf") == L and "DS2 mit dem ersten Jahr" in e.get("zweck", "")]
+    ok(sorted(ds) == [("output_s7_basis/s_p1.csv", 2, "phasenschalter/schritt2_18.py"), ("output_s7_basis/s_p2.csv", 2, "schritt2_18.py")],
+       f"S9 Zugriffsprotokoll: die Phasendatei der frueheren Phase und die eigene, beide in Phase 2 gelesen ({ds})")
+    # Kennwerte fuer die Uebergaenge
+    tab_ = pd.read_csv(P2 / "sensitivity_transition_clusterings.csv")
+    with np.load(P2 / "uebergaenge" / "clusterung_lauf.npz", allow_pickle=False) as f:
+        c = {k: f[k] for k in f.files}
+    with open(basis / "prior" / "output_phase2" / "model_results.pkl", "rb") as f:
+        emb = np.asarray(pickle.load(f)["embeddings_sbert"])
+    tids = sorted(set(lab[lab >= 0].tolist()))
+    woerter = [set(re_.findall(r"[a-z0-9]+", " ".join(x for x, t_ in zip(text(d2), lab) if t_ == u).lower())) for u in tids for re_ in [__import__("re")]]
+    ok({p.name for p in (P2 / "uebergaenge").iterdir()} == {"clusterung_lauf.npz", "clusterung_101.npz", "clusterung_102.npz"}
+       and tab_["clustering"].astype(str).tolist() == ["lauf", "101", "102"] and c["topics"].tolist() == tids and c["art"].tolist() == zt["dominant"].tolist()
+       and np.allclose(c["zentroide"], np.vstack([emb[lab == u].mean(axis=0) for u in tids])) and c["n"].tolist() == [int((lab == u).sum()) for u in tids],
+       "S9 Kennwerte fuer die Uebergaenge: Lauf und zwei Startwerte; Konfiguration wie im Lauf, Zentroide wie eine eigene Rechnung")
+    ist = {u: [x for x in c["begriffe"][i].tolist() if x] for i, u in enumerate(tids)}
+    ok(c["begriffe"].shape == (6, 15) and ist == kw[2]["bereinigt"] and ist != kw[2]["roh"],
+       "S9 Begriffe je Topic wie in Schritt 1: aus der bereinigten Phasendatei, nicht aus der rohen")
+    with np.load(P2 / "uebergaenge" / "clusterung_101.npz", allow_pickle=False) as f:
+        c101 = {k: f[k] for k in f.files}
+    ok(kw[2]["wort"] not in set(c101["begriffe"].ravel().tolist()) and kw[1]["wort"] not in set(
+        np.load(P1 / "uebergaenge" / "clusterung_101.npz", allow_pickle=False)["begriffe"].ravel().tolist()),
+       "S9 auch fuer einen anderen Startwert kommen die Begriffe aus der bereinigten Datei")
+    rein = [(e["datei"], e["phase"], e["skript"]) for e in eig if e.get("lauf") == L and "bereinigte Phasendatei fuer die Begriffe" in e.get("zweck", "")]
+    ok(sorted(rein) == [("output_s7_basis/s_p1_clean.csv", 1, "phasenschalter/schritt2_18.py"), ("output_s7_basis/s_p2_clean.csv", 2, "phasenschalter/schritt2_18.py")]
+       and "Selbsttest: Begriffe des Laufs wiedergegeben, 6 Topics" in r.stdout,
+       f"S9 Zugriffsprotokoll: bereinigte Phasendatei je Phase einmal gelesen; der Selbsttest steht in der Ausgabe ({rein})")
+    # Begriffe des Laufs nicht wiedergegeben (hier: topic_keywords.csv aus der rohen Fassung), andere Dokumente in der bereinigten Datei
+    ref2 = basis / "prior" / "output_phase2"
+    gut = (ref2 / "topic_keywords.csv").read_bytes()
+    shutil.copy2(kw[2]["roh_datei"], ref2 / "topic_keywords.csv")
+    g = ["alles", "--feld", "s18", "--basis", "output_s7_basis", "--satzwerte-von", A, "--sensitivitaet", "--sens-nur", "uebergaenge", "--sens-raster", "klein",
+         "--phase", "2"]
+    r2 = s18(w, g + ["--lauf", "R-20991231-S9b"], pythonpath=ersatz)
+    text2 = r2.stdout + r2.stderr
+    m2 = re.search(r"geben topic_keywords\.csv des Laufs nicht wieder \((\d) von 6 Topics weichen ab, zuerst \[([0-9, ]+)\]\); nichts gerechnet", text2)
+    ok(r2.returncode != 0 and m2 is not None and int(m2.group(1)) >= 1 and "3" in m2.group(2).split(", ")
+       and not (basis / "prior" / "v26" / "R-20991231-S9b" / "phase2" / "sensitivitaet" / "uebergaenge").exists(),
+       f"S9 Begriffe des Laufs nicht wiedergegeben: Abbruch vor der ersten Clusterung ({m2.group(0)[-70:] if m2 else text2[-300:]})")
+    (ref2 / "topic_keywords.csv").write_bytes(gut)
+    rein2 = basis / "s_p2_clean.csv"
+    ganz = rein2.read_bytes()
+    pd.read_csv(rein2).iloc[1:].to_csv(rein2, index=False)
+    r3 = s18(w, g + ["--lauf", "R-20991231-S9c"], pythonpath=ersatz)
+    ok(r3.returncode != 0 and "behaelt nicht dieselben Dokumente in derselben Folge" in (r3.stdout + r3.stderr),
+       "S9 bereinigte Phasendatei mit anderen Dokumenten: Abbruch")
+    rein2.write_bytes(ganz)
+    # Prior mit Angabe, ob DS3 zaehlt; Uebernahme
+    al = pd.read_csv(P2 / "sensitivity_parameter_alpha.csv", keep_default_na=False, na_values=[""])
+    erg2 = json.loads((W / "phase2" / "schritt2_18_ergebnis.json").read_text(encoding="utf-8"))
+    ok("indicator_valid" in al.columns and (al["indicator_valid"] == ("yes" if "DS3" in erg2["gueltige_fassungen"] else "no")).all()
+       and "Gültige Plätze der Phase" in (P2 / "sensitivity_report.md").read_text(encoding="utf-8"), "S9 Prior: die Tabelle nennt, ob DS3 in der Phase zaehlt; der Bericht beginnt mit den gueltigen Plaetzen")
+    alt = w / "output_s9_alt" / "phase2"
+    shutil.copytree(W / "phase2", alt)
+    e_alt = json.loads((alt / "schritt2_18_ergebnis.json").read_text(encoding="utf-8"))
+    e_alt["gueltige_fassungen"] = [p for p in e_alt["gueltige_fassungen"] if p != "DS3"]
+    (alt / "schritt2_18_ergebnis.json").write_text(json.dumps(e_alt), encoding="utf-8")
+    r_neu = uebernahme_ergebnis(alt / "sensitivitaet", w / "output_s9_ziel_a")
+    tabelle = alt / "sensitivitaet" / "sensitivity_parameter_alpha.csv"
+    ohne = pd.read_csv(tabelle).drop(columns=["indicator_valid", "sd_with_this_alpha", "note"])
+    ohne.to_csv(tabelle, index=False)
+    ber = json.loads((alt / "sensitivitaet" / "sensitivitaet_ergebnis.json").read_text(encoding="utf-8"))
+    import hashlib
+    ber["dateien"]["sensitivity_parameter_alpha.csv"] = hashlib.sha256(tabelle.read_bytes()).hexdigest()[:16]
+    (alt / "sensitivitaet" / "sensitivitaet_ergebnis.json").write_text(json.dumps(ber), encoding="utf-8")
+    r_alt = uebernahme_ergebnis(alt / "sensitivitaet", w / "output_s9_ziel_b")
+    (alt / "schritt2_18_ergebnis.json").write_text(json.dumps(erg2), encoding="utf-8")
+    r_gilt = uebernahme_ergebnis(alt / "sensitivitaet", w / "output_s9_ziel_c")
+    ok(r_neu.returncode == 0 and r_alt.returncode != 0 and "DS3 zaehlt in dieser Phase nicht" in (r_alt.stdout + r_alt.stderr)
+       and not (w / "output_s9_ziel_b").exists() and r_gilt.returncode == 0,
+       "S9 Uebernahme: Tabelle ohne die Angabe wird verweigert, wenn DS3 nicht zaehlt; mit der Angabe oder mit gueltigem DS3 uebernommen")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--skripte", required=True, help="Ordner mit den V2.6-Skripten (v26_entwicklung, phase.py wird ersetzt)")
@@ -741,6 +983,7 @@ def main():
             teil_s6(w)
             teil_s7(w)
             teil_s8(w)
+            teil_s9(w)
     fehler = [t for b, t in ERGEBNIS if not b]
     zeilen = [f"T1 Schritt 2 mit 18 Fassungen: {len(ERGEBNIS)} Pruefungen, {len(fehler)} Fehler"]
     zeilen += [("ok     " if b else "FEHLER ") + t for b, t in ERGEBNIS]

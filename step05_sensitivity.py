@@ -63,11 +63,17 @@ except ImportError:
 
 MEMBERSHIP_COLS = ["m_ws", "m_trend", "m_ec", "m_latent"]
 ANALYSEN = ("alpha", "einheiten", "felder", "startwerte", "latenz", "rechtsrand")
-ANALYSEN_AUF_WUNSCH = ("wiederkehr",)  # nur, wenn nur sie nennt (rechnet je Startwert alle Indikatoren neu)
+# nur, wenn nur sie nennt: wiederkehr und uebergaenge rechnen je Startwert alle Indikatoren neu, halbierung und ds2_feld
+# brauchen einen Rechner mit teilwerte() und ds2_feldweit() (Rechnungen R2 und R3 vom 23.12.2026)
+ANALYSEN_AUF_WUNSCH = ("wiederkehr", "uebergaenge", "halbierung", "ds2_feld")
+HALBIERUNG_TEILUNGEN = 50              # wie K2 der Entwicklung (backtest_phase1.teil_split)
+HALBIERUNG_PLAETZE = ("IP1", "PE1")
+HALBIERUNG_GUT, HALBIERUNG_BEDINGT = 0.75, 0.5   # Baender von K2 fuer den Wert nach Spearman-Brown
+HALBIERUNG_BAND_AB = 30                # darunter stehen die Werte ohne Einstufung
 LATENZ_BETROFFEN = "DI4, IP2"          # Plaetze mit Zitationen (in v2.5.2: "DI4, WP2")
 # kleines Raster fuer Proben: je Parameter ein Wert, ein Startwert
 RASTER_KLEIN = {"alpha": [2], "min_cluster": [15], "min_topic": SENSITIVITY_MIN_TOPIC_SIZE_GRID[1:2], "n_neighbors": [10],
-                "min_samples": [5], "seeds": [0], "wiederkehr": config.WIEDERKEHR_STARTWERTE[:2]}
+                "min_samples": [5], "seeds": [0], "wiederkehr": config.WIEDERKEHR_STARTWERTE[:2], "halbierung": 3}
 STARTWERT_LAUF = 42                    # Startwert von UMAP in Schritt 1
 
 
@@ -231,9 +237,15 @@ def growth_rate_rightedge(output_dir: Path, rechner) -> pd.DataFrame:
 
 
 def parameter_sensitivity_alpha(rechner, alpha_grid=SENSITIVITY_ALPHA_GRID) -> pd.DataFrame:
-    """Prior der Review-Abwesenheit: der Indikator mit anderem alpha und die Wirkung auf die Zugehoerigkeiten."""
+    """Prior der Review-Abwesenheit: der Indikator mit anderem alpha und die Wirkung auf die Zugehoerigkeiten.
+
+    Nennt der Rechner die gueltigen Plaetze (gueltige_plaetze(), Rechner der 18 Fassungen), steht in indicator_valid, ob der
+    Indikator in der Phase in die Zugehoerigkeiten eingeht. Geht er nicht ein, aendert der Prior keine Zugehoerigkeit; die
+    Korrelationen der Zugehoerigkeiten bleiben dann leer, statt 1 zu zeigen (Pruefbericht vom 21.12.2026, Nr. 46)."""
     baseline_memberships, indicator_df = rechner.basis(), rechner.indikatoren()
     spalte = rechner.spalte_review
+    plaetze = getattr(rechner, "gueltige_plaetze", None)
+    zaehlt = None if plaetze is None else bool(spalte in plaetze())
     records = []
     topic_ids = sorted(indicator_df.index.tolist())
     ref_ep3 = indicator_df[spalte].reindex(topic_ids)
@@ -250,6 +262,8 @@ def parameter_sensitivity_alpha(rechner, alpha_grid=SENSITIVITY_ALPHA_GRID) -> p
         mshift = _margin_shift(baseline_memberships, memb_new)
         rho_ep3, pval_ep3 = spearmanr(ref_ep3.values, ep3_series.values,
                                        nan_policy="omit")
+        if zaehlt is False:
+            rhos, mshift = {k: np.nan for k in rhos}, {k: np.nan for k in mshift}
         records.append({
             "param": "review_absence_alpha",
             "value": alpha,
@@ -258,6 +272,10 @@ def parameter_sensitivity_alpha(rechner, alpha_grid=SENSITIVITY_ALPHA_GRID) -> p
             "spearman_rho_ep3": float(rho_ep3) if not np.isnan(rho_ep3) else np.nan,
             "spearman_pvalue_ep3": float(pval_ep3) if not np.isnan(pval_ep3) else np.nan,
         })
+        if zaehlt is not None:
+            records[-1].update({"indicator_valid": "yes" if zaehlt else "no",
+                                "sd_with_this_alpha": float(pd.Series(ep3_series.values, dtype=float).std()),
+                                "note": "" if zaehlt else f"not applicable: {spalte} does not count in this phase"})
     return pd.DataFrame(records)
 
 
@@ -531,6 +549,151 @@ def wiederkehr(rechner, seeds, melde=print) -> tuple:
     return je, pd.DataFrame(laeufe)
 
 
+def _digest_schreiben(pfad: Path, werte: dict, memb: pd.DataFrame, topk: int):
+    """Kennwerte einer Clusterung fuer den Abgleich zweier Phasen: Topics, staerkste Konfiguration, Margin, Zahl der
+    Dokumente, Begriffe und Zentroide. Ohne pickle, damit die Datei ueberall lesbar ist."""
+    t = [int(x) for x in werte["topics"]]
+    art = memb[MEMBERSHIP_COLS].idxmax(axis=1).reindex(t)
+    begriffe = np.array([list(b[:topk]) + [""] * (topk - len(b[:topk])) for b in werte["begriffe"]], dtype=str).reshape(len(t), topk)
+    np.savez_compressed(pfad, topics=np.asarray(t, dtype=np.int64), art=art.to_numpy().astype(str),
+                        margin=memb["margin"].reindex(t).to_numpy(float), n=np.asarray(werte["n"], dtype=np.int64),
+                        zentroide=np.asarray(werte["zentroide"], dtype=np.float64), begriffe=begriffe)
+
+
+def uebergaenge(rechner, seeds, output_dir: Path, melde=print) -> pd.DataFrame:
+    """Kennwerte fuer die Uebergaenge ueber mehrere Clusterungen (Rechnung R2): je Startwert von UMAP neue Einheiten mit
+    den Einstellungen des Laufs wie in wiederkehr(), alle Indikatoren neu (rechner.neu), dazu Begriffe und Zentroide je
+    Topic (rechner.abgleichswerte). Je Clusterung entsteht output_dir/uebergaenge/clusterung_<Startwert>.npz, fuer die
+    Zuordnung des Laufs clusterung_lauf.npz. Verbunden und ausgezaehlt werden die Phasen in uebergaenge_clusterungen.py.
+    Vorher ein Selbsttest: Die Begriffe fuer die Zuordnung des Laufs muessen topic_keywords.csv des Laufs wiedergeben, sonst
+    Abbruch vor der ersten Clusterung.
+
+    Rueckgabe: Tabelle je Clusterung mit der Zahl der Topics und den Anteilen der Konfigurationen."""
+    import hdbscan
+    from config import UMAP_N_NEIGHBORS, HDBSCAN_CLUSTER_METHOD, CTFIDF_TOP_N_WORDS
+
+    probe = rechner.abgleichswerte_selbsttest()
+    if not probe["bestanden"]:
+        raise SystemExit("uebergaenge: Die Begriffe fuer die Zuordnung des Laufs geben topic_keywords.csv des Laufs nicht wieder ("
+                         + (probe.get("grund") or f"{probe.get('topics_abweichend')} von {probe.get('topics')} Topics weichen ab, "
+                            f"zuerst {probe.get('erste_abweichende')}") + "); nichts gerechnet")
+    melde(f"  Selbsttest: Begriffe des Laufs wiedergegeben, {probe['topics']} Topics")
+    ziel = Path(output_dir) / "uebergaenge"
+    ziel.mkdir(parents=True, exist_ok=True)
+    a = np.asarray(rechner.labels)
+    zeilen = []
+
+    def eine(name, labels, memb):
+        werte = rechner.abgleichswerte(labels)
+        _digest_schreiben(ziel / f"clusterung_{name}.npz", werte, memb, CTFIDF_TOP_N_WORDS)
+        art = memb[MEMBERSHIP_COLS].idxmax(axis=1)
+        zeilen.append({"clustering": str(name), "n_topics": int(len(werte["topics"])), "n_noise": int((np.asarray(labels) == -1).sum()),
+                       **{f"share_{c}": float((art == c).mean()) for c in MEMBERSHIP_COLS},
+                       "share_margin_below_0_10": float((memb["margin"] < 0.10).mean())})
+
+    eine("lauf", a, rechner.basis())
+    for seed in seeds:
+        red = umap_reduktion(rechner.emb, UMAP_N_NEIGHBORS, seed)
+        b = hdbscan.HDBSCAN(min_cluster_size=HDBSCAN_MIN_CLUSTER_SIZE, min_samples=HDBSCAN_MIN_SAMPLES,
+                            cluster_selection_method=HDBSCAN_CLUSTER_METHOD).fit_predict(red)
+        if not (b >= 0).any():
+            zeilen.append({"clustering": str(seed), "n_topics": 0, "n_noise": int(len(b))})
+            melde(f"  Startwert {seed}: keine Topics, keine Kennwerte")
+            continue
+        eine(seed, b, rechner.neu(b, red))
+        melde(f"  Startwert {seed}: {zeilen[-1]['n_topics']} Topics, Kennwerte geschrieben")
+    return pd.DataFrame(zeilen)
+
+
+def _rho_haelften(a: pd.Series, b: pd.Series) -> float:
+    """Spearman zweier Haelften ueber die Topics wie in backtest_phase1.rho: nur mit mehr als zehn Topics mit Wert."""
+    ok = a.notna() & b.notna()
+    return float(spearmanr(a[ok], b[ok])[0]) if ok.sum() > 10 else float("nan")
+
+
+def halbierung(rechner, teilungen=HALBIERUNG_TEILUNGEN, melde=print) -> tuple:
+    """Zuverlaessigkeit von IP1 und PE1 auf zwei zufaelligen Haelften der Publikationen (Rechnung R3, Teil 2b 10.4), wie K2
+    der Entwicklung (backtest_phase1.teil_split): je Topic die Publikationen zufaellig halbiert, alle Topics zugleich, die
+    Publikationen ohne Topic in beiden Haelften, Startwert 1000 plus Nummer der Teilung. Je Teilung die Rangkorrelation der
+    Haelften ueber die Topics; das Mittel wird nach Spearman-Brown hochgerechnet. Einstufung wie K2 (ab 0,75 good, ab 0,5
+    conditional, darunter failed), unter 30 Topics ohne Einstufung.
+
+    Rueckgabe: Tabelle je Platz und Tabelle je Teilung."""
+    probe = rechner.teilwerte_selbsttest()
+    if not probe["bestanden"]:
+        raise SystemExit("halbierung: Die Teilwerte auf allen Dokumenten geben PE1 und IP1 des Laufs nicht wieder")
+    labels = np.asarray(rechner.labels)
+    rausch = np.where(labels < 0)[0]
+    tids = sorted(set(labels[labels >= 0].tolist()))
+    laeufe = []
+    for r in range(int(teilungen)):
+        rng = np.random.default_rng(1000 + r)
+        a, b = [], []
+        for t in tids:
+            idx = rng.permutation(np.where(labels == t)[0])
+            h = len(idx) // 2
+            a.append(idx[:h])
+            b.append(idx[h:])
+        wa = rechner.teilwerte(np.concatenate([rausch] + a))
+        wb = rechner.teilwerte(np.concatenate([rausch] + b))
+        for platz in HALBIERUNG_PLAETZE:
+            x, y = wa[platz].reindex(tids), wb[platz].reindex(tids)
+            laeufe.append({"split": r, "indicator": platz, "rho": _rho_haelften(x, y), "n_topics": int((x.notna() & y.notna()).sum())})
+        if (r + 1) % 10 == 0:
+            melde(f"  Teilung {r + 1} von {int(teilungen)}")
+    laeufe = pd.DataFrame(laeufe)
+    zeilen = []
+    for platz in HALBIERUNG_PLAETZE:
+        rs = laeufe.loc[laeufe["indicator"] == platz, "rho"].dropna().to_numpy()
+        z = {"indicator": platz, "n_topics": int(len(tids)), "n_splits": int(len(rs)), "splithalf_r": np.nan, "spearman_brown": np.nan,
+             "r_min": np.nan, "r_max": np.nan, "band": "", "note": ""}
+        if len(rs):
+            r_h = float(rs.mean())
+            sb = 2 * r_h / (1 + r_h) if r_h > -1 else float("nan")
+            z.update({"splithalf_r": r_h, "spearman_brown": sb, "r_min": float(rs.min()), "r_max": float(rs.max())})
+            if len(tids) >= HALBIERUNG_BAND_AB:
+                z["band"] = "failed" if not sb == sb or sb < HALBIERUNG_BEDINGT else ("conditional" if sb < HALBIERUNG_GUT else "good")
+            else:
+                z["note"] = f"fewer than {HALBIERUNG_BAND_AB} topics: no band"
+        else:
+            z["note"] = "not computable: ten topics or fewer with a value"
+        zeilen.append(z)
+    return pd.DataFrame(zeilen), laeufe
+
+
+def ds2_feld(rechner, output_dir: Path, melde=print) -> pd.DataFrame:
+    """DS2 mit dem ersten Jahr jeder Phrase aus dem ganzen Feld (Rechnung R3, Pruefbericht Nr. 30): eine Zeile mit der
+    Rangkorrelation beider Fassungen ueber die Topics, dem Anteil der als neu gezaehlten Phraseneintraege, die im Feld
+    aelter sind, und der Zahl der Topics, deren staerkste Konfiguration wechselt. Je Topic steht es in
+    sensitivity_ds2_field_topics.csv. In der ersten Phase eines Feldes gibt es nichts zu rechnen."""
+    e = rechner.ds2_feldweit()
+    if e is None:
+        return pd.DataFrame([{"n_topics": int(len(rechner.basis())), "earlier_phases": "", "note": "first phase of the field: nothing to compute"}])
+    basis = rechner.basis()
+    a, b = e["phase_werte"], e["feld_werte"]
+    ok = a.notna() & b.notna()
+    art0 = basis[MEMBERSHIP_COLS].idxmax(axis=1)
+    art1 = e["zugehoerigkeiten"][MEMBERSHIP_COLS].idxmax(axis=1)
+    rhos = _spearman_per_membership(basis, e["zugehoerigkeiten"])
+    je = pd.DataFrame({"ds2_phase": a, "ds2_field": b, "configuration": art0, "configuration_field": art1,
+                       "margin": basis["margin"], "margin_field": e["zugehoerigkeiten"]["margin"]})
+    je.index.name = "topic"
+    je.to_csv(Path(output_dir) / "sensitivity_ds2_field_topics.csv")
+    neu = e["neu_eintraege"]
+    return pd.DataFrame([{
+        "n_topics": int(len(a)), "earlier_phases": ",".join(str(x) for x in e["fruehere_phasen"]),
+        "earlier_documents": int(sum(e["dokumente_frueher"].values())), "phrases_in_vocabulary": e["phrasen_im_vokabular"],
+        "phrases_with_earlier_first_year": e["phrasen_mit_frueherem_jahr"],
+        "new_phrase_occurrences": neu, "of_these_older_in_field": e["neu_eintraege_im_feld_aelter"],
+        "share_older_in_field": (e["neu_eintraege_im_feld_aelter"] / neu) if neu else np.nan,
+        "n_topics_with_both_values": int(ok.sum()),
+        "spearman_rho": float(spearmanr(a[ok], b[ok])[0]) if ok.sum() >= 3 else np.nan,
+        "missing_replaced_field": e["ersetzt"], "sd_field": e["streuung_feld"],
+        "ds2_counts_in_run": "yes" if e["ds2_zaehlt_im_lauf"] else "no",
+        "n_changed_configuration": int((art0 != art1).sum()), "share_same_configuration": float((art0 == art1).mean()),
+        **rhos, "note": "" if e["ds2_zaehlt_im_lauf"] else "DS2 does not count in this phase: memberships cannot change"}])
+
+
 def indexing_latency_variant(
         df: pd.DataFrame,
         labels: np.ndarray,
@@ -731,6 +894,21 @@ def write_report(output_dir: Path, results: dict, rechner=None):
          "den neuen Topics. Übrige Spalten wie bei den Startwerten (Überlappung ab "
          f"{config.SENSITIVITAET_JACCARD_MIN}). Je Topic steht in sensitivity_topic_recurrence.csv, wie oft es wieder entsteht und "
          "mit welcher Konfiguration.\n"),
+        ("transition_clusterings", "## Kennwerte für die Übergänge über mehrere Clusterungen\n",
+         "Je Startwert von UMAP neue Topics und alle Indikatoren neu wie bei der Wiederkehr; dazu je Topic die Begriffe und der "
+         "Zentroid der Einbettungen wie in Schritt 1 (Unterordner uebergaenge, eine Datei je Clusterung; clusterung_lauf ist die "
+         "Zuordnung des Laufs). Verbunden und ausgezählt werden zwei Phasen in uebergaenge_clusterungen.py.\n"),
+        ("splithalf", "## Zuverlässigkeit von IP1 und PE1 auf zwei Hälften\n",
+         f"{HALBIERUNG_TEILUNGEN} Teilungen wie K2 der Entwicklung: je Topic die Publikationen zufällig halbiert, Publikationen "
+         "ohne Topic in beiden Hälften. splithalf_r: mittlere Rangkorrelation der Hälften über die Topics; spearman_brown: "
+         f"Hochrechnung auf die volle Länge. band: good ab {HALBIERUNG_GUT}, conditional ab {HALBIERUNG_BEDINGT}, darunter failed; "
+         f"unter {HALBIERUNG_BAND_AB} Topics ohne Einstufung. Je Teilung steht es in sensitivity_splithalf_runs.csv.\n"),
+        ("ds2_field", "## DS2 mit dem ersten Jahr aus dem ganzen Feld\n",
+         "DS2 zählt eine Phrase als neu, wenn ihr erstes Jahr höchstens zwei Jahre vor dem Dokument liegt, und sucht dieses Jahr "
+         "in der eigenen Phase. Hier stammt es aus allen früheren Phasen des Feldes und der eigenen. spearman_rho: "
+         "Rangkorrelation beider Fassungen über die Topics; share_older_in_field: Anteil der als neu gezählten "
+         "Phraseneinträge, die im Feld älter sind; n_changed_configuration: Topics, deren stärkste Konfiguration mit der Fassung "
+         "über das Feld wechselt. Je Topic steht es in sensitivity_ds2_field_topics.csv.\n"),
         ("latency", "## Indexierungslatenz\n",
          "Anteil der Dokumente der letzten zwölf Monate; betroffen sind die Indikatoren mit Zitationen.\n"),
         ("latency_indicators", "### Zitationsindikatoren ohne das laufende Jahr\n",
@@ -745,9 +923,15 @@ def write_report(output_dir: Path, results: dict, rechner=None):
               "Variante. share_assigned_both: Publikationen mit Topic in beiden Zuordnungen, gemessen an denen mit Topic im "
               "Lauf; ari_assigned: ARI nur über diese Publikationen; n_topics_unmatched: Topics des Laufs ohne Gegenstück; "
               f"share_topics_recovered: Topics mit einer Überlappung (Jaccard) ab {config.SENSITIVITAET_JACCARD_MIN}.\n")
+    plaetze = getattr(rechner, "gueltige_plaetze", None)
+    if plaetze is not None:
+        md.append("Gültige Plätze der Phase (gehen in die Zugehörigkeiten ein): " + ", ".join(plaetze()) + ".\n")
     for key, kopf, erklaerung in teile:
         if key in results:
             md += [kopf, erklaerung] + ([wieder] if "control" in results[key].columns else [])
+            if key == "parameter_alpha" and "indicator_valid" in results[key].columns and (results[key]["indicator_valid"] == "no").all():
+                md.append("Der Indikator zählt in dieser Phase nicht (Standardabweichung über die Topics höchstens 0,01). Der Prior "
+                          "ändert dann keine Zugehörigkeit; die Korrelationen der Zugehörigkeiten bleiben leer.\n")
             md.append(_tabelle(results[key]) + "\n")
 
     report_path = output_dir / "sensitivity_report.md"
@@ -800,6 +984,19 @@ def analysen(rechner, output_dir, nur=None, raster=None, melde=print) -> dict:
         je_topic, results["recurrence"] = wiederkehr(rechner, g["wiederkehr"], melde)
         je_topic.to_csv(output_dir / "sensitivity_topic_recurrence.csv", index=False)
         results["recurrence"].to_csv(output_dir / "sensitivity_topic_recurrence_runs.csv", index=False)
+    if nur is not None and "uebergaenge" in nur:
+        melde("Kennwerte fuer die Uebergaenge ueber mehrere Clusterungen (alle Indikatoren je Startwert neu) ...")
+        results["transition_clusterings"] = uebergaenge(rechner, g["wiederkehr"], output_dir, melde)
+        results["transition_clusterings"].to_csv(output_dir / "sensitivity_transition_clusterings.csv", index=False)
+    if nur is not None and "halbierung" in nur:
+        melde("Zuverlaessigkeit von IP1 und PE1 auf zwei Haelften ...")
+        results["splithalf"], je_teilung = halbierung(rechner, g.get("halbierung", HALBIERUNG_TEILUNGEN), melde)
+        results["splithalf"].to_csv(output_dir / "sensitivity_splithalf.csv", index=False)
+        je_teilung.to_csv(output_dir / "sensitivity_splithalf_runs.csv", index=False)
+    if nur is not None and "ds2_feld" in nur:
+        melde("DS2 mit dem ersten Jahr aus dem ganzen Feld ...")
+        results["ds2_field"] = ds2_feld(rechner, output_dir, melde)
+        results["ds2_field"].to_csv(output_dir / "sensitivity_ds2_field.csv", index=False)
     if will("latenz"):
         melde("Indexierungslatenz ...")
         results["latency"] = indexing_latency_variant(rechner.df, rechner.labels,

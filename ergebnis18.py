@@ -76,6 +76,24 @@ def uebernimm(quelle, ziel) -> int:
 SENS_BERICHT = "sensitivitaet_ergebnis.json"
 
 
+def pruefe_prior_tabelle(quelle, dateien):
+    """Zaehlt DS3 in der Phase nicht, muss die Tabelle zum Prior das sagen (Spalte indicator_valid, Pruefbericht vom
+    21.12.2026, Nr. 46). Eine Tabelle aus der Zeit davor zeigt dort lauter Korrelationen von 1 und wird nicht uebernommen.
+    Die gueltigen Plaetze stehen im Ergebnis von Schritt 2 neben dem Ordner der Sensitivitaet."""
+    tabelle, ergebnis = quelle / "sensitivity_parameter_alpha.csv", quelle.parent / "schritt2_18_ergebnis.json"
+    if "sensitivity_parameter_alpha.csv" not in dateien or not tabelle.is_file() or not ergebnis.is_file():
+        return
+    gueltig = json.loads(ergebnis.read_text(encoding="utf-8")).get("gueltige_fassungen")
+    if gueltig is None or any(str(g).startswith("DS3") for g in gueltig):
+        return
+    with open(tabelle, encoding="utf-8") as f:
+        kopf = f.readline().strip().split(",")
+    if "indicator_valid" not in kopf:
+        raise SystemExit(f"{tabelle}: DS3 zaehlt in dieser Phase nicht, die Tabelle zum Prior sagt das nicht (Stand vor dem "
+                         "23.12.2026). Die Sensitivitaet in einem neuen Lauf nachrechnen "
+                         "(felder_lauf.py --nur sensitivitaet --sens-lauf <neue Laufkennung>)")
+
+
 def uebernimm_sensitivitaet(quelle, ziel) -> int:
     """Ausgaben der Sensitivitaet einer Phase in den Ergebnisordner: die Dateien aus dem Bericht des Teils, jede Quelle
     und jede Kopie gegen die dort vermerkte Pruefsumme, dazu der Bericht selbst."""
@@ -88,6 +106,7 @@ def uebernimm_sensitivitaet(quelle, ziel) -> int:
     dateien = bericht.get("dateien") or {}
     if not dateien:
         raise SystemExit(f"Der Bericht der Sensitivitaet nennt keine Dateien: {f}")
+    pruefe_prior_tabelle(quelle, dateien)
     ziel.mkdir(parents=True, exist_ok=True)
     for name, soll in sorted(dateien.items()):
         if Path(name).name != name or not (quelle / name).is_file():

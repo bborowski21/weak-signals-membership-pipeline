@@ -16,12 +16,20 @@ Der Rechner ist die Schnittstelle, mit der step05_sensitivity.py arbeitet:
   review_absence(alpha)           DS3 je Topic mit anderem Prior
   feld_alternativen()             EO2 und IP3 mit alternativen Datenfeldern
   ohne_laufendes_jahr(jahr)       DI4 und IP2 ohne die Publikationen ab diesem Jahr; None, wenn die Phase keine hat
+  gueltige_plaetze()              Plaetze, die in die Zugehoerigkeiten des Laufs eingehen
+  teilwerte(keep)                 PE1 und IP1 je Topic auf einem Teil der Dokumente (Analyse halbierung)
+  ds2_feldweit()                  DS2 mit dem ersten Jahr jeder Phrase aus dem ganzen Feld (Analyse ds2_feld)
+  abgleichswerte(labels)          Begriffe und Zentroide je Topic wie in Schritt 1 (Analyse uebergaenge)
+  abgleichswerte_selbsttest()     geben die Begriffe fuer die Zuordnung des Laufs topic_keywords.csv des Laufs wieder?
   selbsttest(W)                   gibt der Rechner die Ausgaben des Teils rechnen wieder?
 Jeder Lesezugriff auf die Eingaben laeuft ueber die Module von V2.6 und steht damit im Zugriffsprotokoll des Laufs.
 """
+import contextlib
 import io
+import re
 import sys
 import time
+from collections import Counter
 from pathlib import Path
 
 import numpy as np
@@ -177,6 +185,211 @@ class Rechner18:
             X[platz] = neu[spalte].fillna(0.5 if median != median else median)
         return {"indikatoren": X, "plaetze": list(ersetzt), "ersetzt": ersetzt, "publikationen": int(len(jahre)),
                 "ohne": int((~drin).sum())}
+
+    def gueltige_plaetze(self):
+        """Plaetze, die in die Zugehoerigkeiten des Laufs eingehen (Standardabweichung ueber die Topics ueber 0,01)."""
+        return list(self.gueltig0)
+
+    # ------------------------------------------------------------ Analysen auf Wunsch (Rechnungen R2 und R3)
+
+    def teilwerte(self, keep):
+        """PE1 und IP1 je Topic auf einem Teil der Dokumente der Phase (keep: Zeilennummern), mit den Zeilen aus
+        schritt2_18.bestehende fuer diese zwei Plaetze. Fuer die Zuverlaessigkeit auf zwei Haelften (K2 der Entwicklung,
+        backtest_phase1.teil_split)."""
+        df, labels, _, _ = self.bt.teilkorpus(self.df, self.labels, self.emb, self.red, keep)
+        tem_df, prop = self.bt.tem(df, labels)
+        prop.columns = prop.columns.astype(int)
+        tids = sorted(set(labels[labels >= 0]))
+        with contextlib.redirect_stdout(io.StringIO()):
+            werte = {"PE1": self.bt.s2.compute_relative_proportion(prop, tids), "IP1": self.bt.s2.compute_growth_rate(tem_df, tids)}
+        return _rundreise(pd.DataFrame({k: [v.get(t, 0.5) for t in tids] for k, v in werte.items()}, index=pd.Index(tids, name="topic")))
+
+    def teilwerte_selbsttest(self):
+        """Geben die Teilwerte auf allen Dokumenten PE1 und IP1 des Laufs wieder (Abweichung hoechstens 1e-12)?"""
+        t = self.teilwerte(np.arange(len(self.labels)))
+        d = max(_abstand(t["PE1"].to_numpy(float), self.ref0["PE1_BEST"].to_numpy(float)),
+                _abstand(t["IP1"].to_numpy(float), self.ref0["IP1_BEST"].to_numpy(float))) if list(t.index) == list(self.ref0.index) else float("inf")
+        return {"max_abweichung": None if d == float("inf") else d, "bestanden": bool(d <= 1e-12)}
+
+    def _texte_der_phase(self, ph):
+        """Titel und Abstract und Jahr der Dokumente einer Phase des Feldes, gelesen und gefiltert wie in
+        backtest_phase1.lade() (Spaltennamen, Jahresfenster der Phase, mindestens zehn Woerter). Der Lesezugriff steht
+        vorher im Zugriffsprotokoll."""
+        phs, s2 = self.bt.phs, self.bt.s2
+        pfad = phs.LAUF / ph.daten_roh
+        zweck = "Phasendatei fuer DS2 mit dem ersten Jahr aus dem ganzen Feld (Analyse ds2_feld)"
+        if ph.nr == phs.PHASE:
+            pfad = phs.lies(pfad, zweck)
+        else:
+            s18.protokolliere(pfad, zweck, phs.LAUF_ID, phs.FELD.name, phs.PHASE)
+        df = pd.read_csv(pfad)
+        df = df.rename(columns={s: d for s, d in s2.CANON_COLUMNS.items() if s in df.columns})
+        df["text"] = df["Title"].fillna("") + ". " + df["Abstract"].fillna("")
+        df["text_clean"] = df["text"].apply(
+            lambda t: re.sub(r"\s+", " ", re.sub(r"[^a-z0-9\s\-]", " ", t.lower())).strip() if isinstance(t, str) else "")
+        df["Year"] = pd.to_numeric(df["Year"], errors="coerce")
+        df = df[(df["Year"] >= ph.jahr_min) & (df["Year"] <= ph.jahr_max)].copy()
+        df = df[df["text_clean"].str.split().str.len() >= 10].reset_index(drop=True)
+        return df[["text", "Year"]]
+
+    def _ds2(self, erst):
+        """DS2 A3 je Topic mit den Zeilen aus schritt2_18.kandidaten, fuer ein gegebenes erstes Jahr je Phrase des
+        Vokabulars der Phase. Rueckgabe: Werte je Topic, je Dokument das Kennzeichen neu je Phraseneintrag, Zeilennummer
+        je Eintrag."""
+        bk, K, lab = self.bk, self.K, self.labels
+        tids = sorted(set(lab[lab >= 0].tolist()))
+        pos = {t: np.where(lab == t)[0] for t in tids}
+        jahr_k = K.jahr
+        Pk = K.M["phrasen"]
+        zeile = np.repeat(np.arange(Pk.shape[0]), np.diff(Pk.indptr))
+        neu = erst[Pk.indices] >= (jahr_k[zeile] - bk.NEU_FENSTER)
+        laenge_p = np.diff(Pk.indptr).astype(float)
+        mit_p = laenge_p > 0
+        anteil_neu = np.full(Pk.shape[0], np.nan)
+        anteil_neu[mit_p] = np.bincount(zeile, weights=neu, minlength=Pk.shape[0])[mit_p] / laenge_p[mit_p]
+        neu_norm = np.full(Pk.shape[0], np.nan)
+        for y in np.unique(jahr_k[mit_p]):
+            w = np.where(mit_p & (jahr_k == y))[0]
+            neu_norm[w] = anteil_neu[w] - anteil_neu[w].mean()
+        werte = {}
+        for t in tids:
+            p = pos[t]
+            jt = K.jahr[p]
+            okn = (jt >= bk.NEU_AB) & ~np.isnan(neu_norm[p])
+            werte[t] = float(neu_norm[p][okn].mean()) if okn.any() else np.nan
+        return pd.Series(werte, name="DS2_A3").rename_axis("topic"), neu, zeile
+
+    def ds2_feldweit(self):
+        """DS2 mit dem ersten Jahr jeder Phrase aus allen frueheren Phasen des Feldes und der eigenen Phase; alles Uebrige
+        wie in V2.6 (Fenster, Dokumente ab NEU_AB, Normierung je Jahrgang). Pruefbericht vom 21.12.2026, Nr. 30: DS2
+        sucht das erste Jahr nur in der eigenen Phase, was im Feld schon frueher stand, gilt dort wieder als neu.
+        Rueckgabe None fuer die erste Phase. Sonst ein Woerterbuch mit den Werten je Topic nach beiden Fassungen, den
+        Zugehoerigkeiten mit der Fassung ueber das Feld (fehlende Werte durch den Median ersetzt wie in Schritt 2; die
+        gueltigen Plaetze sind die des Laufs) und Kennzahlen. Zwei Selbsttests brechen ab, wenn sie scheitern: Die Texte
+        der eigenen Phase muessen sich mit dem Leseweg fuer fruehere Phasen genau wiedergeben lassen, und die Rechnung
+        mit dem ersten Jahr aus der eigenen Phase muss DS2 des Laufs wiedergeben."""
+        bk, K, phs = self.bk, self.K, self.bt.phs
+        frueher = [ph for ph in phs.FELD.phasen if ph.nr < phs.PHASE]
+        if not frueher:
+            return None
+        eigen = self._texte_der_phase(phs.PHASE_T)
+        if (len(eigen) != len(self.df) or not (eigen["text"].to_numpy() == self.df["text"].to_numpy()).all()
+                or not (eigen["Year"].to_numpy() == self.df["Year"].to_numpy()).all()):
+            raise SystemExit("ds2_feld: Der Leseweg fuer fruehere Phasen gibt die Dokumente der eigenen Phase nicht wieder")
+        ph_eigen = [bk.phrasen(x) for x in self.df["text"].fillna("")]
+        dfz = Counter(q for s in ph_eigen for q in s)
+        vok = sorted(q for q, c in dfz.items() if bk.MIN_DF <= c <= bk.MAX_DF * len(ph_eigen))
+        Pk = K.M["phrasen"]
+        if len(vok) != Pk.shape[1]:
+            raise SystemExit("ds2_feld: Phrasenvokabular passt nicht zum Zwischenspeicher")
+        # erstes Jahr in der eigenen Phase, wie in kandidaten()
+        Pc = Pk.tocsc()
+        erst = np.full(Pc.shape[1], 10 ** 6, dtype=np.int64)
+        belegt = np.diff(Pc.indptr) > 0
+        if belegt.any():
+            erst[belegt] = np.minimum.reduceat(K.jahr[Pc.indices], Pc.indptr[:-1][belegt])
+        phase_werte, neu_phase, zeile = self._ds2(erst)
+        d = _abstand(_rundreise(phase_werte.to_frame())["DS2_A3"].to_numpy(float), self.ref0["DS2_A3"].to_numpy(float)) \
+            if list(phase_werte.index) == list(self.ref0.index) else float("inf")
+        if not d <= 1e-12:
+            raise SystemExit("ds2_feld: Die Rechnung mit dem ersten Jahr aus der eigenen Phase gibt DS2 des Laufs nicht wieder")
+        # erstes Jahr in den frueheren Phasen, fuer die Phrasen des Vokabulars
+        index = {q: j for j, q in enumerate(vok)}
+        erst_frueher = np.full(len(vok), 10 ** 6, dtype=np.int64)
+        dokumente = {}
+        for ph in frueher:
+            texte = self._texte_der_phase(ph)
+            dokumente[str(ph.nr)] = int(len(texte))
+            for text, jahr in zip(texte["text"], texte["Year"].astype(int)):
+                for q in bk.phrasen(text):
+                    j = index.get(q)
+                    if j is not None and jahr < erst_frueher[j]:
+                        erst_frueher[j] = jahr
+        erst_feld = np.minimum(erst, erst_frueher)
+        feld_werte, neu_feld, _ = self._ds2(erst_feld)
+        feld_werte = _rundreise(feld_werte.to_frame())["DS2_A3"]
+        phase_werte = _rundreise(phase_werte.to_frame())["DS2_A3"]
+        # Anteil der als neu gezaehlten Phraseneintraege, die mit dem ersten Jahr aus dem Feld nicht mehr neu sind:
+        # in den Dokumenten, die in DS2 eingehen (ab NEU_AB, mit Topic)
+        zaehlt = (K.jahr[zeile] >= bk.NEU_AB) & (self.labels[zeile] >= 0)
+        neu_n = int((neu_phase & zaehlt).sum())
+        aelter_n = int((neu_phase & ~neu_feld & zaehlt).sum())
+        X = self.X0.copy()
+        median = feld_werte.median()
+        ersetzt = int(feld_werte.isna().sum())
+        X["DS2"] = feld_werte.fillna(0.5 if median != median else median).reindex(X.index).to_numpy()
+        memb = self.eb.zugehoerigkeit(X[list(self.X0.columns)], self.gueltig0)[KONFIG + ["margin"]]
+        return {"phase_werte": phase_werte, "feld_werte": feld_werte, "zugehoerigkeiten": memb,
+                "fruehere_phasen": [ph.nr for ph in frueher], "dokumente_frueher": dokumente,
+                "phrasen_im_vokabular": int(len(vok)), "phrasen_mit_frueherem_jahr": int((erst_frueher < erst).sum()),
+                "neu_eintraege": neu_n, "neu_eintraege_im_feld_aelter": aelter_n, "ersetzt": ersetzt,
+                "streuung_feld": float(feld_werte.std()) if feld_werte.notna().sum() > 1 else float("nan"),
+                "ds2_zaehlt_im_lauf": bool("DS2" in self.gueltig0)}
+
+    def _dokumente_schritt1(self):
+        """Dokumente der Phase, wie Schritt 1 sie liest: die bereinigte Phasendatei, gelesen und gefiltert wie in
+        step01_topic_modeling.load_and_clean. Daraus entstehen dort die Begriffe der Topics; Schritt 2 liest die rohe
+        Fassung. Beide behalten dieselben Dokumente in derselben Folge (das prueft der Treiber vor der Einheitenbildung,
+        hier noch einmal an Zahl, Jahr und Kennung), der Text kann sich unterscheiden. Der Lesezugriff steht vorher im
+        Zugriffsprotokoll."""
+        if getattr(self, "_s1_df", None) is None:
+            phs = self.bt.phs
+            pfad = phs.LAUF / phs.PHASE_T.daten_bereinigt
+            if not Path(pfad).is_file():
+                raise SystemExit(f"uebergaenge: bereinigte Phasendatei fehlt ({phs.PHASE_T.daten_bereinigt})")
+            s18.protokolliere(pfad, "bereinigte Phasendatei fuer die Begriffe der Topics wie in Schritt 1 (Analyse uebergaenge)",
+                              phs.LAUF_ID, phs.FELD.name, phs.PHASE)
+            df = pd.read_csv(pfad)
+            df["text"] = df["Title"].fillna("") + ". " + df["Abstract"].fillna("")
+            df["text_clean"] = df["text"].apply(
+                lambda t: re.sub(r"\s+", " ", re.sub(r"[^a-z0-9\s\-]", " ", t.lower())).strip() if isinstance(t, str) else "")
+            df["Year"] = pd.to_numeric(df["Year"], errors="coerce")
+            df = df[(df["Year"] >= phs.JAHR_MIN) & (df["Year"] <= phs.JAHR_MAX)].copy()
+            df = df[df["text_clean"].str.split().str.len() >= 10].reset_index(drop=True)
+            gleich = len(df) == len(self.df) and bool((df["Year"].to_numpy() == self.df["Year"].to_numpy()).all())
+            if gleich and "UID" in df.columns and "UID" in self.df.columns:
+                gleich = bool((df["UID"].astype(str).to_numpy() == self.df["UID"].astype(str).to_numpy()).all())
+            if not gleich:
+                raise SystemExit("uebergaenge: Die bereinigte Phasendatei behaelt nicht dieselben Dokumente in derselben Folge wie "
+                                 "die rohe; die Begriffe der Topics lassen sich nicht wie in Schritt 1 bilden")
+            self._s1_df = df[["text_clean", "Year"]]
+        return self._s1_df
+
+    def abgleichswerte(self, labels):
+        """Begriffe und Zentroide je Topic einer Zuordnung, wie Schritt 1 sie fuer den Abgleich der Phasen schreibt: die
+        Begriffe aus step01_topic_modeling.compute_topic_keywords auf der bereinigten Phasendatei (topic_keywords.csv), die
+        Zentroide als Mittel der Einbettungen je Topic wie in step01b_cross_phase_matching.try_load_topic_centroids."""
+        import step01_topic_modeling as s1
+        labels = np.asarray(labels)
+        with contextlib.redirect_stdout(io.StringIO()):
+            begriffe, _ = s1.compute_topic_keywords(self._dokumente_schritt1(), labels)
+        tids = sorted(set(labels[labels >= 0].tolist()))
+        emb = np.asarray(self.emb)
+        zentroide = np.zeros((len(tids), emb.shape[1]), dtype=np.float64)
+        for i, t in enumerate(tids):
+            zentroide[i] = emb[labels == t].mean(axis=0)
+        return {"topics": np.asarray(tids, dtype=np.int64), "begriffe": [[w for w, _ in begriffe.get(t, [])] for t in tids],
+                "zentroide": zentroide, "n": np.asarray([int((labels == t).sum()) for t in tids], dtype=np.int64)}
+
+    def abgleichswerte_selbsttest(self):
+        """Geben die Begriffe fuer die Zuordnung des Laufs die Begriffe des Laufs wieder (topic_keywords.csv aus Schritt 1,
+        je Topic dieselben Begriffe in derselben Folge)? Der Abgleich der Phasen rechnet mit diesen Begriffen; weichen sie
+        ab, sind die Uebergaenge ueber die Clusterungen nicht mit denen des Laufs vergleichbar."""
+        import config
+        phs = self.bt.phs
+        datei = Path(self.bt.REF) / "topic_keywords.csv"
+        if not datei.is_file():
+            return {"bestanden": False, "grund": "topic_keywords.csv des Laufs fehlt", "topics": 0, "topics_abweichend": None}
+        soll = pd.read_csv(phs.lies(datei, "Begriffe der Topics des Laufs (Selbsttest der Analyse uebergaenge)"),
+                           dtype={"keyword": str}, keep_default_na=False)
+        soll = soll[soll["topic"] != -1]
+        je = {int(t): g["keyword"].tolist()[:config.CTFIDF_TOP_N_WORDS] for t, g in soll.groupby("topic", sort=True)}
+        w = self.abgleichswerte(self.labels)
+        ist = {int(t): list(b)[:config.CTFIDF_TOP_N_WORDS] for t, b in zip(w["topics"].tolist(), w["begriffe"])}
+        anders = sorted(t for t in set(je) | set(ist) if je.get(t) != ist.get(t))
+        menge = sorted(t for t in set(je) | set(ist) if set(je.get(t) or []) != set(ist.get(t) or []))
+        return {"bestanden": bool(not anders), "topics": int(len(ist)), "topics_abweichend": int(len(anders)),
+                "topics_mit_anderen_begriffen": int(len(menge)), "erste_abweichende": anders[:5]}
 
     # ------------------------------------------------------------ Pruefung
 

@@ -25,6 +25,15 @@ geprueft wird die Logik der Analysen, nicht die Verfahren selbst.
       der staerksten Konfiguration; endet die Phase vor dem laufenden Jahr, bleibt es bei der Zaehlung.
   S16 Wiederkehr der Topics: laeuft nur auf Wunsch; Zahlen je Topic und je Startwert wie eine zweite, unabhaengige Rechnung;
       gleiche Zuordnung mit gleichen Zugehoerigkeiten ergibt lauter Treffer; ein Startwert ohne Topics zaehlt als keiner.
+  S17 Prior der Review-Abwesenheit, wenn der Rechner die gueltigen Plaetze nennt (Pruefbericht Nr. 46): Spalte indicator_valid;
+      zaehlt der Indikator nicht, bleiben die Korrelationen der Zugehoerigkeiten leer, der Bericht sagt es; ohne die Angabe
+      des Rechners bleibt die Tabelle, wie sie war.
+  S18 Halbierung (Rechnung R3): nur auf Wunsch; Teilungen wie K2 der Entwicklung (Startwert 1000 plus Nummer, Publikationen
+      ohne Topic in beiden Haelften); Rangkorrelationen und Spearman-Brown wie eine zweite Rechnung; Einstufung nach den
+      Baendern, unter 30 Topics keine; scheitert der Selbsttest des Rechners, wird nichts gerechnet.
+  S19 DS2 ueber das ganze Feld (Rechnung R3): nur auf Wunsch; Kennzahlen aus den Werten des Rechners; erste Phase ohne Rechnung.
+  S20 Kennwerte fuer die Uebergaenge (Rechnung R2): nur auf Wunsch; je Startwert und fuer den Lauf eine Datei mit Topics,
+      Konfiguration, Begriffen und Zentroiden; ein Startwert ohne Topics schreibt keine.
 
 Aufruf (im Pipelineordner, braucht numpy, pandas, scipy, scikit-learn):  python3 -I -B test_sensitivitaet.py
 """
@@ -44,7 +53,10 @@ sys.path.insert(0, str(HIER))
 ERGEBNIS = []
 KONFIG = ["m_ws", "m_trend", "m_ec", "m_latent"]
 SCHNITTSTELLE = {"df", "labels", "emb", "basis", "indikatoren", "zugehoerigkeiten", "neu", "review_absence",
-                 "feld_alternativen", "ohne_laufendes_jahr", "spalte_review", "spalte_wachstum", "latenz_betroffen", "name"}
+                 "feld_alternativen", "ohne_laufendes_jahr", "spalte_review", "spalte_wachstum", "latenz_betroffen", "name",
+                 # freiwillig oder nur fuer Analysen auf Wunsch (23.12.2026)
+                 "gueltige_plaetze", "teilwerte", "teilwerte_selbsttest", "ds2_feldweit", "abgleichswerte",
+                 "abgleichswerte_selbsttest"}
 
 
 def ok(bed, text):
@@ -358,6 +370,259 @@ def teil_wiederkehr(tmp, config, s5):
     ok(r.aufrufe["neu"] == 2 and "## Wiederkehr der Topics" in text and "\u2014" not in text and "Zeilen mit control" not in text, "S16 kleines Raster: zwei Startwerte; Bericht mit eigenem Abschnitt")
 
 
+class RechnerMitPlaetzen(Rechner):
+    """Wie Rechner, nennt aber die gueltigen Plaetze (wie Rechner18)."""
+
+    def __init__(self, gueltig, **k):
+        super().__init__(**k)
+        self._gueltig = list(gueltig)
+
+    def gueltige_plaetze(self):
+        return list(self._gueltig)
+
+
+class RechnerAufWunsch(Rechner):
+    """Rechner mit den Methoden fuer die Analysen auf Wunsch. teilwerte: Anteil und Trend eines Topics aus den Dokumenten
+    des Teils, mit einstellbarem Rauschen je Aufruf; ds2_feldweit und abgleichswerte mit festen, nachrechenbaren Werten."""
+
+    def __init__(self, rauschen=0.0, selbsttest=True, phase_eins=False, begriffe_gleich=True, **k):
+        super().__init__(**k)
+        self._rauschen, self._selbsttest, self._phase_eins = rauschen, selbsttest, phase_eins
+        self._begriffe_gleich = begriffe_gleich
+        self.teile, self.abgleiche = [], []
+        self._rng = np.random.default_rng(99)
+
+    def teilwerte(self, keep):
+        keep = np.sort(np.asarray(keep))
+        self.teile.append(keep)
+        lab, jahr = self.labels[keep], self.df["Year"].to_numpy()[keep]
+        t = sorted(set(self.labels[self.labels >= 0].tolist()))
+        pe1 = [float((lab == u).sum() / len(keep)) for u in t]
+        ip1 = [float(jahr[lab == u].mean() - jahr.mean()) if (lab == u).any() else np.nan for u in t]
+        x = pd.DataFrame({"PE1": pe1, "IP1": ip1}, index=pd.Index(t, name="topic"))
+        if self._rauschen:
+            x["IP1"] = x["IP1"] + self._rng.normal(scale=self._rauschen, size=len(x))
+        return x
+
+    def teilwerte_selbsttest(self):
+        return {"max_abweichung": 0.0 if self._selbsttest else 0.5, "bestanden": self._selbsttest}
+
+    def ds2_feldweit(self):
+        if self._phase_eins:
+            return None
+        t = list(self._ind.index)
+        a = pd.Series(np.linspace(-0.2, 0.3, len(t)) ** 3, index=pd.Index(t, name="topic"))   # nicht linear in den Raengen
+        b = a.copy()
+        b.iloc[[0, 1]] = b.iloc[[1, 0]].to_numpy()               # zwei Topics tauschen den Rang
+        b.iloc[-1] = np.nan
+        ind = self._ind.copy()
+        ind["EO1"] = ind["EO1"].to_numpy()[::-1]                 # andere Zugehoerigkeiten mit der Fassung ueber das Feld
+        return {"phase_werte": a, "feld_werte": b, "zugehoerigkeiten": self._memb(ind), "fruehere_phasen": [1, 2],
+                "dokumente_frueher": {"1": 100, "2": 250}, "phrasen_im_vokabular": 4000, "phrasen_mit_frueherem_jahr": 900,
+                "neu_eintraege": 800, "neu_eintraege_im_feld_aelter": 300, "ersetzt": 1, "streuung_feld": float(b.std()),
+                "ds2_zaehlt_im_lauf": True}
+
+    def abgleichswerte(self, labels):
+        labels = np.asarray(labels)
+        self.abgleiche.append(labels.copy())
+        t = sorted(set(labels[labels >= 0].tolist()))
+        return {"topics": np.asarray(t, dtype=np.int64), "begriffe": [[f"wort{u}_{i}" for i in range(3 + u % 4)] for u in t],
+                "zentroide": np.vstack([self.emb[labels == u].mean(axis=0) for u in t]) if t else np.zeros((0, self.emb.shape[1])),
+                "n": np.asarray([int((labels == u).sum()) for u in t], dtype=np.int64)}
+
+    def abgleichswerte_selbsttest(self):
+        if self._begriffe_gleich:
+            return {"bestanden": True, "topics": 10, "topics_abweichend": 0, "topics_mit_anderen_begriffen": 0, "erste_abweichende": []}
+        return {"bestanden": False, "topics": 10, "topics_abweichend": 3, "topics_mit_anderen_begriffen": 2, "erste_abweichende": [0, 4, 7]}
+
+
+def teil_auf_wunsch(tmp, config, s5):
+    """S17 bis S20: Prior mit gueltigen Plaetzen und die Analysen auf Wunsch der Rechnungen R2 und R3."""
+    from scipy.stats import spearmanr
+    RHO = [f"rho_{c}" for c in KONFIG] + ["rho_mean", "rho_min"]
+    # S17
+    r0 = Rechner()
+    still(s5.analysen, r0, tmp / "p0", nur=["alpha"], melde=lambda *_: None)
+    a0 = pd.read_csv(tmp / "p0" / "sensitivity_parameter_alpha.csv")
+    rj = RechnerMitPlaetzen(["RX", "WX", "EO1", "EO2", "PE1", "DI4"])
+    still(s5.analysen, rj, tmp / "pj", nur=["alpha"], melde=lambda *_: None)
+    aj = pd.read_csv(tmp / "pj" / "sensitivity_parameter_alpha.csv", keep_default_na=False, na_values=[""])
+    ok("indicator_valid" not in a0.columns and list(aj.columns) == list(a0.columns) + ["indicator_valid", "sd_with_this_alpha", "note"]
+       and aj[list(a0.columns)].equals(a0) and (aj["indicator_valid"] == "yes").all() and aj["note"].isna().all(),
+       "S17 Rechner nennt gueltige Plaetze und der Indikator zaehlt: drei Spalten am Ende, die bisherigen Werte unveraendert")
+    ok(np.allclose(aj["sd_with_this_alpha"], [rj.review_absence(a).std() for a in config.SENSITIVITY_ALPHA_GRID]), "S17 Streuung des Indikators je Prior")
+    rn = RechnerMitPlaetzen(["WX", "EO1", "EO2", "PE1", "DI4"])
+    still(s5.analysen, rn, tmp / "pn", nur=["alpha"], melde=lambda *_: None)
+    an = pd.read_csv(tmp / "pn" / "sensitivity_parameter_alpha.csv")
+    form = [c for c in a0.columns if c in RHO or "margin" in c.lower() or "shift" in c.lower() or "argmax" in c.lower()]
+    ok((an["indicator_valid"] == "no").all() and an[RHO].isna().all().all() and an[[c for c in form if c not in RHO]].isna().all().all()
+       and np.allclose(an["spearman_rho_ep3"], a0["spearman_rho_ep3"]) and an["note"].str.contains("RX does not count").all()
+       and len(rn.aufrufe["review_absence"]) == len(config.SENSITIVITY_ALPHA_GRID),
+       f"S17 der Indikator zaehlt nicht: Korrelationen der Zugehoerigkeiten und Verschiebungen leer ({len(form)} Spalten), der Indikator selbst bleibt")
+    text_n = (tmp / "pn" / "sensitivity_report.md").read_text(encoding="utf-8")
+    text_j = (tmp / "pj" / "sensitivity_report.md").read_text(encoding="utf-8")
+    ok("zählt in dieser Phase nicht" in text_n and "Gültige Plätze der Phase" in text_n and "WX, EO1, EO2, PE1, DI4" in text_n
+       and "zählt in dieser Phase nicht" not in text_j and "Gültige Plätze der Phase" in text_j
+       and "Gültige Plätze" not in (tmp / "p0" / "sensitivity_report.md").read_text(encoding="utf-8"), "S17 Bericht: gueltige Plaetze am Anfang, Hinweis nur, wo der Indikator nicht zaehlt")
+
+    # S18 Halbierung
+    r = RechnerAufWunsch(seed=5, n=3000, k=40)
+    res = still(s5.analysen, r, tmp / "halb", nur=["halbierung"], melde=lambda *_: None)
+    ok({p.name for p in (tmp / "halb").iterdir()} == {"sensitivity_splithalf.csv", "sensitivity_splithalf_runs.csv", "sensitivity_report.md"}
+       and list(res) == ["splithalf"] and len(r.teile) == 2 * s5.HALBIERUNG_TEILUNGEN == 100 and r.aufrufe["neu"] == 0,
+       "S18 auf Wunsch: zwei Tabellen und Bericht, je Teilung zwei Haelften, keine neue Clusterung")
+    # zweite Rechnung der Teilungen
+    lab = r.labels
+    rausch = set(np.where(lab < 0)[0].tolist())
+    gut, soll = True, {"IP1": [], "PE1": []}
+    q = RechnerAufWunsch(seed=5, n=3000, k=40)
+    for nr in range(50):
+        g = np.random.default_rng(1000 + nr)
+        ha, hb = set(rausch), set(rausch)
+        for u in sorted(set(lab[lab >= 0].tolist())):
+            idx = g.permutation(np.where(lab == u)[0])
+            ha |= set(idx[:len(idx) // 2].tolist())
+            hb |= set(idx[len(idx) // 2:].tolist())
+        gut &= set(r.teile[2 * nr].tolist()) == ha and set(r.teile[2 * nr + 1].tolist()) == hb and ha & hb == rausch
+        xa, xb = q.teilwerte(sorted(ha)), q.teilwerte(sorted(hb))
+        for p_ in ("IP1", "PE1"):
+            soll[p_].append(spearmanr(xa[p_], xb[p_])[0])
+    ok(gut, "S18 Teilungen wie K2: Startwert 1000 plus Nummer, je Topic halbiert, Publikationen ohne Topic in beiden Haelften")
+    sh = pd.read_csv(tmp / "halb" / "sensitivity_splithalf.csv", keep_default_na=False, na_values=[""]).set_index("indicator")
+    lf = pd.read_csv(tmp / "halb" / "sensitivity_splithalf_runs.csv")
+    gut = True
+    for p_ in ("IP1", "PE1"):
+        rm = float(np.mean(soll[p_]))
+        gut &= np.allclose(lf.loc[lf["indicator"] == p_, "rho"], soll[p_]) and abs(sh.at[p_, "splithalf_r"] - rm) < 1e-12 \
+            and abs(sh.at[p_, "spearman_brown"] - 2 * rm / (1 + rm)) < 1e-12 and sh.at[p_, "n_splits"] == 50 and sh.at[p_, "n_topics"] == 40 \
+            and abs(sh.at[p_, "r_min"] - min(soll[p_])) < 1e-12 and abs(sh.at[p_, "r_max"] - max(soll[p_])) < 1e-12
+    ok(gut and list(sh.index) == ["IP1", "PE1"] and len(lf) == 100 and (lf["n_topics"] == 40).all(), "S18 Rangkorrelationen je Teilung, Mittel und Spearman-Brown wie die zweite Rechnung")
+
+    def band(wert, topics=40):
+        x = RechnerAufWunsch(seed=5, n=3000, k=topics)
+        x.teilwerte = lambda keep: pd.DataFrame({"PE1": np.arange(topics, dtype=float), "IP1": np.arange(topics, dtype=float)},
+                                                index=pd.Index(range(topics), name="topic"))
+        alt = s5._rho_haelften
+        s5._rho_haelften = lambda a, b: wert
+        try:
+            t_, _ = still(s5.halbierung, x, 4, lambda *_: None)
+        finally:
+            s5._rho_haelften = alt
+        return t_.set_index("indicator")
+    # r knapp neben den Grenzen von Spearman-Brown: SB = 2r / (1 + r), also 0,75 bei r = 0,6 und 0,5 bei r = 1/3
+    ok(band(0.61).at["IP1", "band"] == "good" and abs(band(0.61).at["IP1", "spearman_brown"] - 1.22 / 1.61) < 1e-12 and band(0.59).at["IP1", "band"] == "conditional"
+       and band(0.34).at["PE1", "band"] == "conditional" and band(0.33).at["PE1", "band"] == "failed" and band(-0.2).at["PE1", "band"] == "failed"
+       and s5.HALBIERUNG_GUT == 0.75 and s5.HALBIERUNG_BEDINGT == 0.5,
+       "S18 Einstufung: good ab 0,75, conditional ab 0,5, darunter failed")
+    klein = band(0.9, topics=29)
+    ok(klein.at["IP1", "band"] == "" and "fewer than 30 topics" in klein.at["IP1", "note"] and abs(klein.at["IP1", "spearman_brown"] - 1.8 / 1.9) < 1e-12
+       and band(0.9, topics=30).at["IP1", "band"] == "good", "S18 unter 30 Topics: Werte ohne Einstufung")
+    zehn = RechnerAufWunsch(seed=5, n=600, k=10)
+    t10, l10 = still(s5.halbierung, zehn, 3, lambda *_: None)
+    ok(t10["splithalf_r"].isna().all() and (t10["n_splits"] == 0).all() and t10["note"].str.contains("not computable").all() and l10["rho"].isna().all(),
+       "S18 zehn Topics: nicht berechenbar (wie K2 erst mit mehr als zehn)")
+    laut = RechnerAufWunsch(seed=5, n=3000, k=40, rauschen=5.0)
+    tl, _ = still(s5.halbierung, laut, 12, lambda *_: None)
+    tl = tl.set_index("indicator")
+    ok(tl.at["IP1", "spearman_brown"] < 0.5 < sh.at["PE1", "spearman_brown"] and tl.at["IP1", "band"] == "failed", "S18 ein verrauschter Platz faellt durch, ein stabiler nicht")
+    try:
+        still(s5.analysen, RechnerAufWunsch(selbsttest=False), tmp / "halb_x", nur=["halbierung"], melde=lambda *_: None)
+        ok(False, "S18 gescheiterter Selbsttest des Rechners bricht ab")
+    except SystemExit as ex:
+        ok("geben PE1 und IP1 des Laufs nicht wieder" in str(ex) and not (tmp / "halb_x" / "sensitivity_splithalf.csv").exists(), "S18 gescheiterter Selbsttest des Rechners bricht ab, nichts geschrieben")
+    kl = RechnerAufWunsch(seed=5, n=3000, k=40)
+    still(s5.analysen, kl, tmp / "halb_klein", nur=["halbierung"], raster="klein", melde=lambda *_: None)
+    ok(len(kl.teile) == 6 and "## Zuverlässigkeit von IP1 und PE1 auf zwei Hälften" in (tmp / "halb_klein" / "sensitivity_report.md").read_text(encoding="utf-8"),
+       "S18 kleines Raster: drei Teilungen; Bericht mit eigenem Abschnitt")
+
+    # S19 DS2 ueber das ganze Feld
+    r = RechnerAufWunsch()
+    res = still(s5.analysen, r, tmp / "ds2", nur=["ds2_feld"], melde=lambda *_: None)
+    z = pd.read_csv(tmp / "ds2" / "sensitivity_ds2_field.csv", keep_default_na=False, na_values=[""]).iloc[0]
+    je = pd.read_csv(tmp / "ds2" / "sensitivity_ds2_field_topics.csv", index_col="topic")
+    e = r.ds2_feldweit()
+    ok_ = e["phase_werte"].notna() & e["feld_werte"].notna()
+    art0, art1 = r.basis()[KONFIG].idxmax(axis=1), e["zugehoerigkeiten"][KONFIG].idxmax(axis=1)
+    ok({p.name for p in (tmp / "ds2").iterdir()} == {"sensitivity_ds2_field.csv", "sensitivity_ds2_field_topics.csv", "sensitivity_report.md"} and list(res) == ["ds2_field"]
+       and z["n_topics"] == 10 and z["earlier_phases"] == "1,2" and z["earlier_documents"] == 350 and z["new_phrase_occurrences"] == 800
+       and z["of_these_older_in_field"] == 300 and abs(z["share_older_in_field"] - 0.375) < 1e-12 and z["n_topics_with_both_values"] == 9
+       and abs(z["spearman_rho"] - spearmanr(e["phase_werte"][ok_], e["feld_werte"][ok_])[0]) < 1e-12 and z["missing_replaced_field"] == 1
+       and z["n_changed_configuration"] == int((art0 != art1).sum()) > 0 and abs(z["share_same_configuration"] - float((art0 == art1).mean())) < 1e-12
+       and z["ds2_counts_in_run"] == "yes" and pd.isna(z["note"]), "S19 Kennzahlen aus den Werten des Rechners: Rangkorrelation, aeltere Phrasen, Wechsel der Konfiguration")
+    ok(np.allclose(je["ds2_phase"], e["phase_werte"]) and je["configuration"].tolist() == art0.tolist() and je["configuration_field"].tolist() == art1.tolist()
+       and je["ds2_field"].isna().sum() == 1 and len(je) == 10, "S19 Tabelle je Topic: beide Fassungen und beide Konfigurationen")
+    eins = RechnerAufWunsch(phase_eins=True)
+    still(s5.analysen, eins, tmp / "ds2_eins", nur=["ds2_feld"], melde=lambda *_: None)
+    z1 = pd.read_csv(tmp / "ds2_eins" / "sensitivity_ds2_field.csv", keep_default_na=False).iloc[0]
+    ok("first phase" in z1["note"] and not (tmp / "ds2_eins" / "sensitivity_ds2_field_topics.csv").exists()
+       and "## DS2 mit dem ersten Jahr aus dem ganzen Feld" in (tmp / "ds2_eins" / "sensitivity_report.md").read_text(encoding="utf-8"), "S19 erste Phase: nichts zu rechnen, mit Vermerk")
+
+    # S20 Kennwerte fuer die Uebergaenge
+    r = RechnerAufWunsch(seed=11, n=1500, k=12)
+    n0 = len(UMAP_AUFRUFE)
+    res = still(s5.analysen, r, tmp / "ueb", nur=["uebergaenge"], melde=lambda *_: None)
+    d = tmp / "ueb" / "uebergaenge"
+    seeds = config.WIEDERKEHR_STARTWERTE
+    tab_ = pd.read_csv(tmp / "ueb" / "sensitivity_transition_clusterings.csv")
+    ok({p.name for p in (tmp / "ueb").iterdir()} == {"sensitivity_transition_clusterings.csv", "sensitivity_report.md", "uebergaenge"}
+       and {p.name for p in d.iterdir()} == {"clusterung_lauf.npz"} | {f"clusterung_{s_}.npz" for s_ in seeds} and list(res) == ["transition_clusterings"]
+       and r.aufrufe["neu"] == 20 and len(r.abgleiche) == 21 and [u["random_state"] for u in UMAP_AUFRUFE[n0:]] == seeds
+       and tab_["clustering"].astype(str).tolist() == ["lauf"] + [str(s_) for s_ in seeds], "S20 auf Wunsch: je Startwert und fuer den Lauf eine Datei, je Startwert alle Indikatoren neu")
+    with np.load(d / "clusterung_lauf.npz", allow_pickle=False) as f:
+        c = {k_: f[k_] for k_ in f.files}
+    basis = r.basis()
+    w0 = r.abgleichswerte(r.labels)
+    ok(set(c) == {"topics", "art", "margin", "n", "zentroide", "begriffe"} and c["topics"].tolist() == list(basis.index)
+       and c["art"].tolist() == basis[KONFIG].idxmax(axis=1).tolist() and np.allclose(c["margin"], basis["margin"]) and np.allclose(c["zentroide"], w0["zentroide"])
+       and c["n"].tolist() == w0["n"].tolist() and c["begriffe"].shape == (12, config.CTFIDF_TOP_N_WORDS)
+       and [[x for x in z_ if x] for z_ in c["begriffe"].tolist()] == w0["begriffe"] and tab_.loc[0, "n_topics"] == 12,
+       "S20 Kennwerte des Laufs: Topics, staerkste Konfiguration, Margin, Zentroide und Begriffe (aufgefuellt auf 15)")
+    q, s1 = Rechner(seed=11, n=1500, k=12), seeds[0]
+    red = still(s5.umap_reduktion, q.emb, config.UMAP_N_NEIGHBORS, s1)
+    b = _Hdbscan(config.HDBSCAN_MIN_CLUSTER_SIZE, config.HDBSCAN_MIN_SAMPLES, "eom").fit_predict(red)
+    with np.load(d / f"clusterung_{s1}.npz", allow_pickle=False) as f:
+        c1 = {k_: f[k_] for k_ in f.files}
+    m1 = q.neu(b, red)
+    ok(np.array_equal(r.abgleiche[1], b) and c1["art"].tolist() == m1[KONFIG].idxmax(axis=1).tolist() and c1["topics"].tolist() == sorted(set(b[b >= 0].tolist()))
+       and abs(tab_.loc[1, "share_m_ws"] - float((m1[KONFIG].idxmax(axis=1) == "m_ws").mean())) < 1e-12, "S20 Kennwerte eines Startwerts wie eine zweite Rechnung")
+    echt = sys.modules["hdbscan"].HDBSCAN
+
+    class Leer:
+        def __init__(self, **k): pass
+
+        def fit_predict(self, R):
+            return np.full(len(R), -1)
+    sys.modules["hdbscan"].HDBSCAN = Leer
+    try:
+        r = RechnerAufWunsch()
+        t0 = still(s5.uebergaenge, r, [1, 2], tmp / "ueb_leer", lambda *_: None)
+    finally:
+        sys.modules["hdbscan"].HDBSCAN = echt
+    ok({p.name for p in (tmp / "ueb_leer" / "uebergaenge").iterdir()} == {"clusterung_lauf.npz"} and t0["n_topics"].tolist() == [10, 0, 0] and r.aufrufe["neu"] == 0,
+       "S20 Startwerte ohne Topics: Zeile mit 0 Topics, keine Datei, rechner.neu() nicht gerufen")
+    anders = RechnerAufWunsch(begriffe_gleich=False)
+    try:
+        still(s5.analysen, anders, tmp / "ueb_anders", nur=["uebergaenge"], raster="klein", melde=lambda *_: None)
+        text = ""
+    except SystemExit as e:
+        text = str(e)
+    ok("geben topic_keywords.csv des Laufs nicht wieder (3 von 10 Topics weichen ab, zuerst [0, 4, 7]); nichts gerechnet" in text
+       and not anders.abgleiche and anders.aufrufe["neu"] == 0 and not (tmp / "ueb_anders" / "uebergaenge").exists(),
+       "S20 Begriffe des Laufs nicht wiedergegeben: Abbruch vor der ersten Clusterung, keine Datei")
+    meldungen = []
+    still(s5.uebergaenge, RechnerAufWunsch(), [1], tmp / "ueb_meldung", meldungen.append)
+    ok(meldungen and meldungen[0] == "  Selbsttest: Begriffe des Laufs wiedergegeben, 10 Topics", "S20 der bestandene Selbsttest steht in der Ausgabe")
+    kl = RechnerAufWunsch()
+    still(s5.analysen, kl, tmp / "ueb_klein", nur=["uebergaenge"], raster="klein", melde=lambda *_: None)
+    ok(kl.aufrufe["neu"] == 2 and "## Kennwerte für die Übergänge über mehrere Clusterungen" in (tmp / "ueb_klein" / "sensitivity_report.md").read_text(encoding="utf-8"),
+       "S20 kleines Raster: zwei Startwerte; Bericht mit eigenem Abschnitt")
+    alle = RechnerAufWunsch()
+    still(s5.analysen, alle, tmp / "ohne_wunsch", raster="klein", melde=lambda *_: None)
+    ok(not alle.teile and not alle.abgleiche and not (tmp / "ohne_wunsch" / "uebergaenge").exists()
+       and not any((tmp / "ohne_wunsch" / n_).exists() for n_ in ("sensitivity_splithalf.csv", "sensitivity_ds2_field.csv", "sensitivity_transition_clusterings.csv")),
+       "S18 bis S20 ohne Wunsch laeuft keine der drei Analysen")
+
+
 def main():
     platzhalter_einsetzen()
     import config
@@ -525,6 +790,7 @@ def main():
 
         teil_neue_regeln(tmp, config, s5)
         teil_wiederkehr(tmp, config, s5)
+        teil_auf_wunsch(tmp, config, s5)
 
     fehler = [t for b_, t in ERGEBNIS if not b_]
     print(f"T1 Sensitivitaet: {len(ERGEBNIS)} Pruefungen, {len(fehler)} Fehler")
