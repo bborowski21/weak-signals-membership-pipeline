@@ -1,4 +1,17 @@
+"""Schritt 3b: externe Validierung der Indikatoren an RTW und CTW (Web of Science) je Topic.
 
+Je Topic der Median der RTW- und CTW-Werte seiner Publikationen, Spearman-Korrelation mit jedem Indikator und ein Muster
+je externer Groesse: "supported", wenn alle erwarteten konvergenten Korrelationen die Schwelle erreichen und keine
+diskriminante sie ueberschreitet, "partial", wenn mindestens eine konvergente sie erreicht, sonst "rejected".
+
+Nach den neuen Rechenregeln (config.EXTVAL_MIN_TOPICS; Pruefbericht vom 21.12.2026, Nr. 25):
+  "not computable"    sobald fuer einen erwarteten Platz (konvergent oder diskriminant) keine Korrelation berechenbar ist
+  "not determinable"  mit weniger Topics als config.EXTVAL_MIN_TOPICS; bei so wenigen Topics entscheidet vor allem der
+                      Zufall ueber das Muster. Die Korrelationen stehen weiter in external_validation_corr.csv.
+Dazu external_validation_corr_bootstrap.csv: je Korrelation ein Intervall aus einem Bootstrap ueber Topics
+(config.EXTVAL_BOOTSTRAP Ziehungen, Perzentile 2,5 und 97,5). Die Zusammenfassung ist dann gueltiges JSON ohne NaN und
+nennt die Zahl der Korrelationen je Phase.
+"""
 from pathlib import Path
 import json
 
@@ -117,7 +130,46 @@ def compute_correlations(topic_external: pd.DataFrame,
 
 
 
-def compute_mtmm_diagnostics(corr_df: pd.DataFrame) -> pd.DataFrame:
+def bootstrap_intervalle(topic_external: pd.DataFrame, indicator_df: pd.DataFrame, ziehungen: int, seed: int) -> pd.DataFrame:
+    """Je Korrelation aus compute_correlations ein Intervall aus einem Bootstrap ueber Topics: Topics mit Zuruecklegen
+    gezogen, Spearman je Ziehung, Perzentile 2,5 und 97,5. Je externer Groesse zaehlen die Topics mit einem Wert. Mit
+    weniger als fuenf solchen Topics oder weniger als 99 Prozent bestimmbaren Ziehungen (etwa bei einem Platz ohne Streuung)
+    bleibt das Intervall leer."""
+    from scipy.stats import rankdata
+    joined = topic_external[["RTW", "CTW"]].join(indicator_df, how="inner")
+    records = []
+    for e_nr, ext_col in enumerate(["RTW", "CTW"]):
+        teil = joined[joined[ext_col].notna()]
+        n = len(teil)
+        y = teil[ext_col].to_numpy(float)
+        X = teil[list(indicator_df.columns)].to_numpy(float)
+        rho = np.full((ziehungen, X.shape[1]), np.nan)
+        if n >= 5:
+            rng = np.random.default_rng([int(seed), e_nr])
+            for b in range(ziehungen):
+                idx = rng.integers(0, n, n)
+                ry, rX = rankdata(y[idx]), rankdata(X[idx], axis=0)
+                ry, rX = ry - ry.mean(), rX - rX.mean(axis=0)
+                nenner = np.sqrt((ry ** 2).sum() * (rX ** 2).sum(axis=0))
+                with np.errstate(divide="ignore", invalid="ignore"):
+                    rho[b] = np.where(nenner > 0, (ry[:, None] * rX).sum(axis=0) / nenner, np.nan)
+        for j, ind_col in enumerate(indicator_df.columns):
+            r, _, n_paare = _spearman_corr(joined[ext_col], joined[ind_col])
+            endlich = np.isfinite(rho[:, j])
+            anteil = float(endlich.mean()) if ziehungen else 0.0
+            bestimmbar = n_paare >= 5 and anteil >= 0.99 and not np.isnan(r)
+            lo, hi = (np.percentile(rho[endlich, j], [2.5, 97.5]) if bestimmbar else (np.nan, np.nan))
+            records.append({"external": ext_col, "indicator": ind_col,
+                            "expected": EXPECTED_PROFILE.get(ext_col, {}).get(ind_col, "neutral"),
+                            "spearman_rho": r, "ci_low": float(lo), "ci_high": float(hi), "n_topics": n_paare,
+                            "n_draws": int(ziehungen), "share_finite_draws": anteil,
+                            "note": "" if bestimmbar else "interval not determinable"})
+    return pd.DataFrame(records)
+
+
+def compute_mtmm_diagnostics(corr_df: pd.DataFrame, n_topics: int = None, min_topics: int = None) -> pd.DataFrame:
+    """Muster je externer Groesse. Mit min_topics (neue Rechenregeln) kommen zwei Urteile dazu: "not computable", sobald
+    ein erwarteter Platz keine Korrelation hat, und "not determinable" mit weniger als min_topics Topics."""
     records = []
     for ext in ["RTW", "CTW"]:
         sub = corr_df[corr_df["external"] == ext]
@@ -139,14 +191,37 @@ def compute_mtmm_diagnostics(corr_df: pd.DataFrame) -> pd.DataFrame:
         else:
             verdict = "rejected"
 
-        records.append({
+        zeile = {
             "external": ext,
             "mean_convergent_rho": mean_conv,
             "mean_abs_discriminant_rho": mean_disc,
             "n_violations": violations,
             "validity_pattern": verdict,
-        })
+        }
+        if min_topics is not None:
+            erwartet = pd.concat([conv, disc])
+            ohne = int(erwartet["spearman_rho"].isna().sum())
+            if ohne or not len(erwartet):
+                zeile["validity_pattern"] = "not computable"
+            elif n_topics is None or n_topics < min_topics:
+                zeile["validity_pattern"] = "not determinable"
+            zeile.update({"pattern_by_thresholds": verdict if not ohne and len(erwartet) else "",
+                          "n_expected_without_rho": ohne, "n_topics": n_topics, "min_topics": int(min_topics)})
+        records.append(zeile)
     return pd.DataFrame(records)
+
+
+def _ohne_nan(x):
+    """NaN und unendliche Werte als None, damit die Zusammenfassung gueltiges JSON ist."""
+    if isinstance(x, dict):
+        return {k: _ohne_nan(v) for k, v in x.items()}
+    if isinstance(x, (list, tuple)):
+        return [_ohne_nan(v) for v in x]
+    if isinstance(x, (float, np.floating)):
+        return float(x) if np.isfinite(x) else None
+    if isinstance(x, np.integer):
+        return int(x)
+    return x
 
 
 
@@ -184,6 +259,14 @@ def write_report(output_dir: Path,
             f"{row['n_violations']} Verletzungen)."
         )
     md.append("")
+    if "min_topics" in mtmm_df.columns:
+        md.append(
+            f"Nach den neuen Rechenregeln: `not computable`, sobald für einen erwarteten Platz keine Korrelation berechenbar "
+            f"ist; `not determinable` mit weniger als {int(mtmm_df['min_topics'].iloc[0])} Topics, weil das Muster bei so "
+            f"wenigen Topics vor allem am Zufall hängt (die Spalte pattern_by_thresholds nennt dann, was die Schwellen "
+            f"allein ergäben). Die Tabelle enthält {len(corr_df)} Korrelationen; ihre Intervalle aus einem Bootstrap über "
+            f"Topics stehen in external_validation_corr_bootstrap.csv.\n"
+        )
 
     report_path = output_dir / "external_validation_report.md"
     report_path.write_text("\n".join(md), encoding="utf-8")
@@ -235,8 +318,14 @@ def run(data_path: Path = None,
     corr_df.to_csv(output_dir / "external_validation_corr.csv", index=False)
     print(f"  Spearman-ρ-Tabelle: {len(corr_df)} Paare berechnet")
 
-    mtmm_df = compute_mtmm_diagnostics(corr_df)
+    min_topics = getattr(config, "EXTVAL_MIN_TOPICS", None)
+    mtmm_df = compute_mtmm_diagnostics(corr_df, n_topics=int(len(topic_external)), min_topics=min_topics)
     mtmm_df.to_csv(output_dir / "external_validation_mtmm.csv", index=False)
+    if min_topics is not None:
+        boot = bootstrap_intervalle(topic_external, indicator_df, int(getattr(config, "EXTVAL_BOOTSTRAP", 2000)),
+                                    int(getattr(config, "EXTVAL_BOOTSTRAP_SEED", 7)))
+        boot.to_csv(output_dir / "external_validation_corr_bootstrap.csv", index=False)
+        print(f"  Intervalle der Korrelationen: {len(boot)} Zeilen, {int(boot['note'].eq('').sum())} bestimmbar")
     for _, row in mtmm_df.iterrows():
         print(f"  {row['external']}: "
               f"mean ρ_conv={row['mean_convergent_rho']:.2f}, "
@@ -251,9 +340,17 @@ def run(data_path: Path = None,
         "aggregation": agg,
         "mtmm": mtmm_df.to_dict(orient="records"),
     }
-    (output_dir / "external_validation_summary.json").write_text(
-        json.dumps(summary, indent=2), encoding="utf-8"
-    )
+    if min_topics is not None:
+        summary.update({"min_topics": int(min_topics), "n_correlations": int(len(corr_df)),
+                        "bootstrap": {"draws": int(getattr(config, "EXTVAL_BOOTSTRAP", 2000)),
+                                      "seed": int(getattr(config, "EXTVAL_BOOTSTRAP_SEED", 7))}})
+        (output_dir / "external_validation_summary.json").write_text(
+            json.dumps(_ohne_nan(summary), indent=2, allow_nan=False), encoding="utf-8"
+        )
+    else:
+        (output_dir / "external_validation_summary.json").write_text(
+            json.dumps(summary, indent=2), encoding="utf-8"
+        )
 
     print("\n" + "=" * 60)
     print("Fertig (Schritt 3b).")

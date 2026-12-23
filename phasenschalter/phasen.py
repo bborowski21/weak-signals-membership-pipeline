@@ -58,6 +58,12 @@ NEUE_RECHENREGELN = {
     "EFA_KMO_MIN": 0.6,                      # Faktoren und Ladungen erst ab diesem KMO, sonst nur der KMO (Nr. 23)
     "SENSITIVITY_MIN_TOPIC_SIZE_GRID": [30, 40, 50],   # ueber HDBSCAN_MIN_CLUSTER_SIZE, darunter aendert sich nichts (Nr. 16)
     "SENSITIVITAET_WIEDERFINDEN": True,      # Kontrollen gekennzeichnet, ARI ohne Rauschen, wiedergefundene Topics (Nr. 16, 17)
+    # Korrekturen vom 23.12.2026
+    "NULLMODELL_P": "mit_beobachtung",       # p-Werte der Nullmodelle zaehlen den beobachteten Wert mit, Klassenanteile als
+                                             # ganze Topic-Zahlen, Zahl der Tests und Holm (Nr. 27)
+    "EXTVAL_MIN_TOPICS": 80,                 # Muster der externen Validierung erst ab so vielen Topics, sonst "not
+                                             # determinable"; ohne Korrelation "not computable"; Intervalle (Nr. 25)
+    "UEBERGAENGE_ZUFALL": True,              # Uebergaenge mit dem Vergleich gegen den Zufall in eigener Datei (Nr. 28)
 }
 # Dateien eines KATI-Ordners, die prepare_kati_data.prepare_phase liest: die Basis und die Zusatzdateien
 KATI_BASIS = "QC_{tag}_01.csv"

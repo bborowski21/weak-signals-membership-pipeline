@@ -22,6 +22,9 @@ ganze Kette in Sekunden, und jede Entscheidung des Treibers (rechnen, uebersprin
   K15 Hinweise am Ende: Luecken der Lieferung, Referenzliste, ausgefallene Indikatoren; auch wenn nichts neu rechnet
   K16 Rechenregeln vom 22.12.2026: Phasen ohne Faktorenanalyse, Regeln im Stand der Schritte, Sensitivitaet nach anderen Regeln
   K17 Monte-Carlo-Baender (R.5): nur mit den neuen Rechenregeln; ein Lauf ohne diesen Schritt rechnet nur ihn nach
+  K18 Rechenregeln vom 23.12.2026 (p-Werte der Nullmodelle, Urteil der externen Validierung, Zufallsvergleich der
+      Uebergaenge): Jede steht nur im Stand ihrer Schritte; ein Lauf aus der Zeit davor rechnet unter derselben
+      Laufkennung nur diese Schritte nach
 
 Aufruf (im Pipelineordner):  python3 -I -B phasenschalter/test_treiber_stand.py [--protokoll D]
 """
@@ -884,6 +887,44 @@ def teil_k17(tmp):
        and all(f"schon erledigt: [prior] R.{i}" in r.stdout for i in (1, 2, 3, 4)), f"K17 Lauf ohne R.5: nur R.5 wird nachgerechnet ({dict(z)})")
 
 
+def teil_k18(tmp):
+    """Rechenregeln vom 23.12.2026: NULLMODELL_P nur fuer R.2 und R.3, EXTVAL_MIN_TOPICS nur fuer 3b, UEBERGAENGE_ZUFALL nur fuer
+    step06. Ein Lauf, der vorher fertig war, rechnet unter derselben Laufkennung genau diese Schritte nach."""
+    sys.path.insert(0, str(HIER))
+    import felder_lauf as fl
+    import phasen
+    neu = {"NULLMODELL_P", "EXTVAL_MIN_TOPICS", "UEBERGAENGE_ZUFALL"}
+    b = Baum(tmp, "k18", feld("2026-12"))
+    r = b.lauf()
+    cfg = {x["schritt"].replace("[prior] ", ""): set(x["stand"].get("config") or {}) & neu for x in b.herkunft()["schritte"]}
+    soll = {"3b.1": {"EXTVAL_MIN_TOPICS"}, "3b.2": {"EXTVAL_MIN_TOPICS"}, "6.12": {"UEBERGAENGE_ZUFALL"}, "R.2": {"NULLMODELL_P"},
+            "R.3": {"NULLMODELL_P"}}
+    ok(r.returncode == 0 and len(cfg) > 30 and all(cfg[k] == soll.get(k, set()) for k in cfg) and set(soll) <= set(cfg),
+       f"K18 jede der drei Regeln steht nur im Stand ihrer Schritte ({ {k: sorted(v) for k, v in cfg.items() if v} })"[:400])
+    werte = next(x["stand"]["config"] for x in b.herkunft()["schritte"] if x["schritt"] == "[prior] R.2")
+    ok(werte["NULLMODELL_P"] == "mit_beobachtung" and phasen.NEUE_RECHENREGELN["EXTVAL_MIN_TOPICS"] == 80
+       and phasen.NEUE_RECHENREGELN["UEBERGAENGE_ZUFALL"] is True, "K18 Werte der drei Regeln wie in phasen.py")
+    b.zaehler()
+    h = b.herkunft()                                   # ein Lauf aus der Zeit vor den drei Regeln
+    for x in h["schritte"]:
+        for k in neu:
+            (x.get("stand", {}).get("config") or {}).pop(k, None)
+    b.schreibe_herkunft(h)
+    r = b.lauf("--nur", "efa,validierung,abbildungen,kreuz,robustheit,manuskript,supplement")
+    z = b.zaehler()
+    ok(r.returncode == 0 and dict(z) == {"3b.1": 1, "3b.2": 1, "6": 1, "R.2": 1, "R.3": 1}
+       and all(f"rechnet neu: seit dem letzten Mal anders: Einstellung {k}" in r.stdout for k in neu)
+       and all(f"schon erledigt: [prior] {k}" in r.stdout for k in ("3.1", "4.1", "4b.12", "R.1", "R.4", "R.5", "A.2.12", "S")),
+       f"K18 Lauf aus der Zeit davor: unter derselben Laufkennung rechnen nur 3b, 6, R.2 und R.3 nach ({dict(z)})")
+    r = b.lauf()
+    ok(r.returncode == 0 and not b.zaehler(), "K18 danach rechnet nichts mehr neu")
+    ok(fl.betrifft("NULLMODELL_P", "R", "R.2") and not fl.betrifft("NULLMODELL_P", "R", "R.1") and not fl.betrifft("NULLMODELL_P", "R")
+       and fl.betrifft("EXTVAL_MIN_TOPICS", "3b", "3b.4") and not fl.betrifft("EXTVAL_MIN_TOPICS", "3", "3.4")
+       and fl.betrifft("UEBERGAENGE_ZUFALL", "6", "6.34") and not fl.betrifft("UEBERGAENGE_ZUFALL", "4b", "4b.34")
+       and fl.betrifft("Y_MIN", "R", "R.1") and fl.regeln_fuer({"NULLMODELL_P": 1, "DS1_SPANNE": 2, "Y_MAX": 3}, "2") == {"DS1_SPANNE": 2, "Y_MAX": 3},
+       "K18 betrifft: Gruppe oder Kennung; nicht genannte Einstellungen betreffen jeden Schritt")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--protokoll", default=None)
@@ -904,6 +945,7 @@ def main():
         teil_k15(tmp)
         teil_k16(tmp)
         teil_k17(tmp)
+        teil_k18(tmp)
     teil_k14()
     fehler = [t for b, t in ERGEBNIS if not b]
     text = "\n".join([f"T1 Stand der Schritte im Treiber: {len(ERGEBNIS)} Pruefungen, {len(fehler)} Fehler"]

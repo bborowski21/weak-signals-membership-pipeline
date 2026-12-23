@@ -21,6 +21,10 @@ Kennzahlen je Replikat: Anteil Margin >= 0,10 (eindeutige Profile), Anteil < 0,0
 Mittel der Margin, Mittel des hoechsten Memberships, Anteil je Konfiguration, mittlere
 Interkorrelation der Kerndimensionen. Der p-Wert ist der Anteil der Replikate, deren Statistik
 den realen Wert erreicht oder uebertrifft (einseitig, exakt in der Richtung der Hypothese).
+Nach den neuen Rechenregeln (config.NULLMODELL_P = "mit_beobachtung") zaehlt der beobachtete Wert
+mit: p = (1 + Zahl solcher Replikate) / (1 + Zahl der Replikate); mit 1.000 Replikaten ist der
+kleinste Wert 0,001. Die Zusammenfassung nennt dann die Zahl der Tests je Phase (zwei Nullmodelle
+mal fuenf Kennzahlen).
 
 Aufruf (im Pipeline-Ordner, nach run_all_phases):
     python3 nullmodel_experiment.py [--root PFAD] [--code PFAD] [--reps 1000] [--seed 20260904]
@@ -41,6 +45,16 @@ import pandas as pd
 MEMB = ["m_ws", "m_trend", "m_ec", "m_latent"]
 LABEL = {"m_ws": "Weak Signal", "m_trend": "Trend", "m_ec": "Emergent", "m_latent": "Complement"}
 MODELS = ["independent", "block"]
+P_KENNZAHLEN = ("p_share_clear", "p_median_margin", "p_share_ambiguous", "p_within_dim_r", "p_r_ws_ec")
+
+
+def p_wert(treffer, mit_beobachtung: bool) -> float:
+    """Einseitiger p-Wert aus einem Feld von Wahrheitswerten (Replikat erreicht den realen Wert): der Anteil, oder mit dem
+    beobachteten Wert im Zaehler und im Nenner (Permutationstest, kann nie 0 sein)."""
+    treffer = np.asarray(treffer, dtype=bool)
+    if mit_beobachtung:
+        return float((1 + int(treffer.sum())) / (1 + treffer.size))
+    return float(treffer.mean())
 
 
 def coherence(ind: pd.DataFrame, groups: list) -> tuple:
@@ -91,10 +105,12 @@ def permute(ind: pd.DataFrame, model: str, groups: list, rng) -> pd.DataFrame:
 
 
 def run_phase(root: Path, phase: int, reps: int, seed: int):
+    import config
     import indikatoren
     import schicht18
     from config import INDICATOR_DIMENSIONS
 
+    mit = getattr(config, "NULLMODELL_P", "anteil") == "mit_beobachtung"
     out_dir = root / f"output_phase{phase}"
     ind = indikatoren.lade(out_dir)
     ref = pd.read_csv(out_dir / "signal_memberships.csv", index_col=0)
@@ -130,11 +146,14 @@ def run_phase(root: Path, phase: int, reps: int, seed: int):
             row[f"null_{k}_p2.5"] = np.percentile(rec[k], 2.5)
             row[f"null_{k}_p97.5"] = np.percentile(rec[k], 97.5)
         # einseitige p-Werte in Richtung der Hypothese
-        row["p_share_clear"] = float((rec["share_clear"].values >= real["share_clear"]).mean())
-        row["p_median_margin"] = float((rec["median_margin"].values >= real["median_margin"]).mean())
-        row["p_share_ambiguous"] = float((rec["share_ambiguous"].values <= real["share_ambiguous"]).mean())
-        row["p_within_dim_r"] = float((rec["mean_within_dim_r"].values >= real["mean_within_dim_r"]).mean())
-        row["p_r_ws_ec"] = float((rec["r_ws_ec"].values >= real["r_ws_ec"]).mean())
+        row["p_share_clear"] = p_wert(rec["share_clear"].values >= real["share_clear"], mit)
+        row["p_median_margin"] = p_wert(rec["median_margin"].values >= real["median_margin"], mit)
+        row["p_share_ambiguous"] = p_wert(rec["share_ambiguous"].values <= real["share_ambiguous"], mit)
+        row["p_within_dim_r"] = p_wert(rec["mean_within_dim_r"].values >= real["mean_within_dim_r"], mit)
+        row["p_r_ws_ec"] = p_wert(rec["r_ws_ec"].values >= real["r_ws_ec"], mit)
+        if mit:
+            row["p_rule"] = "(1 + count) / (1 + replicates)"
+            row["n_tests_phase"] = len(MODELS) * len(P_KENNZAHLEN)
         for k in MEMB:
             row[f"real_share_{k}"] = real[f"share_{k}"]
             row[f"null_share_{k}_mean"] = rec[f"share_{k}"].mean()

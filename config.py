@@ -80,6 +80,19 @@ DS1_SPANNE = "feld"                 # "feld": DS1 misst das mittlere Jahr eines 
                                     # und letzten Jahr der Phase. Zugehoerigkeiten aendern sich nur, wo DS1 sonst ausfiele
 ZITATIONEN_OHNE_LAUFENDES_JAHR = False   # True: Die Sensitivitaet rechnet IP2 und DI4 zusaetzlich ohne die Publikationen aus
                                     # CURRENT_YEAR, die noch kaum zitiert sind
+# Korrekturen vom 23.12.2026 (Pruefbericht Nr. 25, 27 und 28)
+NULLMODELL_P = "anteil"             # "anteil": p-Werte der Nullmodelle als Anteil der Replikate. "mit_beobachtung": der
+                                    # beobachtete Wert zaehlt mit, (1 + Zahl) / (1 + Replikate); Klassenanteile als ganze
+                                    # Topic-Zahlen verglichen; dazu die Zahl der Tests je Phase und p nach Holm
+EXTVAL_MIN_TOPICS = None            # None: Muster der externen Validierung in jeder Phase. Zahl: mit weniger Topics heisst
+                                    # das Muster "not determinable", ohne berechenbare erwartete Korrelation "not computable";
+                                    # dazu Intervalle der Korrelationen aus einem Bootstrap ueber Topics in eigener Datei
+EXTVAL_BOOTSTRAP = 2000             # Ziehungen fuer diese Intervalle
+EXTVAL_BOOTSTRAP_SEED = 7
+UEBERGAENGE_ZUFALL = False          # True: step06 schreibt den Vergleich mit dem Zufall in eine eigene Datei (erwartete Zahl
+                                    # gegenseitig bester Paare, gleiche Konfiguration bei zufaelliger Paarung)
+UEBERGAENGE_ZUFALL_MATRIZEN = 2000  # gezogene Matrizen zufaelliger Aehnlichkeiten
+UEBERGAENGE_ZUFALL_PERMUTATIONEN = 10000
 
 # ---------------------------------------------------------------------------
 # Indikatorsatz: die 18 Plaetze von V2.6 (ab Pipeline V2.7 der einzige Satz).

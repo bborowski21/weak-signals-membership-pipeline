@@ -116,11 +116,13 @@ SAAT_KREUZ = ["topic_matches_mutual.csv", "topic_matches_best_p1_to_p2.csv", "to
 INDIKATOR_DATEI = "indicators_18.csv"          # config.INDICATOR_FILE; die Gegenprobe setzt eine andere
 ERGEBNIS_DATEIEN = ["indicators_18.csv", "dimension_scores.csv", "signal_memberships.csv", "zugehoerigkeiten.csv",
                     "multiversum_dominant.csv", "multiversum_varianten.csv", "schritt2_18_ergebnis.json"]
-# Neue Rechenregeln und die Schritte, die sie betreffen: Aendert sich eine, bleiben die uebrigen Schritte gueltig.
+# Neue Rechenregeln und die Schritte, die sie betreffen: Aendert sich eine, bleiben die uebrigen Schritte gueltig. Genannt ist
+# die Gruppe eines Schritts ("2", "5", "E.3") oder, wo nur einzelne Schritte einer Gruppe betroffen sind, seine Kennung ("R.2").
 REGEL_NUR = {"REF_BASISPAARE": ("E.3",), "REF_TOPICPAARE": ("E.3",), "TOPIC_GUETE_STOPPWOERTER": ("E.4",),
              "DI3_OHNE_LAENDER": ("2",), "BEGRIFFE_GLEICHSTAND": ("E.1",), "BEGRIFFE_WOERTLICH": ("E.2", "5c"),
              "DS1_SPANNE": ("2",), "ZITATIONEN_OHNE_LAUFENDES_JAHR": ("5",), "EFA_KMO_MIN": ("3", "S"),
-             "SENSITIVITY_MIN_TOPIC_SIZE_GRID": ("5",), "SENSITIVITAET_WIEDERFINDEN": ("5",)}
+             "SENSITIVITY_MIN_TOPIC_SIZE_GRID": ("5",), "SENSITIVITAET_WIEDERFINDEN": ("5",),
+             "NULLMODELL_P": ("R.2", "R.3"), "EXTVAL_MIN_TOPICS": ("3b",), "UEBERGAENGE_ZUFALL": ("6",)}
 NICHT_FUER_EINHEITEN = ("REVIEW_ABSENCE_PRIOR", "Y_MIN", "Y_MAX", "Y_CUTOFF", "CURRENT_YEAR")
 CODE_ORDNER = ("", "phasenschalter", "v26_entwicklung")   # Skripte des Laufs, ohne Tests
 GESCHUETZT = ["output_neulauf_v2.5", "output_v26_entwicklung", "output_v26_bestaetigung", "output_v26_entblinden",
@@ -441,7 +443,7 @@ def stand(ctx, sid, sp):
     vorn = k.startswith(("D.", "E."))
     gruppe = ".".join(k.split(".")[:2]) if vorn else k.split(".")[0]
     cfg = {n: w for n, w in sp["config"].items()
-           if gruppe in REGEL_NUR.get(n, (gruppe,)) and not (vorn and n in NICHT_FUER_EINHEITEN)}
+           if betrifft(n, gruppe, k) and not (vorn and n in NICHT_FUER_EINHEITEN)}
     vorher, aufruf = sp["vorher"], sp["aufruf"].split(", streng=")[0]
     if vorn:
         for ph in ctx.F.phasen:
@@ -600,9 +602,15 @@ def neue_regeln(ctx):
     return ctx.F.regeln != "berichtet"
 
 
+def betrifft(regel, gruppe, kennung_=None):
+    """Betrifft eine Einstellung einen Schritt? REGEL_NUR nennt Gruppen oder Kennungen; nicht genannte betreffen jeden."""
+    nur = REGEL_NUR.get(regel)
+    return nur is None or gruppe in nur or (kennung_ is not None and kennung_ in nur)
+
+
 def regeln_fuer(werte, schritt_):
     """Die Rechenregeln, die einen Schritt betreffen (REGEL_NUR; nicht genannte betreffen jeden)."""
-    return {k: w for k, w in (werte or {}).items() if schritt_ in REGEL_NUR.get(k, (schritt_,))}
+    return {k: w for k, w in (werte or {}).items() if betrifft(k, schritt_)}
 
 
 def dokumente(datei, ph):

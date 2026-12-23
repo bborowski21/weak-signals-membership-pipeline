@@ -20,6 +20,16 @@ WICHTIG zur Lesart: Die Paarmenge ist keine Zufallsstichprobe. Sie deckt
 101 der 146 Topics aus Phase 1 und 101 der 265 aus Phase 2 ab; Anteile
 daraus sind Aussagen ueber die verknuepfbaren Topics, nicht ueber das Feld.
 
+Nach den neuen Rechenregeln (config.UEBERGAENGE_ZUFALL; Pruefbericht vom 21.12.2026, Nr. 28) kommt eine eigene Datei
+dazu, cross_phase_transitions_null.json, mit zwei Vergleichen gegen den Zufall:
+  pairs               Gegenseitig beste Paare entstehen auch ohne jeden Zusammenhang. Sind die Aehnlichkeiten zwischen n1
+                      und n2 Topics unabhaengig und gleich verteilt, ist jeder Eintrag mit Wahrscheinlichkeit
+                      1 / (n1 + n2 - 1) der groesste seiner Zeile und seiner Spalte; zu erwarten sind
+                      n1 * n2 / (n1 + n2 - 1) Paare. Dazu Mittel und Spanne aus gezogenen Matrizen.
+  same_configuration  Paare mit gleicher Konfiguration in beiden Phasen gegen eine zufaellige Paarung: Die Konfigurationen
+                      der spaeteren Phase werden ueber die Paare permutiert (gleiche Randsummen).
+Die p-Werte zaehlen den beobachteten Wert mit, (1 + Zahl) / (1 + Ziehungen). Die bisherigen Ausgaben bleiben gleich.
+
 Aufruf:  python3 step06_cross_phase_transitions.py
          python3 step06_cross_phase_transitions.py --cross-dir output_cross_phase_sbert
 """
@@ -29,6 +39,7 @@ import argparse
 import json
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 import config
@@ -53,6 +64,57 @@ def dominant(memberships_csv: Path) -> pd.Series:
         raise SystemExit(f"{memberships_csv}: Spalten fehlen: {missing}")
     dom = df[MEMBERSHIP_COLS].idxmax(axis=1).map(LABELS)
     return pd.Series(dom.values, index=df["topic"].astype(str), name="dominant")
+
+
+SAAT_MATRIZEN = 20261223          # Startwert fuer die Matrizen zufaelliger Aehnlichkeiten
+SAAT_PAARUNG = 20261222           # Startwert fuer die zufaellige Paarung (wie in der Auswertung des Laufs H-20261222)
+
+
+def erwartete_paare(n1: int, n2: int) -> float:
+    """Erwartete Zahl gegenseitig bester Paare bei unabhaengigen, gleich verteilten Aehnlichkeiten."""
+    return n1 * n2 / (n1 + n2 - 1) if n1 > 0 and n2 > 0 else 0.0
+
+
+def zaehle_gegenseitig_beste(M) -> int:
+    """Eintraege einer Matrix, die das Maximum ihrer Zeile und ihrer Spalte sind (ohne Gleichstaende gerechnet)."""
+    M = np.asarray(M)
+    if M.size == 0:
+        return 0
+    spalte = M.argmax(axis=1)
+    return int((M.argmax(axis=0)[spalte] == np.arange(M.shape[0])).sum())
+
+
+def zufall_paare(n1: int, n2: int, beobachtet: int, ziehungen: int, saat: int = SAAT_MATRIZEN) -> dict:
+    """Zahl gegenseitig bester Paare bei zufaelligen Aehnlichkeiten: Erwartung, Mittel und Spanne aus gezogenen Matrizen,
+    Anteil der Ziehungen mit mindestens so vielen Paaren wie beobachtet."""
+    rng = np.random.default_rng(saat)
+    zug = np.array([zaehle_gegenseitig_beste(rng.random((n1, n2))) for _ in range(ziehungen)])
+    return {"n_topics_phase1": int(n1), "n_topics_phase2": int(n2), "observed": int(beobachtet),
+            "expected_random_similarity": round(erwartete_paare(n1, n2), 4),
+            "simulated_mean": round(float(zug.mean()), 4), "simulated_p2_5": float(np.percentile(zug, 2.5)),
+            "simulated_p97_5": float(np.percentile(zug, 97.5)),
+            "p_at_least_observed": float((1 + int((zug >= beobachtet).sum())) / (1 + ziehungen)),
+            "n_draws": int(ziehungen), "seed": int(saat)}
+
+
+def zufall_gleiche_konfiguration(a, b, permutationen: int, saat: int = SAAT_PAARUNG) -> dict:
+    """Paare mit gleicher Konfiguration gegen eine zufaellige Paarung mit denselben Randsummen. a, b: Konfiguration je
+    Paar in der frueheren und der spaeteren Phase. Die Paare werden dazu nach der Matrix geordnet (Zeilen in der
+    Reihenfolge ORDER, darin die Spalten), damit das Ergebnis nicht an der Reihenfolge in der Datei haengt."""
+    code = {name: i for i, name in enumerate(ORDER)}
+    paare = sorted((code[x], code[y]) for x, y in zip(a, b))
+    x = np.array([q[0] for q in paare], dtype=np.int64)
+    y = np.array([q[1] for q in paare], dtype=np.int64)
+    rng = np.random.default_rng(saat)
+    gleich = int((x == y).sum())
+    zug = np.array([(x == rng.permutation(y)).sum() for _ in range(permutationen)]) if len(x) else np.zeros(permutationen)
+    n = len(x)
+    return {"n_pairs": int(n), "observed": gleich, "expected": round(float(zug.mean()), 4),
+            "p2_5": float(np.percentile(zug, 2.5)), "p97_5": float(np.percentile(zug, 97.5)),
+            "p_at_least_observed": float((1 + int((zug >= gleich).sum())) / (1 + permutationen)),
+            "changed_share_observed": round((n - gleich) / n, 4) if n else None,
+            "changed_share_expected": round(float((n - zug.mean()) / n), 4) if n else None,
+            "n_permutations": int(permutationen), "seed": int(saat)}
 
 
 def main() -> None:
@@ -121,6 +183,21 @@ def main() -> None:
     print()
     print(f"geschrieben: {args.cross_dir / 'cross_phase_transitions.csv'}")
     print(f"geschrieben: {args.cross_dir / 'cross_phase_transitions.json'}")
+
+    if getattr(config, "UEBERGAENGE_ZUFALL", False):
+        null = {"pairs": zufall_paare(len(d1), len(d2), n, int(getattr(config, "UEBERGAENGE_ZUFALL_MATRIZEN", 2000))),
+                "same_configuration": zufall_gleiche_konfiguration(
+                    a.tolist(), b.tolist(), int(getattr(config, "UEBERGAENGE_ZUFALL_PERMUTATIONEN", 10000))),
+                "p_rule": "(1 + count) / (1 + draws)"}
+        (args.cross_dir / "cross_phase_transitions_null.json").write_text(
+            json.dumps(null, indent=2, ensure_ascii=False), encoding="utf-8")
+        z, g = null["pairs"], null["same_configuration"]
+        print()
+        print(f"Paare bei zufaelligen Aehnlichkeiten   erwartet {z['expected_random_similarity']:.1f} "
+              f"({z['simulated_p2_5']:.0f} bis {z['simulated_p97_5']:.0f}), beobachtet {n}")
+        print(f"gleiche Konfiguration, zufaellige Paarung  erwartet {g['expected']:.1f} ({g['p2_5']:.0f} bis {g['p97_5']:.0f}), "
+              f"beobachtet {g['observed']}, p = {g['p_at_least_observed']:.4f}")
+        print(f"geschrieben: {args.cross_dir / 'cross_phase_transitions_null.json'}")
 
 
 if __name__ == "__main__":
