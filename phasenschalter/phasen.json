@@ -1,7 +1,7 @@
 {
  "version": 1,
  "stand": "2026-12-22",
- "hinweis": "Phasentabelle fuer den Phasenschalter (Fahrplan Rang 8). Pfade relativ zum Pipelineordner. Der Eintrag quantum_bisher gibt die zwei festen Phasen des berichteten Laufs v2.5.2 wieder. Die Felder quantum und pic gehoeren zum Lauf H-20261222 auf der Lieferung vom Dezember 2026; ihre Werte stehen in Teil 2b und Nachtrag 1. pic_ohne_gemeinsame ist die Kontrollrechnung K-20261222 dazu. Die Eintraege mit _test im Namen gehoeren zu den Funktionstests T-20261217 und T-20261218 auf der Lieferung vom 16.12.2026 und sind kein Teil des Papers.",
+ "hinweis": "Phasentabelle fuer den Phasenschalter (Fahrplan Rang 8). Pfade relativ zum Pipelineordner. Der Eintrag quantum_bisher gibt die zwei festen Phasen des berichteten Laufs v2.5.2 wieder. Die Felder quantum und pic gehoeren zum Lauf H-20261222 auf der Lieferung vom Dezember 2026; ihre Werte stehen in Teil 2b und Nachtrag 1. pic_ohne_gemeinsame ist die Kontrollrechnung K-20261222 dazu. Die Felder mit _frueher und _spaeter im Namen gehoeren zum Lauf G-20261223: dieselben Daten wie quantum und pic, alle Phasengrenzen ein Jahr frueher oder spaeter (Robustheit gegenueber der Phasengrenze, grenzverschiebung.py). Die Eintraege mit _test im Namen gehoeren zu den Funktionstests T-20261217 und T-20261218 auf der Lieferung vom 16.12.2026 und sind kein Teil des Papers.",
  "felder": {
   "quantum_bisher": {
    "beschreibung": "Quantum Computing, berichteter Lauf v2.5.2 mit den Fenstern 2000 bis 2015 und 2016 bis 2025",
@@ -85,6 +85,92 @@
     {"nr": 1, "jahre": [2001, 2026], "label": "PIC ohne gemeinsame Publikationen (2001-2026)", "publikationen": 14433,
      "daten_roh": "wos_pic_phase1_2001_2026.csv", "daten_bereinigt": "wos_pic_phase1_2001_2026_clean.csv",
      "ausgabe": "output_phase1", "v26": {"neu_ab": 2004, "kohorte_ab": 2022}}
+   ],
+   "paare": []
+  },
+  "quantum_frueher": {
+   "beschreibung": "Lauf G-20261223 (Robustheit gegenueber der Phasengrenze), kein eigenes Feld: Quantum Computing wie im Eintrag quantum, aber alle Phasengrenzen ein Jahr frueher (Bruchjahre 2001, 2006 und 2016 statt 2002, 2007 und 2017). Alles andere gleich. Gerechnet werden die Stufen bis zu den Zugehoerigkeiten; den Vergleich mit dem Lauf H-20261222 rechnet grenzverschiebung.py",
+   "synthetisch": false,
+   "wurzel": "output_lauf_G-20261223_quantum_frueher",
+   "variante": "prior",
+   "jahre_feld": {"y_min": 1991, "y_max": 2026, "y_cutoff": 2026, "current_year": 2026},
+   "kati": {"art": "je_feld", "ordner": "Lieferung_2026-12/quantum", "tag": "quantum", "refs": "QC_quantum References.csv",
+            "beleg": "Lieferung_2026-12/quantum/beleg.json"},
+   "phasen": [
+    {"nr": 1, "jahre": [1991, 2001], "label": "QC Phase 1 (1991-2001)", "publikationen": 1405,
+     "daten_roh": "wos_qc_phase1_1991_2001.csv", "daten_bereinigt": "wos_qc_phase1_1991_2001_clean.csv",
+     "ausgabe": "output_phase1", "v26": {"neu_ab": 1994, "kohorte_ab": 1997}},
+    {"nr": 2, "jahre": [2002, 2006], "label": "QC Phase 2 (2002-2006)", "publikationen": 4364,
+     "daten_roh": "wos_qc_phase2_2002_2006.csv", "daten_bereinigt": "wos_qc_phase2_2002_2006_clean.csv",
+     "ausgabe": "output_phase2", "v26": {"neu_ab": 2005, "kohorte_ab": 2002}},
+    {"nr": 3, "jahre": [2007, 2016], "label": "QC Phase 3 (2007-2016)", "publikationen": 18110,
+     "daten_roh": "wos_qc_phase3_2007_2016.csv", "daten_bereinigt": "wos_qc_phase3_2007_2016_clean.csv",
+     "ausgabe": "output_phase3", "v26": {"neu_ab": 2010, "kohorte_ab": 2012}},
+    {"nr": 4, "jahre": [2017, 2026], "label": "QC Phase 4 (2017-2026)", "publikationen": 47554,
+     "daten_roh": "wos_qc_phase4_2017_2026.csv", "daten_bereinigt": "wos_qc_phase4_2017_2026_clean.csv",
+     "ausgabe": "output_phase4", "v26": {"neu_ab": 2020, "kohorte_ab": 2022}}
+   ],
+   "paare": [
+    {"von": 1, "nach": 2, "ausgabe": "output_cross_phase_12"},
+    {"von": 2, "nach": 3, "ausgabe": "output_cross_phase_23"},
+    {"von": 3, "nach": 4, "ausgabe": "output_cross_phase_34"}
+   ]
+  },
+  "quantum_spaeter": {
+   "beschreibung": "Lauf G-20261223 (Robustheit gegenueber der Phasengrenze), kein eigenes Feld: Quantum Computing wie im Eintrag quantum, aber alle Phasengrenzen ein Jahr spaeter (Bruchjahre 2003, 2008 und 2018 statt 2002, 2007 und 2017). Alles andere gleich. Gerechnet werden die Stufen bis zu den Zugehoerigkeiten; den Vergleich mit dem Lauf H-20261222 rechnet grenzverschiebung.py",
+   "synthetisch": false,
+   "wurzel": "output_lauf_G-20261223_quantum_spaeter",
+   "variante": "prior",
+   "jahre_feld": {"y_min": 1991, "y_max": 2026, "y_cutoff": 2026, "current_year": 2026},
+   "kati": {"art": "je_feld", "ordner": "Lieferung_2026-12/quantum", "tag": "quantum", "refs": "QC_quantum References.csv",
+            "beleg": "Lieferung_2026-12/quantum/beleg.json"},
+   "phasen": [
+    {"nr": 1, "jahre": [1991, 2003], "label": "QC Phase 1 (1991-2003)", "publikationen": 2757,
+     "daten_roh": "wos_qc_phase1_1991_2003.csv", "daten_bereinigt": "wos_qc_phase1_1991_2003_clean.csv",
+     "ausgabe": "output_phase1", "v26": {"neu_ab": 1994, "kohorte_ab": 1999}},
+    {"nr": 2, "jahre": [2004, 2008], "label": "QC Phase 2 (2004-2008)", "publikationen": 5754,
+     "daten_roh": "wos_qc_phase2_2004_2008.csv", "daten_bereinigt": "wos_qc_phase2_2004_2008_clean.csv",
+     "ausgabe": "output_phase2", "v26": {"neu_ab": 2007, "kohorte_ab": 2004}},
+    {"nr": 3, "jahre": [2009, 2018], "label": "QC Phase 3 (2009-2018)", "publikationen": 20781,
+     "daten_roh": "wos_qc_phase3_2009_2018.csv", "daten_bereinigt": "wos_qc_phase3_2009_2018_clean.csv",
+     "ausgabe": "output_phase3", "v26": {"neu_ab": 2012, "kohorte_ab": 2014}},
+    {"nr": 4, "jahre": [2019, 2026], "label": "QC Phase 4 (2019-2026)", "publikationen": 42141,
+     "daten_roh": "wos_qc_phase4_2019_2026.csv", "daten_bereinigt": "wos_qc_phase4_2019_2026_clean.csv",
+     "ausgabe": "output_phase4", "v26": {"neu_ab": 2022, "kohorte_ab": 2022}}
+   ],
+   "paare": [
+    {"von": 1, "nach": 2, "ausgabe": "output_cross_phase_12"},
+    {"von": 2, "nach": 3, "ausgabe": "output_cross_phase_23"},
+    {"von": 3, "nach": 4, "ausgabe": "output_cross_phase_34"}
+   ]
+  },
+  "pic_frueher": {
+   "beschreibung": "Lauf G-20261223 (Robustheit gegenueber der Phasengrenze), kein eigenes Feld: PIC wie im Eintrag pic, aber alle Phasengrenzen ein Jahr frueher (Bruchjahr 1999 statt 2000, ausgewertet ab 2000). Alles andere gleich. Gerechnet werden die Stufen bis zu den Zugehoerigkeiten; den Vergleich mit dem Lauf H-20261222 rechnet grenzverschiebung.py",
+   "synthetisch": false,
+   "wurzel": "output_lauf_G-20261223_pic_frueher",
+   "variante": "prior",
+   "jahre_feld": {"y_min": 2000, "y_max": 2026, "y_cutoff": 2026, "current_year": 2026},
+   "kati": {"art": "je_feld", "ordner": "Lieferung_2026-12/pic", "tag": "pic", "refs": "QC_pic References.csv",
+            "beleg": "Lieferung_2026-12/pic/beleg.json"},
+   "phasen": [
+    {"nr": 1, "jahre": [2000, 2026], "label": "PIC Phase 1 (2000-2026)", "publikationen": 15178,
+     "daten_roh": "wos_pic_phase1_2000_2026.csv", "daten_bereinigt": "wos_pic_phase1_2000_2026_clean.csv",
+     "ausgabe": "output_phase1", "v26": {"neu_ab": 2003, "kohorte_ab": 2022}}
+   ],
+   "paare": []
+  },
+  "pic_spaeter": {
+   "beschreibung": "Lauf G-20261223 (Robustheit gegenueber der Phasengrenze), kein eigenes Feld: PIC wie im Eintrag pic, aber alle Phasengrenzen ein Jahr spaeter (Bruchjahr 2001 statt 2000, ausgewertet ab 2002). Alles andere gleich. Gerechnet werden die Stufen bis zu den Zugehoerigkeiten; den Vergleich mit dem Lauf H-20261222 rechnet grenzverschiebung.py",
+   "synthetisch": false,
+   "wurzel": "output_lauf_G-20261223_pic_spaeter",
+   "variante": "prior",
+   "jahre_feld": {"y_min": 2002, "y_max": 2026, "y_cutoff": 2026, "current_year": 2026},
+   "kati": {"art": "je_feld", "ordner": "Lieferung_2026-12/pic", "tag": "pic", "refs": "QC_pic References.csv",
+            "beleg": "Lieferung_2026-12/pic/beleg.json"},
+   "phasen": [
+    {"nr": 1, "jahre": [2002, 2026], "label": "PIC Phase 1 (2002-2026)", "publikationen": 15069,
+     "daten_roh": "wos_pic_phase1_2002_2026.csv", "daten_bereinigt": "wos_pic_phase1_2002_2026_clean.csv",
+     "ausgabe": "output_phase1", "v26": {"neu_ab": 2005, "kohorte_ab": 2022}}
    ],
    "paare": []
   },
