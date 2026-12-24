@@ -31,6 +31,7 @@
    ]
   },
   "quantum": {
+   "kurz": "QC",
    "beschreibung": "Quantum Computing, Lieferung vom 16. bis 22.12.2026, nur Zeitschriftenbeitraege bis 2026, ausgewertet ab 1991. Phasen nach den Bruchjahren aus phasenwahl.py 1.1 (2002, 2007 und 2017; das Bruchjahr zaehlt zur frueheren Phase). Lauf H-20261222",
    "synthetisch": false,
    "wurzel": "output_lauf_H-20261222_quantum",
@@ -59,6 +60,7 @@
    ]
   },
   "pic": {
+   "kurz": "PIC",
    "beschreibung": "PIC, Lieferung vom 16. bis 22.12.2026, nur Zeitschriftenbeitraege bis 2026, ausgewertet ab 2001. Phasen nach den Bruchjahren aus phasenwahl.py 1.1 (2000; das Bruchjahr zaehlt zur frueheren Phase). Lauf H-20261222. Die Jahre 1991 bis 2000 (626 Publikationen mit Abstract) werden nur beschrieben",
    "synthetisch": false,
    "wurzel": "output_lauf_H-20261222_pic",

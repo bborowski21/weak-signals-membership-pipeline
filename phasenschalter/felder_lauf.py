@@ -1237,9 +1237,10 @@ def stufe_manuskript(ctx):
              "efa_summary.json"]
     for q in F.paare:
         a, b = F.phase(q.von), F.phase(q.nach)
+        feld = f", feld={F.kurz!r}" if F.kurz else ""          # mit Kurznamen: Fenster nach Feld und Jahren benannt
         vorher = (f"m.P1_DIR = R / {a.ausgabe!r}\nm.P2_DIR = R / {b.ausgabe!r}\nm.CROSS_DIR = R / {q.ausgabe!r}\n"
-                  f"m.PHASES[1].update(dir=m.P1_DIR, years=({a.jahr_min}, {a.jahr_max}), nr={a.nr})\n"
-                  f"m.PHASES[2].update(dir=m.P2_DIR, years=({b.jahr_min}, {b.jahr_max}), nr={b.nr})\n")
+                  f"m.PHASES[1].update(dir=m.P1_DIR, years=({a.jahr_min}, {a.jahr_max}), nr={a.nr}{feld})\n"
+                  f"m.PHASES[2].update(dir=m.P2_DIR, years=({b.jahr_min}, {b.jahr_max}), nr={b.nr}{feld})\n")
         versuche(ctx, f"[{F.variante}] A.2.{q.von}{q.nach}", f"Abbildungen des Manuskripts, Phase {q.von} und {q.nach}",
                  spec(ctx, "paper_figures_rp", ["--out", ctx.R / abbildungsordner(q), "--perturbation-dir", ctx.R],
                       vorher=vorher, eingaben=aus_ergebnis(ctx, [a, b], namen)

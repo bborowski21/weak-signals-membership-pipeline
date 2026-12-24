@@ -155,6 +155,16 @@ def teil_g2_g3(w, tab):
        f"G2 Auswertung ab Schritt 3 je Phase und Paar, Robustheit und Sensitivitaet je Feld ({ids2})"[:260])
     ok("m.PHASES = {1: R / 'output_phase1', 2: R / 'output_phase2', 3: R / 'output_phase3'}" in r.stdout
        and "3: '2015-2026'}" in r.stdout, "G2 Supplement einmal je Feld ueber alle drei Phasen")
+    # Fenster nach Feld und Jahren: Nur mit einem Kurznamen in der Phasentabelle reicht der Treiber ihn an die Abbildungen weiter
+    ok("m.PHASES[1].update(dir=m.P1_DIR, years=(" in r.stdout and "feld=" not in r.stdout,
+       "G2 ohne Kurznamen des Felds: Abbildungen des Manuskripts mit den Nummern der Phasen")
+    t2 = json.loads(Path(tab).read_text(encoding="utf-8"))
+    t2["felder"]["beispiel"]["kurz"] = "BSP"
+    tab2 = Path(tab).with_name("phasen_mit_kurznamen.json")
+    tab2.write_text(json.dumps(t2), encoding="utf-8")
+    rk = lauf(w, tab2, ["--feld", "beispiel", "--kati", "/daten/kati", "--ziel", "output_t1_ziel", "--trocken"])
+    ok(rk.returncode == 0 and rk.stdout.count(", feld='BSP')") == 4 and rk.stdout.count("nr=2, feld='BSP')") == 2,
+       "G2 mit Kurznamen: der Treiber reicht ihn fuer beide Fenster jedes Paars an die Abbildungen weiter")
     ok(r.stdout.count("--phasen 1,2,3") == 4 and "klassenanteile_null.csv --phasen 1,2,3" in r.stdout,
        "G2 Robustheit ueber alle drei Phasen des Feldes")
     ok("--phase1-dir" in r.stdout and "output_phase2 --phase2-dir" in r.stdout and "output_paar_2_3" in r.stdout,

@@ -189,6 +189,8 @@ class Feld:
         if not isinstance(d, dict):
             _fehler(f"{name}: Eintrag fehlt")
         self.beschreibung = d.get("beschreibung", "")
+        # Kurzname fuer Abbildungen (QC, PIC): Mit ihm heissen die Fenster nach Feld und Jahren statt nach der Nummer der Phase
+        self.kurz = (d.get("kurz") or "").strip() or None
         self.synthetisch = bool(d.get("synthetisch", False))
         self.wurzel = _relativ(d.get("wurzel"), f"{name}: wurzel")
         self.variante = _relativ(d.get("variante"), f"{name}: variante")
