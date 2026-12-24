@@ -33,6 +33,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from matplotlib import font_manager
+import matplotlib.text as _mtext
 from matplotlib.colors import LinearSegmentedColormap
 import numpy as np
 
@@ -314,6 +315,43 @@ def save(fig, name: str, width: str, out_dir: Path | str = "figures_rp", tiff_dp
     _MANIFEST.append(rec)
     print(f"  {name}: {rec['width_mm']} x {rec['height_mm']} mm, {width}")
     return rec
+
+
+def pruefe_layout(fig, name: str, rand_pt: float = 0.3) -> None:
+    """Bricht ab, wenn ein Text ueber den Rand der Abbildung ragt oder zwei Texte einander ueberdecken.
+
+    Die Abbildungen haben eine feste Endbreite und werden ohne bbox_inches='tight' gespeichert; ein zu knapper Rand
+    schneidet deshalb Beschriftungen ab, ohne dass ein Fehler entsteht. Diese Pruefung macht daraus einen Fehler."""
+    fig.canvas.draw()
+    r = fig.canvas.get_renderer()
+    px = fig.dpi / 72.0
+    fb = fig.bbox
+    kaesten, befunde = [], []
+    verborgen = set()                                   # Beschriftungen von Teilstrichen ausserhalb der Achse zeichnet matplotlib nicht
+    for ax in fig.axes:
+        for achse in (ax.xaxis, ax.yaxis):
+            lo, hi = sorted(achse.get_view_interval())
+            tol = 1e-9 * max(1.0, abs(hi - lo))
+            for tick in list(achse.get_major_ticks()) + list(achse.get_minor_ticks()):
+                if not (lo - tol <= tick.get_loc() <= hi + tol):
+                    verborgen.update((id(tick.label1), id(tick.label2)))
+    for t in fig.findobj(_mtext.Text):
+        if not t.get_visible() or not t.get_text().strip() or id(t) in verborgen:
+            continue
+        bb = t.get_window_extent(r)
+        if bb.width <= 0 or bb.height <= 0:
+            continue
+        if bb.x0 < fb.x0 - rand_pt * px or bb.x1 > fb.x1 + rand_pt * px or bb.y0 < fb.y0 - rand_pt * px or bb.y1 > fb.y1 + rand_pt * px:
+            befunde.append(f"Text ragt ueber den Rand: {t.get_text()!r}")
+        kaesten.append((t.get_text(), bb))
+    for i in range(len(kaesten)):
+        for j in range(i + 1, len(kaesten)):
+            a, b = kaesten[i][1], kaesten[j][1]
+            breite = min(a.x1, b.x1) - max(a.x0, b.x0)
+            hoehe = min(a.y1, b.y1) - max(a.y0, b.y0)
+            if breite > 0.6 * px and hoehe > 0.6 * px:
+                befunde.append(f"Texte ueberdecken einander: {kaesten[i][0]!r} und {kaesten[j][0]!r}")
+    assert not befunde, f"{name}: " + "; ".join(befunde)
 
 
 def write_manifest(out_dir: Path | str = "figures_rp") -> None:

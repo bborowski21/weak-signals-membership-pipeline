@@ -17,6 +17,10 @@ Abbildungen (Auswahlnamen für --only und Dateinamen wie im Manuskript):
   Supplement  FigS1 model_interface (Abbildung S16 zeichnet make_figS16.py)
   Nicht im Manuskript  FigP1 migration_sankey, FigP2 membership_shift, FigP3 signature_scatter
 
+Fenster: Ohne Zutun gilt das Paar des berichteten Laufs, benannt nach der Nummer der Phase. Setzt der Aufrufer in PHASES einen
+Kurznamen des Felds (feld='QC'), heissen die Fenster nach Feld und Jahren. Fig2, Fig3 und Fig6 zeichnen ein bis drei Fenster
+(FENSTER); ueber Felder hinweg ruft paper_figures_felder.py sie auf (--gruppe).
+
 Aufruf:  python3 paper_figures_rp.py [--run-dir LAUFORDNER] [--only Fig2,FigA3] [--perturbation-dir PFAD]
                                      [--out figures_rp]
 """
@@ -34,7 +38,7 @@ import matplotlib
 import matplotlib.pyplot as plt
 import matplotlib.patches as mpatches
 from matplotlib.path import Path as MPath
-from matplotlib.ticker import MaxNLocator, FixedLocator
+from matplotlib.ticker import MaxNLocator, FixedLocator, MultipleLocator
 
 warnings.filterwarnings("ignore")
 
@@ -51,6 +55,9 @@ PERT_DIR: Path | None = None
 # Das Paar benachbarter Phasen: Schluessel 1 und 2 sind die Stellen im Paar; Nummer und Jahre der Phase setzt der
 # Aufrufer aus der Phasentabelle (phasenschalter/felder_lauf.py), ohne ihn gilt das Paar des berichteten Laufs.
 PHASES = {1: {"dir": P1_DIR, "years": (2000, 2015), "nr": 1}, 2: {"dir": P2_DIR, "years": (2016, 2025), "nr": 2}}
+# Die gezeigten Fenster (Schluessel von PHASES). Die Abbildungen je Paar zeigen immer zwei. Fig2, Fig3 und Fig6 zeichnen auch
+# eines oder drei, etwa zwei Phasen eines Felds neben einer Phase eines anderen (paper_figures_felder.py, --gruppe).
+FENSTER = (1, 2)
 ZAHLWORT = {16: "Sixteen", 18: "Eighteen"}
 ZAHLWORT_KLEIN = {2: "two", 3: "three", 4: "four", 5: "five", 6: "six", 7: "seven", 8: "eight"}
 
@@ -59,14 +66,30 @@ def phase_nr(ph: int) -> int:
     return PHASES[ph].get("nr", ph)
 
 
+def phase_feld(ph: int):
+    """Kurzname des Felds (QC, PIC), wenn der Aufrufer ihn setzt. Dann heissen die Fenster nach Feld und Jahren statt
+    nach der Nummer der Phase (Entscheidung vom 24.12.2026). Ohne ihn bleibt alles wie im berichteten Lauf."""
+    return PHASES[ph].get("feld") or None
+
+
 def phase_label(ph: int) -> str:
     y0, y1 = PHASES[ph]["years"]
+    if phase_feld(ph):
+        return f"{phase_feld(ph)}, {y0} to {y1}"
     return f"Phase {phase_nr(ph)} ({y0} to {y1})"
 
 
 def phase_label_n(ph: int, n: int) -> str:
     y0, y1 = PHASES[ph]["years"]
+    if phase_feld(ph):
+        return f"{phase_feld(ph)}\n{y0} to {y1}\n$n$ = {n}"
     return f"Phase {phase_nr(ph)}\n({y0} to {y1})\n$n$ = {n}"
+
+
+def phase_kurz(ph: int) -> str:
+    """Kurzname fuer Achsen und Differenzen: 'Phase 2' wie bisher, mit Feld die Jahre."""
+    y0, y1 = PHASES[ph]["years"]
+    return f"{y0} to {y1}" if phase_feld(ph) else f"Phase {phase_nr(ph)}"
 
 
 def referenz_faktoren(ph: int) -> int:
@@ -78,14 +101,14 @@ def phasen_mit_ladungen(name: str) -> list:
     """Die Phasen des Paars, fuer die Schritt 3 Faktoren gerechnet hat. Nach den neuen Rechenregeln fehlen sie, wenn der KMO
     unter der Schwelle liegt (loadings_reported in efa_summary.json); die Abbildung zeigt dann nur die andere Phase."""
     mit = []
-    for ph in (1, 2):
+    for ph in FENSTER:
         s = json.loads((PHASES[ph]["dir"] / "efa_summary.json").read_text())
         if s.get("loadings_reported", True):
             mit.append(ph)
         else:
             print(f"  {name}: {phase_label(ph)} ohne Faktoren ({s.get('reason')})")
     if not mit:
-        print(f"  {name} uebersprungen: keine der beiden Phasen hat Faktoren")
+        print(f"  {name} uebersprungen: keines der Fenster hat Faktoren")
         for f in OUT_DIR.rglob(f"{name}_*"):                  # keine fruehere Fassung stehen lassen
             f.unlink()
     return mit
@@ -109,7 +132,8 @@ RADAR_A8_RANGE = (3.0, -1.5)   # (rmax, rmin) fuer FigA8a UND FigA8b, damit das 
 
 
 # ------------------------------------------------------------------ Daten
-def load_phase(ph: int) -> dict:
+def load_phase(ph: int, begriffe: bool = True) -> dict:
+    """begriffe=False laesst die Begriffe der Topics aus (fuer Abbildungen, die nur Zahlen zeigen)."""
     d = PHASES[ph]["dir"]
     mem = pd.read_csv(d / "signal_memberships.csv", index_col=0)
     mem.index.name = "topic"
@@ -118,6 +142,8 @@ def load_phase(ph: int) -> dict:
     dim = pd.read_csv(d / "dimension_scores.csv", index_col=0)
     dim.index.name = "topic"
     classified = mem.join(dim, how="left")
+    if not begriffe:
+        return {"classified": classified, "kw": {}, "dir": d}
     kw_df = indikatoren.begriffe(d)
     topic_kw = {tid: list(zip(g["keyword"].tolist(), g["score"].tolist())) for tid, g in kw_df.groupby("topic")}
     return {"classified": classified, "kw": topic_kw, "dir": d}
@@ -364,10 +390,14 @@ def figS1_model_interface() -> None:
 
 
 def fig2_margin_distribution(data: dict) -> None:
-    fig, axes = rp.figure("double", height_mm=62, ncols=2, sharey=False)
-    upper = margin_axis_upper([data[ph]["classified"]["margin"] for ph in (1, 2)])
+    fen = list(FENSTER)
+    eng = len(fen) != 2                                       # schmale Panels (ein Fenster einspaltig, drei nebeneinander): knappere Beschriftung
+    breite = "double" if len(fen) > 1 else "single"
+    fig, axes = rp.figure(breite, height_mm={1: 70, 2: 62}.get(len(fen), 68), ncols=len(fen), sharey=False)
+    axes = np.atleast_1d(axes)
+    upper = margin_axis_upper([data[ph]["classified"]["margin"] for ph in fen])
     bins = np.arange(0, upper + 0.005, 0.01)
-    for ax, ph, letter in zip(axes, (1, 2), "AB"):
+    for ax, ph, letter in zip(axes, fen, "ABC"):
         m = data[ph]["classified"]["margin"]
         n = len(m); n05 = int((m < 0.05).sum()); n10 = int((m < 0.10).sum())
         assert int(np.histogram(m, bins=bins)[0].sum()) == n, "Fig2: Topics ausserhalb der Achse"
@@ -377,33 +407,84 @@ def fig2_margin_distribution(data: dict) -> None:
         ax.axvline(m.median(), color=rp.TEXT, ls="--", lw=0.8, zorder=3)
         import matplotlib.transforms as mtransforms
         blend = mtransforms.blended_transform_factory(ax.transData, ax.transAxes)
-        ax.text(0.115, 0.985, "$\\leftarrow$ hybrid zone $\\Delta$ < 0.10", transform=blend, ha="left", va="top",
-                fontsize=rp.FS["small"], color=rp.TEXT_MUTED)
-        ax.text(0.98, 0.97, f"{phase_label(ph)}\n$n$ = {n} topics, median $\\Delta$ = {m.median():.3f}\n"
-                f"$\\Delta$ < 0.05: {n05} topics ({100 * n05 / n:.0f} %)\n"
-                f"0.05 $\\leq$ $\\Delta$ < 0.10: {n10 - n05} topics ({100 * (n10 - n05) / n:.0f} %)\n"
-                f"$\\Delta$ $\\geq$ 0.10: {n - n10} topics ({100 * (n - n10) / n:.0f} %)",
-                transform=ax.transAxes, ha="right", va="top", fontsize=rp.FS["annot"], color=rp.TEXT, linespacing=1.3)
+        if eng:                                               # Name des Fensters ueber der Achse, Anteile ohne Zaehlwerte, Zonen in der Legende
+            ax.text(0.98, 0.97, f"$n$ = {n} topics\nmedian $\\Delta$ = {m.median():.3f}\n"
+                    f"$\\Delta$ < 0.05: {100 * n05 / n:.0f} %\n"
+                    f"0.05 $\\leq$ $\\Delta$ < 0.10: {100 * (n10 - n05) / n:.0f} %\n"
+                    f"$\\Delta$ $\\geq$ 0.10: {100 * (n - n10) / n:.0f} %",
+                    transform=ax.transAxes, ha="right", va="top", fontsize=rp.FS["annot"], color=rp.TEXT, linespacing=1.3)
+            ax.annotate(phase_label(ph), xy=(0.0, 1.0), xycoords="axes fraction", xytext=(0, 5.0), textcoords="offset points",
+                        fontsize=rp.FS["label"], fontweight="bold", ha="left", va="bottom", color=rp.TEXT, annotation_clip=False)
+        else:
+            ax.text(0.115, 0.985, "$\\leftarrow$ hybrid zone $\\Delta$ < 0.10", transform=blend, ha="left", va="top",
+                    fontsize=rp.FS["small"], color=rp.TEXT_MUTED)
+            ax.text(0.98, 0.97, f"{phase_label(ph)}\n$n$ = {n} topics, median $\\Delta$ = {m.median():.3f}\n"
+                    f"$\\Delta$ < 0.05: {n05} topics ({100 * n05 / n:.0f} %)\n"
+                    f"0.05 $\\leq$ $\\Delta$ < 0.10: {n10 - n05} topics ({100 * (n10 - n05) / n:.0f} %)\n"
+                    f"$\\Delta$ $\\geq$ 0.10: {n - n10} topics ({100 * (n - n10) / n:.0f} %)",
+                    transform=ax.transAxes, ha="right", va="top", fontsize=rp.FS["annot"], color=rp.TEXT, linespacing=1.3)
         ax.set_xlim(0, upper)
         ax.set_xlabel("Margin $\\Delta$ = $m_{(1)}$ $-$ $m_{(2)}$")
-        ax.set_ylabel("Number of topics")   # beide Panels: die y-Skalen sind verschieden (n unterschiedlich)
-        ax.xaxis.set_major_locator(MaxNLocator(6))
+        if not eng or ax is axes[0]:
+            ax.set_ylabel("Number of topics")   # zwei Panels: beide beschriftet, die y-Skalen sind verschieden (n unterschiedlich)
+        ax.xaxis.set_major_locator(MultipleLocator(0.1) if eng else MaxNLocator(6))   # schmale Panels: Teilstriche an den Grenzen der Zonen
         ax.yaxis.set_major_locator(MaxNLocator(5, integer=True))
         rp.grid(ax)
-        rp.panel(ax, letter)
+        rp.panel(ax, letter, x=-0.015) if eng else rp.panel(ax, letter)
     # right 0.99 -> 0.982 (30.09.): die Achse endet jetzt auf einem Teilstrich (0.60), dessen Beschriftung
     # sonst zur Haelfte ueber den rechten Bildrand ragt.
-    fig.subplots_adjust(left=0.06, right=0.982, top=0.90, bottom=0.19, wspace=0.14)
-    print(f"  Fig2: Achse bis {upper:.2f}, groesste Margin {max(float(data[p]['classified']['margin'].max()) for p in (1, 2)):.3f}")
-    rp.save(fig, "Fig2_margin_distribution", "double", OUT_DIR)
+    if len(fen) == 2:
+        fig.subplots_adjust(left=0.06, right=0.982, top=0.90, bottom=0.19, wspace=0.14)
+    else:
+        if len(fen) == 1:
+            fig.subplots_adjust(left=0.125, right=0.965, top=0.775, bottom=0.17)
+        else:
+            fig.subplots_adjust(left=0.056, right=0.985, top=0.835, bottom=0.175, wspace=0.20)
+        from matplotlib.lines import Line2D
+        fig.legend(handles=[mpatches.Patch(facecolor="#d9d9d9", alpha=0.6, edgecolor="none", label="Hybrid zone, $\\Delta$ < 0.05"),
+                            mpatches.Patch(facecolor="#efefef", alpha=0.9, edgecolor="#d0d0d0", linewidth=0.4, label="Hybrid zone, 0.05 $\\leq$ $\\Delta$ < 0.10"),
+                            Line2D([0], [0], color=rp.TEXT, ls="--", lw=0.8, label="Median $\\Delta$")],
+                   loc="upper center", ncol=3 if len(fen) > 1 else 2, bbox_to_anchor=(0.52, 1.0), columnspacing=1.8)
+    print(f"  Fig2: Achse bis {upper:.2f}, groesste Margin {max(float(data[p]['classified']['margin'].max()) for p in fen):.3f}")
+    if len(fen) != 2:
+        rp.pruefe_layout(fig, "Fig2")
+    rp.save(fig, "Fig2_margin_distribution", breite, OUT_DIR)
+
+
+def _radar_grenzen(data: dict, fen) -> tuple:
+    """Grenzen und Teilstriche der Radarachse in Fig3 aus den Daten; die bisherigen Grenzen (-1.2 und 1.0) sind das Mindestmass.
+    Liegt ein Profil ausserhalb, waechst die Achse in Schritten von 0,5, statt das Profil abzuschneiden."""
+    lo, hi = 0.0, 0.0
+    for ph in fen:
+        df = data[ph]["classified"]
+        for c in CLS:
+            sub = df[df["signal_type"] == c]
+            if len(sub):
+                v = sub[DIM_NAMES].mean()
+                lo, hi = min(lo, float(v.min())), max(hi, float(v.max()))
+    rmax = max(1.0, float(np.ceil(hi * 2.0 - 1e-9) / 2.0))
+    if lo >= -1.2:
+        unten, rmin = -1.0, -1.2
+    else:
+        unten = float(np.floor(lo * 2.0 + 1e-9) / 2.0)
+        rmin = unten - 0.2
+    return rmin, rmax, [float(t) for t in np.arange(unten, rmax + 0.01, 0.5)]
 
 
 def fig3_class_profiles(data: dict) -> None:
-    labels = RADAR_LABELS
-    fig, axes = rp.figure("double", height_mm=92, ncols=2, polar=True)
-    for ax, ph, letter in zip(axes, (1, 2), "AB"):
+    fen = list(FENSTER)
+    eng = len(fen) != 2                                       # ein Radar einspaltig oder drei nebeneinander: Kuerzel an den Achsen, Namen darunter
+    labels = rp.DIM_EN_CODES if eng else RADAR_LABELS
+    breite = "double" if len(fen) > 1 else "single"
+    fig, axes = rp.figure(breite, height_mm={1: 104, 2: 92}.get(len(fen), 84), ncols=len(fen), polar=True)
+    axes = np.atleast_1d(axes)
+    rmin, rmax, ticks = _radar_grenzen(data, fen)
+    tick_text = [f"{t:.1f}".replace("-", "$-$") for t in ticks]
+    if eng and len(ticks) > 5:                                # weite Achse im kleinen Radar: nur die ganzen Werte beschriften
+        tick_text = [x if abs(t - round(t)) < 1e-9 else "" for t, x in zip(ticks, tick_text)]
+    for ax, ph, letter in zip(axes, fen, "ABC"):
         df = data[ph]["classified"]
-        ang = radar_axes(ax, labels, rmin=-1.2, rmax=1.0, label_pad=4)
+        ang = radar_axes(ax, labels, rmin=rmin, rmax=rmax, label_pad=4 if not eng else 2, codes=eng)
         a = closed(ang)
         cnt = counts_by_class(df)
         for c in CLS:
@@ -415,20 +496,37 @@ def fig3_class_profiles(data: dict) -> None:
                     markersize=3.2, markerfacecolor=rp.CLASS_COLOR[c], markeredgecolor=rp.CLASS_EDGE[c],
                     markeredgewidth=0.4, zorder=3)
             ax.fill(a, closed(vals), color=rp.CLASS_COLOR[c], alpha=0.05, zorder=2)
-        rp.radial_ticks(ax, [-1.0, -0.5, 0.0, 0.5, 1.0],
-                        ["$-$1.0", "$-$0.5", "0.0", "0.5", "1.0"], angle_deg=54)
+        rp.radial_ticks(ax, ticks, tick_text, angle_deg=54)
         # Nullring = Mittel ueber alle Topics. Frueher als Fuenfeck gezeichnet; das sah aus wie
         # eine fuenfte Konfiguration. Jetzt ein echter Kreis, also erkennbar als Bezugslinie.
         circ = np.linspace(0, 2 * np.pi, 240)
         ax.plot(circ, np.zeros_like(circ), color=rp.REF_LINE, lw=0.7, ls="-", zorder=1)
-        ax.text(0.5, -0.13, f"{phase_label(ph)}, $n$ = {len(df)} topics\n" +
-                ", ".join(f"{rp.CLASS_EN[c]} {cnt[c]}" for c in CLS),
-                transform=ax.transAxes, ha="center", va="top", fontsize=rp.FS["annot"], color=rp.TEXT_MUTED, linespacing=1.3)
-        rp.panel(ax, letter, polar=True)
-    fig.legend(handles=rp.class_handles(kind="line"), loc="lower center", ncol=4, bbox_to_anchor=(0.5, 0.0),
+        zahlen = [f"{rp.CLASS_EN[c]} {cnt[c]}" for c in CLS]
+        if eng:                                               # Name des Fensters als Kopf, Zaehlwerte in zwei Zeilen darunter
+            ax.text(0.5, -0.115, f"$n$ = {len(df)} topics\n" + ", ".join(zahlen[:2]) + "\n" + ", ".join(zahlen[2:]),
+                    transform=ax.transAxes, ha="center", va="top", fontsize=rp.FS["annot"], color=rp.TEXT_MUTED, linespacing=1.3)
+            rp.panel(ax, letter, polar=True, x=-0.16, y=1.13)
+            ax.annotate(phase_label(ph), xy=(-0.16, 1.13), xycoords="axes fraction", xytext=(17.5, 0.4), textcoords="offset points",
+                        fontsize=rp.FS["label"], fontweight="bold", ha="left", va="bottom", color=rp.TEXT, annotation_clip=False)
+        else:
+            ax.text(0.5, -0.13, f"{phase_label(ph)}, $n$ = {len(df)} topics\n" + ", ".join(zahlen),
+                    transform=ax.transAxes, ha="center", va="top", fontsize=rp.FS["annot"], color=rp.TEXT_MUTED, linespacing=1.3)
+            rp.panel(ax, letter, polar=True)
+    fig.legend(handles=rp.class_handles(kind="line"), loc="lower center", ncol=4 if len(fen) > 1 else 2, bbox_to_anchor=(0.5, 0.0),
                columnspacing=1.2, handlelength=2.4)
-    fig.subplots_adjust(left=0.11, right=0.89, top=0.93, bottom=0.24, wspace=0.62)
-    rp.save(fig, "Fig3_class_profiles", "double", OUT_DIR, note="Mittelwert der z-standardisierten Dimensionsscores je Konfiguration")
+    if len(fen) == 2:
+        fig.subplots_adjust(left=0.11, right=0.89, top=0.93, bottom=0.24, wspace=0.62)
+    else:
+        namen = [f"{k}: {n[0].lower() + n[1:]}" for k, n in zip(rp.DIM_EN_CODES, rp.DIM_EN_NAMES)]
+        if len(fen) == 1:
+            fig.subplots_adjust(left=0.20, right=0.80, top=0.875, bottom=0.36)
+            fig.text(0.5, 0.096, "      ".join(namen[:2]) + "\n" + "      ".join(namen[2:4]) + "\n" + namen[4], ha="center", va="bottom",
+                     fontsize=rp.FS["annot"], color=rp.TEXT, linespacing=1.25)
+        else:
+            fig.subplots_adjust(left=0.05, right=0.95, top=0.855, bottom=0.335, wspace=0.34)
+            fig.text(0.5, 0.098, "      ".join(namen), ha="center", va="bottom", fontsize=rp.FS["annot"], color=rp.TEXT)
+        rp.pruefe_layout(fig, "Fig3")
+    rp.save(fig, "Fig3_class_profiles", breite, OUT_DIR, note="Mittelwert der z-standardisierten Dimensionsscores je Konfiguration")
 
 
 def fig4_perturbation_flip(data: dict) -> None:
@@ -588,16 +686,35 @@ def _indicator_groups():
     return [(d, INDICATOR_DIMENSIONS[d]) for d in DIM_NAMES]
 
 
-def _loading_panel(ax, ph: int, k: int, show_ylabels: bool = True):
+def _zeilen_der_ladungen(phasen_k) -> list:
+    """Eine gemeinsame Liste der Indikatoren fuer alle gezeigten Fenster, in der festen Reihenfolge der Dimensionen. Ein Indikator, den
+    ein Fenster nicht hat, bleibt dort als leere Zeile stehen. So stehen Ladungen nie neben falschen Namen, auch wenn nur das
+    erste Fenster die Namen traegt."""
+    da = set()
+    for ph, k in phasen_k:
+        da |= set(pd.read_csv(PHASES[ph]["dir"] / f"efa_pattern_{k}f.csv", index_col=0).index)
+    return [i for _, inds in _indicator_groups() for i in inds if i in da]
+
+
+def _loading_panel(ax, ph: int, k: int, show_ylabels: bool = True, order=None, dim_x: float = -0.62):
     d = PHASES[ph]["dir"]
     pat = pd.read_csv(d / f"efa_pattern_{k}f.csv", index_col=0)
-    order = [i for _, inds in _indicator_groups() for i in inds if i in pat.index]
+    if order is None:
+        order = [i for _, inds in _indicator_groups() for i in inds if i in pat.index]
     pat = pat.reindex(order)
+    werte, cmap = pat.values, rp.CMAP_DIV
+    if np.isnan(werte).any():                                 # Zeilen ohne Werte: grau, mit Vermerk
+        cmap = rp.CMAP_DIV.copy()
+        cmap.set_bad("#eeeeee")
+        werte = np.ma.masked_invalid(werte)
     # Skala bis +-1.0: die Ladungen reichen bis 1.00 / -0.99, bei +-0.8 sah 0.81 aus wie 1.00.
-    im = ax.imshow(pat.values, aspect="auto", cmap=rp.CMAP_DIV, vmin=-1.0, vmax=1.0)
+    im = ax.imshow(werte, aspect="auto", cmap=cmap, vmin=-1.0, vmax=1.0)
     for i in range(pat.shape[0]):
         for j in range(pat.shape[1]):
             v = pat.values[i, j]
+            if np.isnan(v):
+                ax.text(j, i, "n/a", ha="center", va="center", fontsize=rp.FS["tick"], color=rp.TEXT_MUTED)
+                continue
             ax.text(j, i, fmt2(v), ha="center", va="center", fontsize=rp.FS["tick"],
                     color=rp.ink(rp.CMAP_DIV((v + 1.0) / 2.0)))
     ax.set_xticks(range(pat.shape[1])); ax.set_xticklabels(pat.columns)
@@ -612,7 +729,7 @@ def _loading_panel(ax, ph: int, k: int, show_ylabels: bool = True):
         if cum > 0:
             ax.axhline(cum - 0.5, color=rp.TEXT, lw=0.6)
         if show_ylabels:
-            ax.text(-0.62, cum + len(present) / 2 - 0.5, rp.DIM_EN[dim][1], transform=ax.get_yaxis_transform(),
+            ax.text(dim_x, cum + len(present) / 2 - 0.5, rp.DIM_EN[dim][1], transform=ax.get_yaxis_transform(),
                     ha="right", va="center", fontsize=rp.FS["label"], fontweight="bold", color=rp.TEXT)
         cum += len(present)
     return im
@@ -620,10 +737,14 @@ def _loading_panel(ax, ph: int, k: int, show_ylabels: bool = True):
 
 def fig6_efa_loadings() -> None:
     mit = phasen_mit_ladungen("Fig6")
-    if len(mit) == 1:                                         # nur eine Phase mit Faktoren: ein Feld, mittlere Breite
-        ph, k = mit[0], referenz_faktoren(mit[0])
+    if not mit:
+        return
+    ks = [referenz_faktoren(ph) for ph in mit]                # Referenzloesung der EFA je Fenster
+    order = _zeilen_der_ladungen(list(zip(mit, ks)))
+    if len(mit) == 1:                                         # nur ein Fenster mit Faktoren: ein Feld, mittlere Breite
+        ph, k = mit[0], ks[0]
         fig, ax = rp.figure("mid", height_mm=105)
-        im = _loading_panel(ax, ph, k, True)
+        im = _loading_panel(ax, ph, k, True, order)
         ax.set_xlabel(f"{phase_label(ph)}: {ZAHLWORT_KLEIN.get(k, k)} factors")
         fig.subplots_adjust(left=0.36, right=0.80, top=0.97, bottom=0.08)
         cax = fig.add_axes([0.85, 0.20, 0.018, 0.60])
@@ -631,20 +752,36 @@ def fig6_efa_loadings() -> None:
         cb.set_label("Pattern loading"); cb.ax.tick_params(labelsize=rp.FS["tick"], width=0.5)
         cb.outline.set_linewidth(0.5)
         rp.save(fig, "Fig6_efa_pattern_loadings", "mid", OUT_DIR)
-    if len(mit) < 2:
         return
-    k1, k2 = referenz_faktoren(1), referenz_faktoren(2)       # Referenzloesung der EFA je Phase
-    fig, axes = rp.figure("double", height_mm=105, ncols=2, gridspec_kw={"width_ratios": [k1, k2]})
-    im = _loading_panel(axes[0], 1, k1, True)
-    _loading_panel(axes[1], 2, k2, False)
-    axes[0].set_xlabel(f"{phase_label(1)}: {ZAHLWORT_KLEIN.get(k1, k1)} factors")
-    axes[1].set_xlabel(f"{phase_label(2)}: {ZAHLWORT_KLEIN.get(k2, k2)} factors")
-    rp.panel(axes[0], "A", x=-0.55); rp.panel(axes[1], "B", x=-0.06)   # je linke Kante des eigenen Blocks (A hat die Zeilenbeschriftung davor)
-    fig.subplots_adjust(left=0.26, right=0.855, top=0.925, bottom=0.08, wspace=0.06)
-    cax = fig.add_axes([0.888, 0.20, 0.013, 0.60])   # Platz fuer die gedrehte Beschriftung rechts
+    eng = len(mit) >= 3
+    frei = eng or bool(phase_feld(mit[0]))                    # neue Felder: Raender nach der Laenge der Zeilennamen; berichteter Lauf: feste Raender
+    fig, axes = rp.figure("double", height_mm=109 if eng else 105, ncols=len(mit), gridspec_kw={"width_ratios": ks})
+    if frei:                                                  # Raender zuerst: die Abstaende links haengen von der Breite des ersten Blocks ab
+        B = rp.WIDTH_MM["double"]
+        etikett = 1.25 * max(len(o.replace("_", " ")) for o in order) + 1.0      # Breite der Zeilennamen in mm (7 pt)
+        fig.subplots_adjust(left=(etikett + 22.5) / B, right=0.862, top=0.925, bottom=0.105 if eng else 0.08, wspace=0.07 if eng else 0.06)
+        b0 = axes[0].get_position().width * B
+        im = _loading_panel(axes[0], mit[0], ks[0], True, order, dim_x=-(etikett + 5.5) / b0)
+    else:
+        im = _loading_panel(axes[0], mit[0], ks[0], True, order)
+    for ax, ph, k in zip(axes[1:], mit[1:], ks[1:]):
+        _loading_panel(ax, ph, k, False, order)
+    for ax, ph, k in zip(axes, mit, ks):
+        ax.set_xlabel(f"{phase_label(ph)}\n{ZAHLWORT_KLEIN.get(k, k)} factors" if eng else f"{phase_label(ph)}: {ZAHLWORT_KLEIN.get(k, k)} factors")
+    if frei:
+        rp.panel(axes[0], "A", x=-(etikett + 14.0) / b0)
+        for ax, letter in zip(axes[1:], "BC"):
+            rp.panel(ax, letter, x=-0.4 / (ax.get_position().width * B))
+        cax = fig.add_axes([0.893, 0.20, 0.013, 0.60])
+    else:
+        rp.panel(axes[0], "A", x=-0.55); rp.panel(axes[1], "B", x=-0.06)   # je linke Kante des eigenen Blocks (A hat die Zeilenbeschriftung davor)
+        fig.subplots_adjust(left=0.26, right=0.855, top=0.925, bottom=0.08, wspace=0.06)
+        cax = fig.add_axes([0.888, 0.20, 0.013, 0.60])   # Platz fuer die gedrehte Beschriftung rechts
     cb = fig.colorbar(im, cax=cax)
     cb.set_label("Pattern loading"); cb.ax.tick_params(labelsize=rp.FS["tick"], width=0.5)
     cb.outline.set_linewidth(0.5)
+    if frei:
+        rp.pruefe_layout(fig, "Fig6")
     rp.save(fig, "Fig6_efa_pattern_loadings", "double", OUT_DIR)
 
 
@@ -1173,12 +1310,15 @@ def figP2_membership_shift(cross: dict) -> None:
     ax.set_xlim(-0.5, 3.5); ax.set_ylim(3.5, -0.5)
     ax.set_xticks(range(4)); ax.set_xticklabels([rp.CLASS_EN[c].replace(" ", "\n") for c in CLS])
     ax.set_yticks(range(4)); ax.set_yticklabels([rp.CLASS_EN[c].replace(" ", "\n") for c in CLS])
-    ax.set_xlabel(f"Phase {phase_nr(2)} configuration"); ax.set_ylabel(f"Phase {phase_nr(1)} configuration")
+    if phase_feld(1):
+        ax.set_xlabel(f"Configuration in {phase_kurz(2)}"); ax.set_ylabel(f"Configuration in {phase_kurz(1)}")
+    else:
+        ax.set_xlabel(f"Phase {phase_nr(2)} configuration"); ax.set_ylabel(f"Phase {phase_nr(1)} configuration")
     ax.tick_params(length=0)
     for s in ax.spines.values():
         s.set_visible(False)
     cb = fig.colorbar(plt.cm.ScalarMappable(norm=norm, cmap=rp.CMAP_DIV), ax=ax, fraction=0.045, pad=0.04)
-    cb.set_label(f"Mean $\\Delta m_{{\\mathrm{{ws}}}}$ (Phase {phase_nr(2)} $-$ Phase {phase_nr(1)})")
+    cb.set_label(f"Mean $\\Delta m_{{\\mathrm{{ws}}}}$ ({phase_kurz(2)} $-$ {phase_kurz(1)})")
     cb.ax.tick_params(labelsize=rp.FS["tick"], width=0.5); cb.outline.set_linewidth(0.5)
     cb.set_ticks([-0.3, -0.2, -0.1, 0.0, 0.1, 0.2, 0.3])
     cb.set_ticklabels(["$-$0.30", "$-$0.20", "$-$0.10", "0.00", "+0.10", "+0.20", "+0.30"])  # Vorzeichen wie in den Zellen
