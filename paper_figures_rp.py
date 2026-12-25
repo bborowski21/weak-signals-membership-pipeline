@@ -21,8 +21,15 @@ Fenster: Ohne Zutun gilt das Paar des berichteten Laufs, benannt nach der Nummer
 Kurznamen des Felds (feld='QC'), heissen die Fenster nach Feld und Jahren. Fig2, Fig3 und Fig6 zeichnen ein bis drei Fenster
 (FENSTER); ueber Felder hinweg ruft paper_figures_felder.py sie auf (--gruppe).
 
+Pruefung des Layouts (--layout, Standard melden): Vor dem Speichern prueft rp_style jede Abbildung darauf, ob ein Text ueber
+den Rand ragt, zwei Texte einander ueberdecken oder Daten ausserhalb ihrer Achse liegen (eine Radarlinie ueber der Radialachse,
+Punkte ausserhalb der Grenzen). Befunde stehen in der Ausgabe (LAYOUT ...) und als Zahl in der Spalte layout von manifest.csv;
+bei Abbildungen mit Begriffen von Topics (FigA8) nennt die Ausgabe nur Zahlen. "streng" bricht eine Abbildung mit Befund ab,
+"aus" prueft nicht. Achsen mit festen Grenzen wachsen, wenn die Werte nicht hineinpassen (Fig3, Fig5, FigA8, FigA9, FigA11).
+In den Radaren liegen die Ringwerte unter den Daten: ein Profil ist immer ganz zu sehen.
+
 Aufruf:  python3 paper_figures_rp.py [--run-dir LAUFORDNER] [--only Fig2,FigA3] [--perturbation-dir PFAD]
-                                     [--out figures_rp]
+                                     [--out figures_rp] [--layout aus|melden|streng]
 """
 from __future__ import annotations
 
@@ -43,6 +50,7 @@ from matplotlib.ticker import MaxNLocator, FixedLocator, MultipleLocator
 warnings.filterwarnings("ignore")
 
 import rp_style as rp
+import config
 from config import BASE_DIR, DIM_NAMES, INDICATOR_DIMENSIONS, SIGNAL_NAMES
 import indikatoren
 
@@ -51,6 +59,7 @@ P2_DIR = BASE_DIR / "output_phase2"
 CROSS_DIR = BASE_DIR / "output_cross_phase"
 OUT_DIR = BASE_DIR / "figures_rp"
 PERT_DIR: Path | None = None
+LAUF: str | None = None                            # Laufkennung fuer das Manifest (der Treiber setzt sie bei neuen Feldern)
 
 # Das Paar benachbarter Phasen: Schluessel 1 und 2 sind die Stellen im Paar; Nummer und Jahre der Phase setzt der
 # Aufrufer aus der Phasentabelle (phasenschalter/felder_lauf.py), ohne ihn gilt das Paar des berichteten Laufs.
@@ -90,6 +99,18 @@ def phase_kurz(ph: int) -> str:
     """Kurzname fuer Achsen und Differenzen: 'Phase 2' wie bisher, mit Feld die Jahre."""
     y0, y1 = PHASES[ph]["years"]
     return f"{y0} to {y1}" if phase_feld(ph) else f"Phase {phase_nr(ph)}"
+
+
+def fenster_der_abbildung(datei: str) -> str:
+    """Die Fenster, die eine Abbildung zeigt, fuer das Manifest: beide des Paars, bei FigA5a, FigA8a und ihren Geschwistern
+    nur das eigene; die Schemata Fig1 und FigS1 zeigen keine Daten."""
+    kopf = datei.split("_")[0]
+    if kopf in ("Fig1", "FigS1"):
+        return ""
+    if kopf[:-1] in ("FigA5", "FigA8") and kopf[-1] in "abc":
+        ph = "abc".index(kopf[-1]) + 1
+        return phase_label(ph) if ph in PHASES else ""
+    return "; ".join(phase_label(ph) for ph in FENSTER)
 
 
 def referenz_faktoren(ph: int) -> int:
@@ -224,6 +245,7 @@ def radar_axes(ax, labels, rmax=None, rmin=None, label_pad=4, codes=False):
     ax.grid(color=rp.GRID, linewidth=0.4)
     ax.spines["polar"].set_color(rp.GRID)
     ax.spines["polar"].set_linewidth(0.6)
+    ax.spines["polar"].set_zorder(1.5)         # unter den Ringwerten (rp.radial_ticks, 1.6): sonst laeuft der Aussenkreis durch den aeussersten Wert
     if rmax is not None:
         ax.set_ylim(rmin if rmin is not None else 0, rmax)
     r_out = ax.get_ylim()[1]
@@ -248,14 +270,17 @@ def closed(vals):
 
 
 # ================================================================ HAUPTTEXT
+FIG1_PROFILE = {  # ordinal 1 bis 5, stilisiert nach Thesis Kap. 3 (Framework-Schema)
+    MEMB_LABEL["m_ws"]:    [5.0, 4.7, 4.6, 4.2, 5.0],
+    MEMB_LABEL["m_ec"]:    [3.2, 3.2, 3.1, 2.7, 4.0],
+    MEMB_LABEL["m_trend"]: [1.2, 1.3, 1.3, 1.8, 3.5],   # IP 27.09.: ueber der Mitte, unter EC (Formel und Abb. 3)
+}
+
+
 def fig1_configuration_profiles() -> None:
     """Stilisierte Profile der Konfigurationen im Fuenf-Dimensionen-Raum (Konzeptabbildung, Schritt 2)."""
     labels = RADAR_LABELS_NARROW
-    profiles = {  # ordinal 1 bis 5, stilisiert nach Thesis Kap. 3 (Framework-Schema)
-        MEMB_LABEL["m_ws"]:    [5.0, 4.7, 4.6, 4.2, 5.0],
-        MEMB_LABEL["m_ec"]:    [3.2, 3.2, 3.1, 2.7, 4.0],
-        MEMB_LABEL["m_trend"]: [1.2, 1.3, 1.3, 1.8, 3.5],   # IP 27.09.: ueber der Mitte, unter EC (Formel und Abb. 3)
-    }
+    profiles = FIG1_PROFILE
     fig, ax = rp.figure("single", height_mm=88, polar=True)
     ang = radar_axes(ax, labels, rmax=5.2, label_pad=6)
     a = closed(ang)
@@ -267,6 +292,9 @@ def fig1_configuration_profiles() -> None:
     rp.radial_ticks(ax, [1, 2, 3, 4, 5], angle_deg=18)
     ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.10), ncol=3, handlelength=2.2, columnspacing=1.0)
     fig.subplots_adjust(left=0.20, right=0.795, top=0.88, bottom=0.17)
+    # Bei 18 Grad lag die 1 auf der Linie von Trend (deren Radius dort 1,04) und die 4 an der Linie von Weak Signal (4,18):
+    # die Ringwerte ruecken an die naechste Stelle, an der keiner von einer Linie gekreuzt wird.
+    rp.ringwerte_freistellen(fig, [ax], bisher=18.0)
     rp.save(fig, "Fig1_configuration_profiles", "single", OUT_DIR, note="Konzeptabbildung, stilisierte Profile")
 
 
@@ -356,31 +384,44 @@ def figS1_model_interface() -> None:
 
     # Zwei Nebenpfade: die Repraesentation selbst. Sie ueberqueren die
     # Schnittstelle ebenfalls, aber nur fuer je einen Indikator.
-    ax.plot([95.5, 95.5, 84], [76, 22.5, 22.5], color=rp.TEXT_MUTED, linewidth=0.5,
+    # Die Nebenpfade enden ueber dem Kasten der Indikatoren (Oberkante 19.5), mit Abstand zum Kasten der Zuordnung.
+    ax.plot([95.5, 95.5, 84], [76, 24.6, 24.6], color=rp.TEXT_MUTED, linewidth=0.5,
             linestyle=(0, (3, 2)), zorder=1)
-    ax.plot([93, 93, 84], [62.5, 18.5, 18.5], color=rp.TEXT_MUTED, linewidth=0.5,
+    ax.plot([93, 93, 84], [62.5, 21.6, 21.6], color=rp.TEXT_MUTED, linewidth=0.5,
             linestyle=(0, (3, 2)), zorder=1)
-    for y in (22.5, 18.5):
+    for y in (24.6, 21.6):
         ax.annotate("", xy=(82, y), xytext=(84, y), zorder=1,
                     arrowprops=dict(arrowstyle="-|>", color=rp.TEXT_MUTED, linewidth=0.5,
                                     shrinkA=0, shrinkB=0, mutation_scale=5))
-    ax.text(81, 22.5, "embeddings, for EO3 only", ha="right", va="center", zorder=3,
+
+    def fuer(plaetze):
+        """'for EO3 only', 'for EO3 and EO5', 'for EO1, EO3 and EO5': aus dem Indikatorsatz (Pruefbericht Nr. 47)."""
+        p = [x for x in plaetze if x in indikatoren.namen()]
+        if len(p) == 1:
+            return f"for {p[0]} only"
+        return "for " + ", ".join(p[:-1]) + " and " + p[-1]
+
+    ax.text(81, 24.6, f"embeddings, {fuer(config.INDICATOR_AUS_EINBETTUNGEN)}", ha="right", va="center", zorder=3,
             fontsize=rp.FS["cell"], color=rp.TEXT_MUTED)
-    ax.text(81, 18.5, "reduced space, for PE2 only", ha="right", va="center", zorder=3,
+    ax.text(81, 21.6, f"reduced space, {fuer(config.INDICATOR_AUS_REDUZIERTEM_RAUM)}", ha="right", va="center", zorder=3,
             fontsize=rp.FS["cell"], color=rp.TEXT_MUTED)
 
     # --- was darauf aufbaut --------------------------------------------
-    arrow(44, 27, 15.5)
-    box(3, 2.5, 94, 13, FILL_OUT)
+    # Kasten 17.5 hoch statt 13: die drei Zeilen stehen 5.3 auseinander, die zwei kleinen Pfeile liegen in den
+    # Zwischenraeumen. Vorher lagen sie auf der Schrift (aufgefallen an den Abbildungen des Laufs vom 24.12.2026).
+    arrow(44, 27, 19.5)
+    box(3, 2.0, 94, 17.5, FILL_OUT)
     n_ind = len(indikatoren.namen())
-    ax.text(50, 12.3, f"{ZAHLWORT.get(n_ind, n_ind)} indicators", ha="center", va="center",
+    zeilen_y = (15.9, 10.6, 5.3)
+    ax.text(50, zeilen_y[0], f"{ZAHLWORT.get(n_ind, n_ind)} indicators", ha="center", va="center",
             fontsize=rp.FS["label"], color=rp.TEXT, zorder=3)
-    ax.text(50, 8.6, "Five dimension scores", ha="center", va="center",
+    ax.text(50, zeilen_y[1], "Five dimension scores", ha="center", va="center",
             fontsize=rp.FS["label"], color=rp.TEXT, zorder=3)
-    ax.text(50, 4.9, "Four memberships and the margin", ha="center", va="center",
+    ax.text(50, zeilen_y[2], "Four memberships and the margin", ha="center", va="center",
             fontsize=rp.FS["label"], color=rp.TEXT, zorder=3)
-    for y in (10.45, 6.75):
-        ax.annotate("", xy=(50, y - 0.8), xytext=(50, y + 0.8), zorder=3,
+    for oben, unten in zip(zeilen_y[:-1], zeilen_y[1:]):
+        mitte = (oben + unten) / 2.0
+        ax.annotate("", xy=(50, mitte - 0.95), xytext=(50, mitte + 0.95), zorder=3,
                     arrowprops=dict(arrowstyle="-|>", color=rp.TEXT_MUTED, linewidth=0.5,
                                     shrinkA=0, shrinkB=0, mutation_scale=5))
 
@@ -397,6 +438,7 @@ def fig2_margin_distribution(data: dict) -> None:
     axes = np.atleast_1d(axes)
     upper = margin_axis_upper([data[ph]["classified"]["margin"] for ph in fen])
     bins = np.arange(0, upper + 0.005, 0.01)
+    hinweise = []
     for ax, ph, letter in zip(axes, fen, "ABC"):
         m = data[ph]["classified"]["margin"]
         n = len(m); n05 = int((m < 0.05).sum()); n10 = int((m < 0.10).sum())
@@ -416,8 +458,9 @@ def fig2_margin_distribution(data: dict) -> None:
             ax.annotate(phase_label(ph), xy=(0.0, 1.0), xycoords="axes fraction", xytext=(0, 5.0), textcoords="offset points",
                         fontsize=rp.FS["label"], fontweight="bold", ha="left", va="bottom", color=rp.TEXT, annotation_clip=False)
         else:
-            ax.text(0.115, 0.985, "$\\leftarrow$ hybrid zone $\\Delta$ < 0.10", transform=blend, ha="left", va="top",
-                    fontsize=rp.FS["small"], color=rp.TEXT_MUTED)
+            hyb = ax.text(0.115, 0.985, "$\\leftarrow$ hybrid zone $\\Delta$ < 0.10", transform=blend, ha="left", va="top",
+                          fontsize=rp.FS["small"], color=rp.TEXT_MUTED)
+            hinweise.append(hyb)
             ax.text(0.98, 0.97, f"{phase_label(ph)}\n$n$ = {n} topics, median $\\Delta$ = {m.median():.3f}\n"
                     f"$\\Delta$ < 0.05: {n05} topics ({100 * n05 / n:.0f} %)\n"
                     f"0.05 $\\leq$ $\\Delta$ < 0.10: {n10 - n05} topics ({100 * (n10 - n05) / n:.0f} %)\n"
@@ -430,11 +473,15 @@ def fig2_margin_distribution(data: dict) -> None:
         ax.xaxis.set_major_locator(MultipleLocator(0.1) if eng else MaxNLocator(6))   # schmale Panels: Teilstriche an den Grenzen der Zonen
         ax.yaxis.set_major_locator(MaxNLocator(5, integer=True))
         rp.grid(ax)
-        rp.panel(ax, letter, x=-0.015) if eng else rp.panel(ax, letter)
+        if len(fen) > 1:                                      # eine einzelne Abbildung traegt keinen Buchstaben
+            rp.panel(ax, letter, x=-0.015) if eng else rp.panel(ax, letter)
     # right 0.99 -> 0.982 (30.09.): die Achse endet jetzt auf einem Teilstrich (0.60), dessen Beschriftung
     # sonst zur Haelfte ueber den rechten Bildrand ragt.
     if len(fen) == 2:
         fig.subplots_adjust(left=0.06, right=0.982, top=0.90, bottom=0.19, wspace=0.14)
+        for hyb, ax in zip(hinweise, axes):                  # schmale Achse, breiter Kasten: der Hinweis nennt dann nur die Zone
+            if any(rp.ueberdecken(fig, hyb, t) for t in ax.texts if t is not hyb):
+                hyb.set_text("$\\leftarrow$ hybrid zone")
     else:
         if len(fen) == 1:
             fig.subplots_adjust(left=0.125, right=0.965, top=0.775, bottom=0.17)
@@ -505,8 +552,9 @@ def fig3_class_profiles(data: dict) -> None:
         if eng:                                               # Name des Fensters als Kopf, Zaehlwerte in zwei Zeilen darunter
             ax.text(0.5, -0.115, f"$n$ = {len(df)} topics\n" + ", ".join(zahlen[:2]) + "\n" + ", ".join(zahlen[2:]),
                     transform=ax.transAxes, ha="center", va="top", fontsize=rp.FS["annot"], color=rp.TEXT_MUTED, linespacing=1.3)
-            rp.panel(ax, letter, polar=True, x=-0.16, y=1.13)
-            ax.annotate(phase_label(ph), xy=(-0.16, 1.13), xycoords="axes fraction", xytext=(17.5, 0.4), textcoords="offset points",
+            if len(fen) > 1:                                  # eine einzelne Abbildung traegt keinen Buchstaben
+                rp.panel(ax, letter, polar=True, x=-0.16, y=1.13)
+            ax.annotate(phase_label(ph), xy=(-0.16, 1.13), xycoords="axes fraction", xytext=(17.5 if len(fen) > 1 else 0.0, 0.4), textcoords="offset points",
                         fontsize=rp.FS["label"], fontweight="bold", ha="left", va="bottom", color=rp.TEXT, annotation_clip=False)
         else:
             ax.text(0.5, -0.13, f"{phase_label(ph)}, $n$ = {len(df)} topics\n" + ", ".join(zahlen),
@@ -525,6 +573,8 @@ def fig3_class_profiles(data: dict) -> None:
         else:
             fig.subplots_adjust(left=0.05, right=0.95, top=0.855, bottom=0.335, wspace=0.34)
             fig.text(0.5, 0.098, "      ".join(namen), ha="center", va="bottom", fontsize=rp.FS["annot"], color=rp.TEXT)
+    rp.ringwerte_freistellen(fig, axes, bisher=54.0)          # in allen Panels dieselbe Stelle; bleibt bei 54 Grad, wenn keine frei ist
+    if len(fen) != 2:
         rp.pruefe_layout(fig, "Fig3")
     rp.save(fig, "Fig3_class_profiles", breite, OUT_DIR, note="Mittelwert der z-standardisierten Dimensionsscores je Konfiguration")
 
@@ -541,18 +591,26 @@ def fig4_perturbation_flip(data: dict) -> None:
     """
     import matplotlib.transforms as mtransforms
     S = 0.1
-    fig, axes = rp.figure("double", height_mm=66, ncols=2, sharey=True)
+    fen = list(FENSTER)
+    eng = len(fen) != 2                                       # ein Fenster einspaltig oder drei nebeneinander: knappere Beschriftung, Zonen in der Legende
+    breite = "double" if len(fen) > 1 else "single"
+    fig, axes = rp.figure(breite, height_mm={1: 74, 2: 66}.get(len(fen), 70), ncols=len(fen), sharey=True)
+    axes = np.atleast_1d(axes)
     ok = True
     tabs = {}
-    for ph in (1, 2):
+    for ph in fen:
         pt_path, _ = pert_paths(ph)
         if pt_path is None:
             ok = False
             break
         tabs[ph] = pd.read_csv(pt_path)
     upper = margin_axis_upper([t["baseline_margin"] for t in tabs.values()]) if ok else 0.55
-    ticks = [0, 0.05] + [round(v, 2) for v in np.arange(0.10, upper + 1e-9, 0.10)]
-    for ax, ph, letter in zip(axes, (1, 2), "AB"):
+    ticks = ([0] if eng else [0, 0.05]) + [round(v, 2) for v in np.arange(0.10, upper + 1e-9, 0.10)]
+    # Obere Grenze: 0.80 wie bisher, solange jede Kippwahrscheinlichkeit hineinpasst; sonst waechst die Achse in Schritten von
+    # 0.2 (Pruefbericht Nr. 31). Gemeinsam fuer beide Panels (sharey).
+    hoechste = max((float(t[f"flip_prob_s{S}"].max()) for t in tabs.values()), default=0.0) if ok else 0.0
+    oben = 0.80 if hoechste <= 0.78 else min(1.0, round(0.2 * float(np.ceil((hoechste + 0.02) / 0.2 - 1e-9)), 1))
+    for ax, ph, letter in zip(axes, fen, "ABC"):
         if not ok:
             break
         pt = tabs[ph]
@@ -563,31 +621,50 @@ def fig4_perturbation_flip(data: dict) -> None:
         ax.scatter(x, y, s=11, marker="o", facecolor="#3a74b0", edgecolor="white",
                    linewidths=0.4, alpha=0.9, zorder=3)
         blend = mtransforms.blended_transform_factory(ax.transData, ax.transAxes)
-        ax.text(0.115, 0.97, "$\\leftarrow$ hybrid zone $\\Delta$ < 0.10", transform=blend, ha="left", va="top",
-                fontsize=rp.FS["small"], color=rp.TEXT_MUTED)
         n = len(pt); n_flip = int((y > 0).sum())
-        # Ohne ein Topic mit Kipprisiko (etwa in einer sehr kleinen Phase) entfaellt die letzte Zeile.
-        kipp = f"\nhighest margin with a flip: $\\Delta$ = {float(x[y > 0].max()):.3f}" if n_flip else ""
-        ax.text(0.985, 0.90, f"{phase_label(ph)}\n$n$ = {n} topics\n"
-                             f"{n_flip} topics with flip probability > 0{kipp}",
-                transform=ax.transAxes, ha="right", va="top", fontsize=rp.FS["annot"],
-                color=rp.TEXT, linespacing=1.35)
-        ax.set_xlim(-0.006, upper); ax.set_ylim(-0.02, 0.80)
-        assert float(x.max()) <= upper, "Fig5: Topics ausserhalb der Achse"
+        if eng:                                               # Name des Fensters ueber der Achse, Zonen in der Legende, Text in kurzen Zeilen
+            kipp = f"\nhighest margin with a flip:\n$\\Delta$ = {float(x[y > 0].max()):.3f}" if n_flip else ""
+            ax.text(0.98, 0.97, f"$n$ = {n} topics\n{n_flip} with flip probability > 0{kipp}", transform=ax.transAxes, ha="right", va="top",
+                    fontsize=rp.FS["annot"], color=rp.TEXT, linespacing=1.3)
+            ax.annotate(phase_label(ph), xy=(0.0, 1.0), xycoords="axes fraction", xytext=(0, 5.0), textcoords="offset points",
+                        fontsize=rp.FS["label"], fontweight="bold", ha="left", va="bottom", color=rp.TEXT, annotation_clip=False)
+        else:
+            ax.text(0.115, 0.97, "$\\leftarrow$ hybrid zone $\\Delta$ < 0.10", transform=blend, ha="left", va="top",
+                    fontsize=rp.FS["small"], color=rp.TEXT_MUTED)
+            # Ohne ein Topic mit Kipprisiko (etwa in einer sehr kleinen Phase) entfaellt die letzte Zeile.
+            kipp = f"\nhighest margin with a flip: $\\Delta$ = {float(x[y > 0].max()):.3f}" if n_flip else ""
+            ax.text(0.985, 0.90, f"{phase_label(ph)}\n$n$ = {n} topics\n"
+                                 f"{n_flip} topics with flip probability > 0{kipp}",
+                    transform=ax.transAxes, ha="right", va="top", fontsize=rp.FS["annot"],
+                    color=rp.TEXT, linespacing=1.35)
+        ax.set_xlim(-0.006, upper); ax.set_ylim(-0.02, oben)
+        assert float(x.max()) <= upper and float(y.max()) <= oben, "Fig5: Topics ausserhalb der Achse"
         ax.xaxis.set_major_locator(FixedLocator(ticks))
-        ax.yaxis.set_major_locator(FixedLocator([0, 0.2, 0.4, 0.6, 0.8]))
+        ax.yaxis.set_major_locator(FixedLocator([round(0.2 * k, 1) for k in range(int(round(oben / 0.2)) + 1)]))
         ax.set_xlabel("Baseline margin $\\Delta$")
         rp.grid(ax)
-        rp.panel(ax, letter)
+        if len(fen) == 2:
+            rp.panel(ax, letter)
+        elif len(fen) > 2:
+            rp.panel(ax, letter, x=-0.015)
     if not ok:
         plt.close(fig)
-        print("  Fig4 uebersprungen: perturbation_topics.csv nicht gefunden (--perturbation-dir setzen)")
-        return
+        raise FileNotFoundError("Fig5: perturbation_topics.csv nicht gefunden (--perturbation-dir setzen)")
     axes[0].set_ylabel("Flip probability of the dominant\nconfiguration (noise = 10 % of SD)")
     # 07.09.: top 0.93 liess die Panel-Kennung um 0,5 pt aus der Figur ragen.
     # 30.09.: right 0.995 -> 0.982, die Beschriftung des letzten Teilstrichs (0.60) ragte sonst ueber den Rand.
-    fig.subplots_adjust(left=0.085, right=0.982, top=0.92, bottom=0.155, wspace=0.07)
-    rp.save(fig, "Fig5_perturbation_flip_vs_margin", "double", OUT_DIR)
+    if len(fen) == 2:
+        fig.subplots_adjust(left=0.085, right=0.982, top=0.92, bottom=0.155, wspace=0.07)
+    else:
+        if len(fen) == 1:
+            fig.subplots_adjust(left=0.175, right=0.965, top=0.80, bottom=0.155)
+        else:
+            fig.subplots_adjust(left=0.085, right=0.985, top=0.835, bottom=0.165, wspace=0.07)
+        fig.legend(handles=[mpatches.Patch(facecolor="#d9d9d9", alpha=0.6, edgecolor="none", label="Hybrid zone, $\\Delta$ < 0.05"),
+                            mpatches.Patch(facecolor="#efefef", alpha=0.9, edgecolor="#d0d0d0", linewidth=0.4, label="Hybrid zone, 0.05 $\\leq$ $\\Delta$ < 0.10")],
+                   loc="upper center", ncol=2 if len(fen) > 1 else 1, bbox_to_anchor=(0.52, 1.0), columnspacing=1.8)
+        rp.pruefe_layout(fig, "Fig5")
+    rp.save(fig, "Fig5_perturbation_flip_vs_margin", breite, OUT_DIR)
 
 
 def fig5_ws_reference_coherence(data: dict) -> None:
@@ -602,16 +679,29 @@ def fig5_ws_reference_coherence(data: dict) -> None:
     Erweiterbar auf alle vier Konfigurationen, falls die Ko-Autoren das wollen.
 
     Seit dem Pruefbericht vom 21.12.2026 (Nr. 4 und 5): Topics ohne Referenzen haben keinen Wert und keinen Punkt; dann
-    nennt die Zeile die Zahl der Topics mit Wert. Beschriftet ist in der unteren Zeile das Topic mit dem kleinsten rho,
+    nennt die Zeile die Zahl der Topics mit Wert. Beschriftet ist in jeder Zeile das Topic mit dem kleinsten rho,
     mit seinem Wert und nur, wenn es unter der Basislinie liegt.
     """
-    FLOOR = 0.20
-    ROW = {1: 1.0, 2: 0.0}
-    fig, ax = rp.figure("single", height_mm=58)
+    fen = list(FENSTER)
+    # Linker Rand: 0,2 wie bisher, solange kein positiver Wert darunter liegt; sonst der naechste Teilstrich unter dem kleinsten
+    # Wert (Pruefbericht Nr. 31: vorher stand ein solcher Punkt am Rand, ohne dass man es sah). Ein Wert von genau 0 hat auf der
+    # logarithmischen Achse keinen Platz: Er steht weiter am linken Rand und traegt als kleinster Wert seine Beschriftung.
+    positiv = []
+    for ph in fen:
+        ro_ = pd.read_csv(PHASES[ph]["dir"] / f"reference_overlap_p{phase_nr(ph)}.csv").set_index("topic")["ratio_vs_global"]
+        ws_ = data[ph]["classified"]
+        werte_ = np.array([float(ro_.get(t, np.nan)) for t in ws_[ws_["signal_type"] == "Weak Signal"].index])
+        positiv += [v for v in werte_ if np.isfinite(v) and v > 0]
+    kleinster = min(positiv) if positiv else 1.0
+    FLOOR = 0.20 if kleinster >= 0.20 else max([t for t in (0.1, 0.05, 0.02, 0.01, 0.005, 0.002, 0.001) if t <= kleinster], default=0.001)
+    ROW = {ph: float(len(fen) - 1 - i) for i, ph in enumerate(fen)}   # oberste Zeile zuerst; bei zwei Fenstern 1.0 und 0.0 wie bisher
+    hoehe = {1: 38.0, 2: 58.0}.get(len(fen), 58.0 + 25.0 * (len(fen) - 2))
+    fig, ax = rp.figure("single", height_mm=hoehe)
     rng = np.random.default_rng(20260904)
+    punkte, etiketten = [], []                                # fuer die Beschriftung des kleinsten Werts (am Ende, am fertigen Layout)
     ax.axvspan(FLOOR * 0.86, 1.0, color="#efefef", lw=0, zorder=0)
     info = {}
-    for ph in (1, 2):
+    for ph in fen:
         df = data[ph]["classified"]
         ro = pd.read_csv(PHASES[ph]["dir"] / f"reference_overlap_p{phase_nr(ph)}.csv").set_index("topic")["ratio_vs_global"]
         ws = df[df["signal_type"] == "Weak Signal"]
@@ -621,7 +711,7 @@ def fig5_ws_reference_coherence(data: dict) -> None:
         info[ph] = {"n": len(ws) if len(raw) == len(ws) else f"{len(raw)} of {len(ws)}",
                     "below": [int(t) for t in ids[raw < 1.0]], "max": float(raw.max()) if len(raw) else 0.0}
         if not len(raw):
-            print(f"    Fig4: Phase {phase_nr(ph)}: kein Weak-Signal-Topic mit Referenzen, Zeile bleibt leer")
+            print(f"    Fig4: {phase_label(ph)}: kein Weak-Signal-Topic mit Referenzen, Zeile bleibt leer")
             continue
         xv = np.clip(raw, FLOOR, None)
         yb = ROW[ph]
@@ -642,34 +732,60 @@ def fig5_ws_reference_coherence(data: dict) -> None:
         ax.text(med * 1.13, yb + 0.30, f"median {med:.1f}", ha="left", va="bottom",
                 fontsize=rp.FS["small"], color=rp.CLASS_EDGE["Weak Signal"])
         j = int(np.argmin(raw))
-        if ph == 2 and raw[j] < 1.0:
-            ax.annotate(f"T{ids[j]} ($\\rho_t$ = {raw[j]:.2g})", (xv[j], yv[j]), textcoords="offset points",
-                        xytext=(-3, 9), ha="left", va="bottom", fontsize=rp.FS["small"], color=rp.TEXT, zorder=5)
+        # Bis zum 24.12.2026 nur in der unteren Zeile (im berichteten Lauf lag nur dort ein Topic unter der Basislinie).
+        # Im Lauf H-20261222 liegt in beiden grossen Fenstern von QC eines darunter; beschriftet wird es in jeder Zeile.
+        punkte.append(np.column_stack([xv, yv]))
+        if raw[j] < 1.0:                                      # untere Zeile: ueber dem Punkt wie bisher; darueber: unter dem Punkt (oben steht die Basislinie)
+            etiketten.append((f"T{ids[j]} ($\\rho_t$ = {raw[j]:.2f})", (xv[j], yv[j]), ph == fen[-1] and len(fen) > 1))
     ax.axvline(1.0, color=rp.REF_LINE, ls="--", lw=0.8, zorder=1)
-    ax.text(0.93, 1.52, "corpus baseline $\\rho_t$ = 1", ha="right", va="center",
+    ax.text(0.93, len(fen) - 1 + 0.52, "corpus baseline $\\rho_t$ = 1", ha="right", va="center",
             fontsize=rp.FS["small"], color=rp.TEXT_MUTED)
-    ax.text(0.175, -0.40, "$\\leftarrow$ references more heterogeneous than the corpus", ha="left", va="center",
+    ax.text(FLOOR * 0.875, -0.40, "$\\leftarrow$ references more heterogeneous than the corpus", ha="left", va="center",
             fontsize=rp.FS["small"], color=rp.TEXT_MUTED)
     ax.set_xscale("log")
     hoch = max(z["max"] for z in info.values())
     ax.set_xlim(FLOOR * 0.83, 140 if hoch < 140 else 1.3 * hoch)       # kein Punkt jenseits des Rands
-    ax.set_ylim(-0.48, 1.72)
-    ticks = [0.2, 0.5, 1, 2, 5, 10, 20, 50, 100] + [t for t in (200, 500, 1000) if t <= hoch]
+    ax.set_ylim(-0.48, len(fen) - 1 + 0.72)
+    ticks = [t for t in (0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1) if t >= FLOOR] + [0.2, 0.5, 1, 2, 5, 10, 20, 50, 100] + [t for t in (200, 500, 1000) if t <= hoch]
+    if len(ticks) > 11:                                       # weite Achse: nur die Einser und Fuenfer, sonst stossen die Zahlen aneinander
+        ticks = [t for t in ticks if f"{t:g}"[-1] != "2" or t == FLOOR]
     ax.xaxis.set_major_locator(FixedLocator(ticks))
     ax.set_xticklabels([f"{t:g}" for t in ticks])
     ax.xaxis.set_minor_locator(matplotlib.ticker.NullLocator())
-    ax.set_yticks([ROW[1], ROW[2]])
-    ax.set_yticklabels([phase_label_n(1, info[1]['n']),
-                        phase_label_n(2, info[2]['n'])],
+    ax.set_yticks([ROW[ph] for ph in fen])
+    ax.set_yticklabels([phase_label_n(ph, info[ph]['n']) for ph in fen],
                        fontsize=rp.FS["tick"], multialignment="left", linespacing=1.3)
     ax.tick_params(axis="y", length=0)
     ax.set_xlabel("Reference coherence $\\rho_t$ (log scale)")
     ax.grid(True, axis="x", color=rp.GRID, linewidth=0.4)
     ax.set_axisbelow(True)
     ax.spines["left"].set_visible(False)
-    fig.subplots_adjust(left=0.26, right=0.985, top=0.97, bottom=0.20)
+    if len(fen) == 2:
+        fig.subplots_adjust(left=0.26, right=0.985, top=0.97, bottom=0.20)
+    else:                                                     # Raender in mm wie bei zwei Zeilen (58 mm hoch: 0.97 und 0.20)
+        fig.subplots_adjust(left=0.26, right=0.985, top=1.0 - 1.74 / hoehe, bottom=11.6 / hoehe)
+    # Beschriftung des kleinsten Werts unter der Basislinie: an der gewohnten Stelle, solange sie dort keinen Punkt und keinen
+    # anderen Text beruehrt; sonst auf der anderen Seite des Punkts. Gemessen wird am fertigen Layout.
+    if etiketten:
+        fig.canvas.draw()
+        rend = fig.canvas.get_renderer()
+        px = ax.transData.transform(np.vstack(punkte))
+        radius = (np.sqrt(12.0) / 2.0 + 0.9) * fig.dpi / 72.0
+        for text, (x0, y0), unten in etiketten:
+            eigen = ax.transData.transform([(x0, y0)])[0]
+            beste = None
+            for dy, va in ([(9, "bottom"), (-9, "top")] if unten else [(-9, "top"), (9, "bottom")]):
+                an = ax.annotate(text, (x0, y0), textcoords="offset points", xytext=(-3, dy), ha="left", va=va, fontsize=rp.FS["small"], color=rp.TEXT, zorder=5)
+                bb = an.get_window_extent(rend)
+                treffer = int(sum(1 for qx, qy in px if (abs(qx - eigen[0]) > 0.5 or abs(qy - eigen[1]) > 0.5)
+                                  and bb.x0 - radius <= qx <= bb.x1 + radius and bb.y0 - radius <= qy <= bb.y1 + radius))
+                treffer += sum(1 for t in ax.texts if t is not an and t.get_text().strip() and t.get_window_extent(rend).overlaps(bb))
+                an.remove()
+                if beste is None or treffer < beste[0]:
+                    beste = (treffer, dy, va)
+            ax.annotate(text, (x0, y0), textcoords="offset points", xytext=(-3, beste[1]), ha="left", va=beste[2], fontsize=rp.FS["small"], color=rp.TEXT, zorder=5)
     rp.save(fig, "Fig4_ws_reference_coherence", "single", OUT_DIR)
-    print(f"    Fig5: unterhalb der Basislinie P1 {info[1]['below']}, P2 {info[2]['below']}")
+    print("    Fig4: unterhalb der Basislinie " + ", ".join(f"{phase_label(ph)} {info[ph]['below']}" for ph in fen))
 
 
 def fmt2(v: float, lead: bool = True) -> str:
@@ -793,7 +909,8 @@ def figA1_temporal_evolution(data: dict) -> None:
     for r, ph in enumerate((1, 2)):
         p = PHASES[ph]["dir"] / "topic_assignments.csv"
         if not p.exists():
-            plt.close(fig); print("  FigA1 uebersprungen: topic_assignments.csv nicht vorhanden"); return
+            plt.close(fig)
+            raise FileNotFoundError(f"FigA1: topic_assignments.csv nicht vorhanden ({phase_label(ph)})")
         classified = data[ph]["classified"]
         assign = pd.read_csv(p, usecols=["Year", "topic"])
         assign = assign[assign["topic"] >= 0]
@@ -832,15 +949,18 @@ def figA1_temporal_evolution(data: dict) -> None:
 
 
 def figA2_extended_tem(data: dict) -> None:
-    fig, axes = rp.figure("double", height_mm=80, ncols=2, sharey=True)
+    fen = list(FENSTER)
+    breite = "double" if len(fen) > 1 else "mid"
+    fig, axes = rp.figure(breite, height_mm=80 if len(fen) > 1 else 88, ncols=len(fen), sharey=True)
+    axes = np.atleast_1d(axes)
     # Gemeinsame x-Grenzen: die y-Achse ist geteilt, das Layout legt also einen direkten
     # Vergleich nahe. Vorher hatte Panel A 572 px pro Dekade, Panel B 505.
     xs = []
-    for ph in (1, 2):
+    for ph in fen:
         t = pd.read_csv(PHASES[ph]["dir"] / "tem_metrics.csv")["avg_proportion"]
         xs += [float(t.min()), float(t.max())]
     xlim = (min(xs) * 0.75, max(xs) * 1.35)
-    for ax, ph, letter in zip(axes, (1, 2), "AB"):
+    for ax, ph, letter in zip(axes, fen, "ABC"):
         df = data[ph]["classified"]
         tem = pd.read_csv(PHASES[ph]["dir"] / "tem_metrics.csv").set_index("topic")
         mg = tem.join(df[["signal_type", "Epistemische Offenheit", "margin"]], how="inner")
@@ -858,55 +978,71 @@ def figA2_extended_tem(data: dict) -> None:
         ax.set_xlim(*xlim)
         # Dezimalticks statt 10^-3: die Exponenten wurden mit 4.9 pt gesetzt, klar unter der
         # 7-pt-Grenze, und tragen gerade die Groessenordnung.
-        ax.xaxis.set_major_locator(FixedLocator([0.001, 0.002, 0.005, 0.01, 0.02, 0.05]))
+        teil = [0.001, 0.002, 0.005, 0.01, 0.02, 0.05] + [t for t in (0.1, 0.2, 0.5) if t <= xlim[1]]
+        if len(fen) > 2:                                      # schmale Panels: nur die Dekaden und ihre Fuenfer, sonst stossen die Zahlen aneinander
+            teil = [t for t in teil if t not in (0.002, 0.02, 0.2)]
+        ax.xaxis.set_major_locator(FixedLocator(teil))
         ax.xaxis.set_minor_locator(matplotlib.ticker.NullLocator())
-        ax.set_xticklabels(["0.001", "0.002", "0.005", "0.01", "0.02", "0.05"])
+        ax.set_xticklabels([f"{t:g}" for t in teil])
         ax.set_xlabel("Average topic proportion $\\bar{p}$ (log scale)")
         ax.text(0.98, 0.97, f"{phase_label(ph)}\n$n$ = {len(mg)} topics", transform=ax.transAxes, ha="right", va="top",
                 fontsize=rp.FS["annot"], color=rp.TEXT)
         rp.grid(ax, "both")
-        rp.panel(ax, letter)
+        if len(fen) > 1:
+            rp.panel(ax, letter)
     axes[0].set_ylabel("Annualised growth rate $g$")
     from matplotlib.lines import Line2D
     extra = [Line2D([0], [0], marker="o", color="none", markerfacecolor="#555555", markeredgecolor="#555555", markersize=5,
                     label="filled: $\\Delta$ $\\geq$ 0.10"),
              Line2D([0], [0], marker="o", color="none", markerfacecolor="white", markeredgecolor="#555555", markersize=5,
                     label="open: $\\Delta$ < 0.10")]
-    fig.legend(handles=rp.class_handles(kind="marker") + extra, loc="lower center", ncol=6, bbox_to_anchor=(0.5, 0.0),
+    fig.legend(handles=rp.class_handles(kind="marker") + extra, loc="lower center", ncol=6 if len(fen) > 1 else 3, bbox_to_anchor=(0.5, 0.0),
                columnspacing=0.9, handletextpad=0.35)
-    fig.subplots_adjust(left=0.08, right=0.99, top=0.93, bottom=0.27, wspace=0.08)
-    rp.save(fig, "FigA2_extended_tem", "double", OUT_DIR)
+    if len(fen) > 1:
+        fig.subplots_adjust(left=0.08, right=0.99, top=0.93, bottom=0.27, wspace=0.08)
+    else:
+        fig.subplots_adjust(left=0.115, right=0.985, top=0.975, bottom=0.30)
+    rp.save(fig, "FigA2_extended_tem", breite, OUT_DIR)
 
 
 def figA3_scree() -> None:
     mit = phasen_mit_ladungen("FigA3")
     if not mit:
         return
-    if len(mit) == 2:
-        breite, (fig, axes) = "double", rp.figure("double", height_mm=58, ncols=2, sharey=True)
+    if len(mit) >= 2:
+        breite, (fig, axes) = "double", rp.figure("double", height_mm=58, ncols=len(mit), sharey=True)
     else:
         breite, (fig, ax) = "single", rp.figure("single", height_mm=62)
         axes = [ax]
-    for ax, ph, letter in zip(axes, mit, "AB"):
+    zahlen = [json.loads((PHASES[ph]["dir"] / "efa_summary.json").read_text()) for ph in mit]
+    zwei_zahlen = any(int(z.get("n_reference", z["n_parallel"])) != int(z["n_parallel"]) for z in zahlen)
+    for ax, ph, letter in zip(axes, mit, "ABC"):
         s = json.loads((PHASES[ph]["dir"] / "efa_summary.json").read_text())
         ev = np.array(s["eigenvalues"], dtype=float); pa = np.array(s["pa_thresholds_mean"], dtype=float)
         n_keep = int(s["n_parallel"]); x = np.arange(1, len(ev) + 1)
         # Balken markieren nur "behalten/nicht behalten"; neutrales Grau, damit die Blau-Rampe
         # nicht mit der Klassenfarbe "Emerging concept" verwechselt wird.
-        ax.bar(x[:n_keep], ev[:n_keep], width=0.6, color="#e2e2e2", zorder=1, label="Retained factors")
+        k_ref = int(s.get("n_reference", n_keep))             # Referenzloesung (Fig6, FigA4): mindestens drei Faktoren
+        ax.bar(x[:n_keep], ev[:n_keep], width=0.6, color="#e2e2e2", zorder=1, label="Retained by parallel analysis" if zwei_zahlen else "Retained factors")
+        if zwei_zahlen:                                       # beide Zahlen zeigen, sobald sie sich in einem Fenster unterscheiden (Pruefbericht Nr. 24)
+            ax.bar(x[:k_ref], ev[:k_ref], width=0.6, facecolor="none", edgecolor=rp.TEXT, linewidth=0.7, linestyle=(0, (3, 2)), zorder=2,
+                   label="Reference solution")
         ax.plot(x, ev, "o-", color=rp.TEXT, lw=1.0, markersize=3, label="Observed eigenvalues", zorder=3)
         # frueher blaues Quadrat gestrichelt: exakt die Kodierung von "Emerging concept".
         ax.plot(x[:len(pa)], pa, color=rp.REF_LINE, ls="--", marker="x", lw=0.9, markersize=3.2,
                 markeredgewidth=0.8, label="Parallel analysis (mean)", zorder=2)
         ax.axhline(1.0, color=rp.REF_LINE, ls=":", lw=0.7, label="Kaiser criterion ($\\lambda$ = 1)", zorder=1)
         ax.set_xticks(x); ax.set_xlabel("Factor number")
-        ax.text(0.98, 0.97, phase_label(ph), transform=ax.transAxes, ha="right", va="top", fontsize=rp.FS["annot"])
+        ax.text(0.98, 0.97, phase_label(ph) + (f"\nparallel analysis {n_keep}, reference solution {k_ref}" if zwei_zahlen else ""), transform=ax.transAxes,
+                ha="right", va="top", fontsize=rp.FS["annot"], linespacing=1.3)
         rp.grid(ax)
-        if len(mit) == 2:
+        if len(mit) >= 2:
             rp.panel(ax, letter)
+        if len(mit) > 2:                                      # schmale Panels: jede zweite Faktornummer
+            ax.set_xticks(x[::2])
     axes[0].set_ylabel("Eigenvalue")
-    axes[0].legend(loc="upper right", bbox_to_anchor=(0.98, 0.88))
-    if len(mit) == 2:
+    axes[0].legend(loc="upper right", bbox_to_anchor=(0.98, 0.88 if not zwei_zahlen else 0.80))
+    if len(mit) >= 2:
         fig.subplots_adjust(left=0.07, right=0.99, top=0.90, bottom=0.20, wspace=0.08)
     else:
         fig.subplots_adjust(left=0.13, right=0.98, top=0.97, bottom=0.17)
@@ -918,9 +1054,9 @@ def figA4_factor_correlations() -> None:
     if not mit:
         return
     ks = tuple(referenz_faktoren(ph) for ph in mit)           # Referenzloesung der EFA je Phase
-    if len(mit) == 2:
-        breite, (fig, axes) = "double", rp.figure("double", height_mm=62, ncols=2,
-                                                  gridspec_kw={"width_ratios": [ks[0] - 1, ks[1] - 1]})
+    if len(mit) >= 2:
+        breite, (fig, axes) = "double", rp.figure("double", height_mm=62, ncols=len(mit),
+                                                  gridspec_kw={"width_ratios": [k - 1 for k in ks]})
     else:
         breite, (fig, ax) = "single", rp.figure("single", height_mm=62)
         axes = [ax]
@@ -931,7 +1067,7 @@ def figA4_factor_correlations() -> None:
         off = v[~np.triu(np.ones_like(v, dtype=bool))]
         lim = max(lim, float(np.nanmax(np.abs(off))))
     lim = float(np.ceil(lim * 10) / 10)
-    for ax, ph, k, letter in zip(axes, mit, ks, "AB"):
+    for ax, ph, k, letter in zip(axes, mit, ks, "ABC"):
         phi = pd.read_csv(PHASES[ph]["dir"] / f"efa_phi_{k}f.csv", index_col=0)
         # Unteres Dreieck ohne Diagonale, wie FigA5: die obere Haelfte druckte jeden Wert doppelt,
         # und die Diagonale (1.00) spannte allein die Skala auf, sodass alle echten Werte weiss blieben.
@@ -952,17 +1088,17 @@ def figA4_factor_correlations() -> None:
         ax.tick_params(length=0)
         for s in ax.spines.values():
             s.set_visible(False)
-        ax.set_xlabel(f"{phase_label(ph)}, {k} factors")
-        if len(mit) == 2:
+        ax.set_xlabel(f"{phase_label(ph)}, {k} factors" if len(mit) < 3 else f"{phase_label(ph)}\n{k} factors")
+        if len(mit) >= 2:
             rp.panel(ax, letter, x=-0.10)
-    if len(mit) == 2:
+    if len(mit) >= 2:
         cb = fig.colorbar(im, ax=axes, fraction=0.03, pad=0.03, aspect=25)
     else:
         fig.subplots_adjust(left=0.09, right=0.76, top=0.97, bottom=0.19)
         cb = fig.colorbar(im, cax=fig.add_axes([0.80, 0.26, 0.026, 0.64]))
     cb.set_label("Factor correlation $\\varphi$"); cb.ax.tick_params(labelsize=rp.FS["tick"], width=0.5); cb.outline.set_linewidth(0.5)
-    if len(mit) == 2:
-        fig.subplots_adjust(left=0.06, right=0.88, top=0.90, bottom=0.16, wspace=0.25)
+    if len(mit) >= 2:
+        fig.subplots_adjust(left=0.06, right=0.88, top=0.90, bottom=0.16 if len(mit) == 2 else 0.20, wspace=0.25)
     rp.save(fig, "FigA4_factor_correlations", breite, OUT_DIR)
 
 
@@ -971,8 +1107,12 @@ def figA5_indicator_correlations(ph: int) -> None:
     order = [i for _, inds in _indicator_groups() for i in inds if i in ind.columns]
     corr = ind[order].corr()
     mask = np.triu(np.ones_like(corr, dtype=bool), k=1)
-    fig, ax = rp.figure("double", height_mm=152)
+    # 128 statt 152 mm hoch: die Matrix bleibt gleich gross, unter den Beschriftungen blieb bisher ein Fuenftel leer.
+    fig, ax = rp.figure("double", height_mm=128)
     im = ax.imshow(np.ma.masked_array(corr.values, mask=mask), cmap=rp.CMAP_DIV, vmin=-1, vmax=1)
+    # Name des Fensters im leeren oberen Dreieck (bisher stand das Fenster nur im Dateinamen).
+    ax.text(len(order) - 0.6, -0.15, f"{phase_label(ph)}\n$n$ = {len(ind)} topics", ha="right", va="top",
+            fontsize=rp.FS["label"], color=rp.TEXT, linespacing=1.3)
     for i in range(len(order)):
         for j in range(i + 1):
             v = corr.values[i, j]
@@ -997,15 +1137,19 @@ def figA5_indicator_correlations(ph: int) -> None:
     cb.set_label("Pearson $r$"); cb.ax.tick_params(labelsize=rp.FS["tick"], width=0.5); cb.outline.set_linewidth(0.5)
     cb.set_ticks([-1, -0.5, 0, 0.5, 1])
     cb.set_ticklabels(["$-$1", "$-$.5", "0", ".5", "1"])   # gleiche Schreibweise wie die Zellen (ohne fuehrende Null)
-    fig.subplots_adjust(left=0.185, right=0.90, top=0.985, bottom=0.235)
-    rp.save(fig, f"FigA5{'ab'[ph - 1]}_indicator_correlations_phase{phase_nr(ph)}", "double", OUT_DIR,
+    fig.subplots_adjust(left=0.185, right=0.90, top=0.982, bottom=0.092)
+    rp.save(fig, f"FigA5{'abc'[ph - 1]}_indicator_correlations_phase{phase_nr(ph)}", "double", OUT_DIR,
             note="Zellwerte 6.5 pt ohne fuehrende Null; Zahlen zusaetzlich als CSV im Supplement")
 
 
-def figA6_dimension_heatmap(data: dict) -> None:
-    fig, axes = rp.figure("double", height_mm=86, ncols=2, gridspec_kw={"width_ratios": [len(data[1]["classified"]), len(data[2]["classified"])]})
+def _a6_bauen(data: dict, verhaeltnis):
+    """FigA6 mit gegebenem Breitenverhaeltnis der zwei Panels; gibt die Abbildung und je Panel die Koepfe der Gruppen zurueck."""
+    fen = list(FENSTER)
+    fig, axes = rp.figure("double" if len(fen) > 1 else "mid", height_mm=86, ncols=len(fen), gridspec_kw={"width_ratios": list(verhaeltnis)})
+    axes = np.atleast_1d(axes)
     order = CLS   # gleiche Reihenfolge wie ueberall (rp.CLASS_ORDER)
-    for ax, ph, letter in zip(axes, (1, 2), "AB"):
+    koepfe = []
+    for ax, ph, letter in zip(axes, fen, "ABC"):
         df = data[ph]["classified"].copy()
         df["o"] = df["signal_type"].map({c: i for i, c in enumerate(order)})
         df = df.sort_values(["o", "ws_distance"])
@@ -1013,53 +1157,120 @@ def figA6_dimension_heatmap(data: dict) -> None:
         # Panel A nennt Name UND Kurzcode, damit das Kuerzelsystem der uebrigen Abbildungen
         # (Fig6, FigA5, FigA8) mindestens einmal im Abbildungssatz aufgeloest wird.
         ax.set_yticks(range(len(DIM_NAMES)))
-        ax.set_yticklabels([f"{rp.DIM_EN[d][0]} ({rp.DIM_EN[d][1]})" for d in DIM_NAMES] if ph == 1
+        ax.set_yticklabels([f"{rp.DIM_EN[d][0]} ({rp.DIM_EN[d][1]})" for d in DIM_NAMES] if ph == fen[0]
                            else rp.DIM_EN_CODES)
         ax.set_xticks([])
         start = 0
+        reihe = []
         for c in order:
             n = int((df["signal_type"] == c).sum())
             if n == 0:
                 continue
             if start > 0:
                 ax.axvline(start - 0.5, color=rp.TEXT, lw=0.8)
-            ax.text(start + n / 2 - 0.5, -0.65, f"{rp.CLASS_EN[c].replace(' ', chr(10))}\n$n$ = {n}",
-                    ha="center", va="bottom", fontsize=rp.FS["small"], color=rp.TEXT, linespacing=1.25)
+            reihe.append(ax.text(start + n / 2 - 0.5, -0.65, f"{rp.CLASS_EN[c].replace(' ', chr(10))}\n$n$ = {n}",
+                                 ha="center", va="bottom", fontsize=rp.FS["small"], color=rp.TEXT, linespacing=1.25))
             start += n
-        ax.set_xlabel(f"{phase_label(ph)}: topics sorted by\nconfiguration and Weak Signal distance")
+        koepfe.append(reihe)
+        ax.set_xlabel(f"{phase_label(ph)}: topics sorted by\nconfiguration and Weak Signal distance" if len(fen) < 3
+                      else f"{phase_label(ph)}: topics\nsorted by configuration\nand Weak Signal distance")
         for s_ in ax.spines.values():
             s_.set_visible(False)
         ax.tick_params(length=0)
-        rp.panel(ax, letter, y=1.34)   # ueber den Gruppenbeschriftungen, sonst stoesst (B) an "Latent" von Panel A
-    fig.subplots_adjust(left=0.20, right=0.985, top=0.775, bottom=0.32, wspace=0.075)
+        if len(fen) > 1:
+            rp.panel(ax, letter, y=1.34)   # ueber den Gruppenbeschriftungen, sonst stoesst (B) an "Latent" von Panel A
+    if len(fen) > 1:
+        fig.subplots_adjust(left=0.20, right=0.985, top=0.775, bottom=0.32 if len(fen) == 2 else 0.36, wspace=0.075 if len(fen) == 2 else 0.11)
+    else:
+        fig.subplots_adjust(left=0.27, right=0.985, top=0.80, bottom=0.32)
     cax = fig.add_axes([0.35, 0.12, 0.40, 0.035])
     cb = fig.colorbar(im, cax=cax, orientation="horizontal")
     cb.set_label("Dimension score (mean of z-standardised indicators)"); cb.ax.tick_params(labelsize=rp.FS["tick"], width=0.5); cb.outline.set_linewidth(0.5)
-    rp.save(fig, "FigA6_dimension_heatmap", "double", OUT_DIR, note="ohne Topic-Beschriftung; Werte im Supplement-CSV")
+    return fig, koepfe
+
+
+def figA6_dimension_heatmap(data: dict) -> None:
+    """Die Panels sind so breit wie ihre Zahl der Topics. In einem Fenster mit wenigen Topics stehen die Koepfe der vier
+    Gruppen dann uebereinander (Pruefbericht Nr. 31; aufgefallen an den Paaren mit den kleinen Fenstern des Laufs
+    H-20261222). In dem Fall waechst das schmale Panel schrittweise, hoechstens bis beide gleich breit sind; wo sich Koepfe
+    auch dann noch beruehren, steht der rechte eine Stufe hoeher."""
+    n = [float(len(data[ph]["classified"])) for ph in FENSTER]
+
+    def enge(fig, koepfe):                                    # Panels, in denen sich zwei Koepfe naeher als 4 Punkte kommen: sonst lesen sich zwei Namen wie einer
+        return [i for i, reihe in enumerate(koepfe) if any(rp.ueberdecken(fig, a, b, rand_pt=-4.0) for a, b in zip(reihe[:-1], reihe[1:]))]
+
+    verhaeltnis = list(n)
+    fig, koepfe = _a6_bauen(data, verhaeltnis)
+    for _ in range(60):                                       # je Schritt wachsen die engen Panels um 15 Prozent, hoechstens bis zum breitesten
+        wachsen = [i for i in enge(fig, koepfe) if verhaeltnis[i] < max(verhaeltnis) - 1e-9]
+        if not wachsen:
+            break
+        plt.close(fig)
+        grenze = max(verhaeltnis)
+        for i in wachsen:
+            verhaeltnis[i] = min(grenze, verhaeltnis[i] * 1.15)
+        fig, koepfe = _a6_bauen(data, verhaeltnis)
+    if verhaeltnis != n:
+        print("  FigA6: Panelbreiten " + " zu ".join(f"{v / sum(verhaeltnis):.2f}" for v in verhaeltnis) + " statt "
+              + " zu ".join(f"{v / sum(n):.2f}" for v in n) + " (Koepfe der Gruppen)")
+    for reihe in koepfe:                                      # letzte Stufe: der rechte Kopf steht hoeher
+        for a, b in zip(reihe[:-1], reihe[1:]):
+            if rp.ueberdecken(fig, a, b):
+                r = fig.canvas.get_renderer()
+                hoehe = a.get_window_extent(r).height / max(1e-9, abs(b.axes.transData.transform((0, 1))[1] - b.axes.transData.transform((0, 0))[1]))
+                b.set_y(a.get_position()[1] - hoehe - 0.06)
+                print("  FigA6: ein Gruppenkopf steht eine Stufe hoeher")
+    rp.save(fig, "FigA6_dimension_heatmap", "double" if len(FENSTER) > 1 else "mid", OUT_DIR, note="ohne Topic-Beschriftung; Werte im Supplement-CSV")
 
 
 def figA7_membership_heatmap(data: dict) -> None:
-    fig, axes = rp.figure("double", height_mm=72, ncols=2, gridspec_kw={"width_ratios": [len(data[1]["classified"]), len(data[2]["classified"])]})
-    for ax, ph, letter in zip(axes, (1, 2), "AB"):
+    fen = list(FENSTER)
+    breite = "double" if len(fen) > 1 else "mid"
+    # Panels so breit wie ihre Zahl der Topics, aber keines schmaler als ein Fuenftel des breitesten: sonst passen die Namen nicht darunter
+    anzahl = [float(len(data[ph]["classified"])) for ph in fen]
+    fig, axes = rp.figure(breite, height_mm=72, ncols=len(fen),
+                          gridspec_kw={"width_ratios": anzahl if len(fen) < 3 else [max(a_, 0.45 * max(anzahl)) for a_ in anzahl]})
+    axes = np.atleast_1d(axes)
+    schwellen = []
+    for ax, ph, letter in zip(axes, fen, "ABC"):
         df = data[ph]["classified"].sort_values("margin", ascending=False)
         cols = ["m_ws", "m_ec", "m_trend", "m_latent"]
         im = ax.imshow(df[cols].values.T, aspect="auto", cmap=rp.CMAP_SEQ, vmin=0, vmax=1, interpolation="nearest")
-        ax.set_yticks(range(4)); ax.set_yticklabels([rp.CLASS_EN[MEMB_LABEL[c]] for c in cols] if ph == 1 else ["", "", "", ""])
+        ax.set_yticks(range(4)); ax.set_yticklabels([rp.CLASS_EN[MEMB_LABEL[c]] for c in cols] if ph == fen[0] else ["", "", "", ""])
         n = len(df); n05 = int((df["margin"] < 0.05).sum()); n10 = int((df["margin"] < 0.10).sum())
+        marken = []
         for k, lab in ((n - n10, "$\\Delta$ = 0.10"), (n - n05, "$\\Delta$ = 0.05")):
             ax.axvline(k - 0.5, color=rp.TEXT, lw=0.7, ls="--")
-            ax.text(k - 0.5, -0.7, lab, ha="center", va="bottom", fontsize=rp.FS["small"], color=rp.TEXT)
+            marken.append(ax.text(k - 0.5, -0.7, lab, ha="center", va="bottom", fontsize=rp.FS["small"], color=rp.TEXT))
+        schwellen.append(marken)
         ax.set_xticks([0, n - 1]); ax.set_xticklabels(["1", str(n)])
-        ax.set_xlabel(f"{phase_label(ph)}: topics ranked by margin (high to low)")
+        ax.set_xlabel(f"{phase_label(ph)}: topics ranked by margin (high to low)" if len(fen) < 3
+                      else f"{phase_label(ph)}: topics\nranked by margin (high to low)")
         for s_ in ax.spines.values():
             s_.set_visible(False)
         ax.tick_params(length=0)
-        rp.panel(ax, letter, y=1.12, x=-0.012)
-    fig.subplots_adjust(left=0.12, right=0.978, top=0.86, bottom=0.38, wspace=0.075)
+        if len(fen) > 1:
+            rp.panel(ax, letter, y=1.12, x=-0.012)
+    if len(fen) > 1:
+        fig.subplots_adjust(left=0.12, right=0.978, top=0.86, bottom=0.38 if len(fen) == 2 else 0.42, wspace=0.075)
+    else:
+        fig.subplots_adjust(left=0.16, right=0.975, top=0.88, bottom=0.38)
     cax = fig.add_axes([0.35, 0.16, 0.40, 0.04])
     cb = fig.colorbar(im, cax=cax, orientation="horizontal")
     cb.set_label("Membership value"); cb.ax.tick_params(labelsize=rp.FS["tick"], width=0.5); cb.outline.set_linewidth(0.5)
-    rp.save(fig, "FigA7_membership_heatmap", "double", OUT_DIR)
+    for links, rechts in schwellen:                           # beruehren sich die zwei Beschriftungen, ruecken sie nach aussen
+        if rp.ueberdecken(fig, links, rechts):
+            links.set_ha("right"); rechts.set_ha("left")
+            links.set_x(links.get_position()[0] + 0.25); rechts.set_x(rechts.get_position()[0] - 0.25)
+    fig.canvas.draw()                                         # liegt eine Schwelle dicht am rechten Bildrand, steht ihre Beschriftung links von der Linie
+    r_ = fig.canvas.get_renderer()
+    for links, rechts in schwellen:
+        for t in (links, rechts):
+            if t.get_window_extent(r_).x1 > fig.bbox.x1 - 1.0:
+                t.set_ha("right")
+        if rp.ueberdecken(fig, links, rechts):                # beide stehen links ihrer Linien: die linke Beschriftung rueckt eine Zeile hoeher
+            links.set_y(links.get_position()[1] - 0.55)
+    rp.save(fig, "FigA7_membership_heatmap", breite, OUT_DIR)
 
 
 def a8_skala(data: dict, n_top: int = 6):
@@ -1070,7 +1281,7 @@ def a8_skala(data: dict, n_top: int = 6):
     """
     rmax, rmin = RADAR_A8_RANGE
     werte = []
-    for ph in (1, 2):
+    for ph in FENSTER:
         df = data[ph]["classified"]
         top = df[df["signal_type"] == MEMB_LABEL["m_ws"]].sort_values("ws_distance").head(n_top)
         if len(top):
@@ -1119,54 +1330,83 @@ def figA8_ws_detail_radars(data: dict, ph: int, n_top: int = 6) -> None:
         ax.set_visible(False)
     from matplotlib.lines import Line2D
     fig.legend(handles=[Line2D([0], [0], color=rp.CLASS_COLOR["Weak Signal"], marker="o", markersize=3, lw=1.0, label="Topic profile"),
-                        Line2D([0], [0], color=rp.REF_LINE, ls="--", lw=0.7, label="Weak Signal median of the phase")],
+                        Line2D([0], [0], color=rp.REF_LINE, ls="--", lw=0.7,
+                               label="Median of all Weak Signal topics" if phase_feld(ph) else "Weak Signal median of the phase")],
                loc="lower center", ncol=2, bbox_to_anchor=(0.5, 0.0))
     fig.subplots_adjust(left=0.05, right=0.95, top=0.84, bottom=0.10, hspace=0.72, wspace=0.35)
-    rp.save(fig, f"FigA8{'ab'[ph - 1]}_ws_detail_radars_phase{phase_nr(ph)}", "double", OUT_DIR)
+    rp.ringwerte_freistellen(fig, axes[:len(top)], bisher=36.0)
+    if phase_feld(ph):                                        # Name des Fensters (bisher nur im Dateinamen)
+        fig.text(0.985, 0.985, phase_label(ph), ha="right", va="top", fontsize=rp.FS["label"], fontweight="bold", color=rp.TEXT)
+    rp.save(fig, f"FigA8{'abc'[ph - 1]}_ws_detail_radars_phase{phase_nr(ph)}", "double", OUT_DIR)
+
+
+def a9_grenzen(werte) -> tuple:
+    """Grenzen und Ringe der Radarachse in FigA9 aus den gezeigten Werten. Die bisherigen Grenzen (-0.4 und 1.0, Ringe alle
+    0.4) sind das Mindestmass; liegt ein Wert ausserhalb, waechst die Achse um ganze Ringe, statt das Profil abzuschneiden
+    (Pruefbericht Nr. 31; im Lauf H-20261222 liegt das 90. Perzentil einer Dimension im Fenster 2003 bis 2007 bei 1,07)."""
+    werte = [float(v) for v in werte if np.isfinite(v)]
+    hoch, tief = (max(werte), min(werte)) if werte else (0.0, 0.0)
+    rmax = 1.0 if hoch <= 1.0 else round(0.4 * float(np.ceil(hoch / 0.4 - 1e-9)) + 0.2, 10)
+    rmin = -0.4 if tief >= -0.4 else round(0.4 * float(np.floor(tief / 0.4 + 1e-9)), 10)
+    ringe = [round(0.4 * k, 10) for k in range(int(round(rmin / 0.4)), int(np.floor(rmax / 0.4 + 1e-9)) + 1)]
+    return rmin, rmax, ringe, [f"{v:.1f}".replace("-", "$-$") for v in ringe]
 
 
 def figA9_structure_compare(data: dict, q: float = 0.90) -> None:
     labels = RADAR_LABELS
+    fen = list(FENSTER)
+    if len(fen) > 2:
+        print("  FigA9 uebersprungen: drei Fenster uebereinander sind in einem Radar nicht lesbar (je Feld zeichnen)")
+        return
     fig, ax = rp.figure("mid", height_mm=110, polar=True)
-    ang = radar_axes(ax, labels, rmin=-0.4, rmax=1.0, label_pad=4)
-    a = closed(ang)
 
     def prof(df, fn):
         return closed([fn(df[d].dropna()) for d in DIM_NAMES])
+    gezeigt = [prof(data[ph]["classified"], fn)[:-1] for ph in fen for fn in (lambda s: s.quantile(q), lambda s: s.median())]
+    rmin, rmax, ringe, ringnamen = a9_grenzen([v for p in gezeigt for v in p])
+    if (rmin, rmax) != (-0.4, 1.0):
+        print(f"  FigA9: Achse auf {rmin:g} bis {rmax:g} erweitert (gezeigte Werte von {min(v for p in gezeigt for v in p):.2f} "
+              f"bis {max(v for p in gezeigt for v in p):.2f})")
+    ang = radar_axes(ax, labels, rmin=rmin, rmax=rmax, label_pad=4)
+    a = closed(ang)
     # Phase 2 breit und zuerst, Phase 1 schmal darueber: an drei von fuenf Ecken liegen die
     # Werte fast aufeinander, vorher war Phase 1 dort vollstaendig verdeckt.
     for ph, lw_p, ms in ((2, 2.2, 5.0), (1, 1.0, 2.8)):
+        if ph not in fen:
+            continue
         df = data[ph]["classified"]
         ax.plot(a, prof(df, lambda s: s.quantile(q)), color=rp.PHASE_COLOR[ph], ls="-", lw=lw_p,
                 marker=rp.PHASE_MARKER[ph], markersize=ms, zorder=3 + (ph == 1))
         ax.plot(a, prof(df, lambda s: s.median()), color=rp.PHASE_COLOR[ph], ls=":", lw=max(0.9, lw_p - 0.9),
                 marker=rp.PHASE_MARKER[ph], markersize=max(2.2, ms - 1.6), markerfacecolor="white",
                 zorder=3 + (ph == 1))
-    rp.radial_ticks(ax, [-0.4, 0.0, 0.4, 0.8], ["$-$0.4", "0.0", "0.4", "0.8"], angle_deg=100)
+    rp.radial_ticks(ax, ringe, ringnamen, angle_deg=100)
     # Legende in zwei Bloecken: Phase (Farbe und Marker) und Statistik (Linientyp). Vorher stand
     # die Phasenbezeichnung viermal in voller Laenge.
     from matplotlib.lines import Line2D
     hs = [Line2D([0], [0], color=rp.PHASE_COLOR[1], lw=1.0, marker="o", markersize=2.8,
-                 label=f"{phase_label(1)}, $n$ = {len(data[1]['classified'])}"),
-          Line2D([0], [0], color=rp.PHASE_COLOR[2], lw=2.2, marker="s", markersize=5.0,
-                 label=f"{phase_label(2)}, $n$ = {len(data[2]['classified'])}"),
-          Line2D([0], [0], color=rp.TEXT_MUTED, lw=1.2, ls="-", label="90th percentile"),
+                 label=f"{phase_label(1)}, $n$ = {len(data[1]['classified'])}")]
+    if 2 in fen:
+        hs.append(Line2D([0], [0], color=rp.PHASE_COLOR[2], lw=2.2, marker="s", markersize=5.0,
+                         label=f"{phase_label(2)}, $n$ = {len(data[2]['classified'])}"))
+    hs += [Line2D([0], [0], color=rp.TEXT_MUTED, lw=1.2, ls="-", label="90th percentile"),
           Line2D([0], [0], color=rp.TEXT_MUTED, lw=1.0, ls=":", marker="o", markersize=2.4,
                  markerfacecolor="white", label="Median")]
-    ax.legend(handles=hs, loc="upper center", bbox_to_anchor=(0.5, -0.10), ncol=2, columnspacing=1.0)
+    ax.legend(handles=hs, loc="upper center", bbox_to_anchor=(0.5, -0.10), ncol=2 if 2 in fen else 3, columnspacing=1.0)
     fig.subplots_adjust(left=0.22, right=0.78, top=0.90, bottom=0.24)
+    rp.ringwerte_freistellen(fig, [ax], bisher=100.0)
     rp.save(fig, "FigA9_structure_compare_phases", "mid", OUT_DIR)
 
 
 def figA10_topic_quality() -> None:
-    p1 = pd.read_csv(P1_DIR / "topic_quality_per_topic.csv"); p2 = pd.read_csv(P2_DIR / "topic_quality_per_topic.csv")
+    fen = list(FENSTER)
+    guete = {ph: pd.read_csv(PHASES[ph]["dir"] / "topic_quality_per_topic.csv") for ph in fen}
     specs = [("c_v", "Coherence per topic, $C_{\\mathrm{v}}$ (top-10)"),
              ("c_npmi", "Coherence per topic, $C_{\\mathrm{NPMI}}$ (top-10)")]
     fig, axes = rp.figure("double", height_mm=58, ncols=2)
     for ax, (col, lab), letter in zip(axes, specs, "AB"):
-        dat = [p1[col].dropna().values, p2[col].dropna().values]
-        ax.boxplot(dat, tick_labels=[phase_label_n(1, len(p1)),
-                                     phase_label_n(2, len(p2))], widths=0.45,
+        dat = [guete[ph][col].dropna().values for ph in fen]
+        ax.boxplot(dat, tick_labels=[phase_label_n(ph, len(guete[ph])) for ph in fen], widths=0.45,
                    patch_artist=True, showmeans=True,
                    medianprops=dict(color=rp.TEXT, lw=1.0),
                    meanprops=dict(marker="D", markerfacecolor=rp.TEXT_MUTED, markeredgecolor=rp.TEXT_MUTED, markersize=3.5),
@@ -1182,13 +1422,26 @@ def figA10_topic_quality() -> None:
 
 
 def figA11_perturbation_by_class() -> None:
-    fig, axes = rp.figure("double", height_mm=58, ncols=2, sharey=True)
+    fen = list(FENSTER)
+    breite = "double" if len(fen) > 1 else "single"
+    fig, axes = rp.figure(breite, height_mm=58 if len(fen) > 1 else 66, ncols=len(fen), sharey=True)
+    axes = np.atleast_1d(axes)
     classes = ["<0.05", "0.05-0.10", ">=0.10"]; labs = ["$\\Delta$ < 0.05", "0.05 $\\leq$ $\\Delta$ < 0.10", "$\\Delta$ $\\geq$ 0.10"]
-    for ax, ph, letter in zip(axes, (1, 2), "AB"):
+    if len(fen) != 2:                                         # schmale Panels: die mittlere Klasse in zwei Zeilen
+        labs = ["$\\Delta$ < 0.05", "0.05 $\\leq$ $\\Delta$\n< 0.10", "$\\Delta$ $\\geq$ 0.10"]
+    tabellen = {}
+    for ph in fen:
         _, sp = pert_paths(ph)
         if sp is None:
-            plt.close(fig); print("  FigA11 uebersprungen: perturbation_summary.csv nicht gefunden"); return
-        summ = pd.read_csv(sp)
+            plt.close(fig)
+            raise FileNotFoundError("FigA11: perturbation_summary.csv nicht gefunden (--perturbation-dir setzen)")
+        tabellen[ph] = pd.read_csv(sp)
+    # Obere Grenze: 45 % wie bisher, solange jeder Balken mit seiner Zahl hineinpasst; sonst waechst die Achse in Schritten
+    # von 5 Punkten (Pruefbericht Nr. 31). Gemeinsam fuer beide Panels (sharey).
+    hoechster = max(100 * float(t[np.isclose(t.noise_sd_share, s_)].iloc[0][f"flip_rate_{c}"]) for t in tabellen.values() for s_ in NOISE for c in classes)
+    oben = 45.0 if hoechster <= 41.0 else min(104.0, 5.0 * float(np.ceil((hoechster + 4.0) / 5.0)))
+    for ax, ph, letter in zip(axes, fen, "ABC"):
+        summ = tabellen[ph]
         x = np.arange(3); w = 0.26
         for i, s in enumerate(NOISE):
             row = summ[np.isclose(summ.noise_sd_share, s)].iloc[0]
@@ -1199,13 +1452,20 @@ def figA11_perturbation_by_class() -> None:
                 ax.text(b.get_x() + b.get_width() / 2, v + 0.6, "0" if v == 0 else ("<1" if v < 1 else f"{v:.0f}"),
                         ha="center", va="bottom", fontsize=rp.FS["small"], color=rp.TEXT)
         ax.set_xticks(x); ax.set_xticklabels([f"{l}\n($n$ = {int(summ.iloc[0][f'n_{c}'])})" for c, l in zip(classes, labs)])
-        ax.set_ylim(0, 45)
+        ax.set_ylim(0, oben)
         ax.text(0.98, 0.97, phase_label(ph), transform=ax.transAxes, ha="right", va="top", fontsize=rp.FS["annot"])
-        rp.grid(ax); rp.panel(ax, letter)
+        rp.grid(ax)
+        if len(fen) > 1:
+            rp.panel(ax, letter)
     axes[0].set_ylabel("Flip rate of the dominant\nconfiguration (%)")
     axes[0].legend(loc="upper right", bbox_to_anchor=(0.98, 0.88))
-    fig.subplots_adjust(left=0.08, right=0.99, top=0.90, bottom=0.24, wspace=0.08)
-    rp.save(fig, "FigA11_perturbation_flip_by_margin_class", "double", OUT_DIR)
+    if len(fen) == 2:
+        fig.subplots_adjust(left=0.08, right=0.99, top=0.90, bottom=0.24, wspace=0.08)
+    elif len(fen) == 1:
+        fig.subplots_adjust(left=0.165, right=0.975, top=0.97, bottom=0.25)
+    else:
+        fig.subplots_adjust(left=0.08, right=0.99, top=0.90, bottom=0.27, wspace=0.08)
+    rp.save(fig, "FigA11_perturbation_flip_by_margin_class", breite, OUT_DIR)
 
 
 # ================================================================ PARKPLATZ (Option B)
@@ -1254,21 +1514,56 @@ def figP1_migration_sankey(cross: dict) -> None:
         ax.add_patch(mpatches.PathPatch(_ribbon(xl, y0t, y0b, xr, y1t, y1b), facecolor=rp.CLASS_COLOR[r["p1_class"]],
                                         alpha=0.55, edgecolor="white", linewidth=0.4,
                                         hatch=rp.CLASS_HATCH[r["p1_class"]], zorder=2))
+    zahlen = {"links": [], "rechts": []}
+    # Eine Zahl traegt jedes Band ab drei Paaren (wie bisher) und jedes, das mindestens so hoch ist wie die Zahl selbst: bei
+    # wenigen Paaren (kleine Fenster) ist schon das Band eines einzelnen Paars hoch genug und blieb bisher ohne Zahl.
+    zahl_hoehe = 1.15 * rp.FS["small"] / 72.0 * 25.4 / (92.0 * 0.99) * 1.11        # Hoehe der Zahl in Einheiten der Achse
     for _, r in cell.iterrows():
-        if r["count"] >= 3:
+        if r["count"] >= 3 or r["count"] * unit >= zahl_hoehe:
             k = (r["i"], r["j"])
-            ax.text(xl + 0.008, sum(src[k]) / 2, str(int(r["count"])), ha="left", va="center", fontsize=rp.FS["small"], color=rp.TEXT, zorder=4)
-            ax.text(xr - 0.008, sum(tgt[k]) / 2, str(int(r["count"])), ha="right", va="center", fontsize=rp.FS["small"], color=rp.TEXT, zorder=4)
+            zahlen["links"].append(ax.text(xl + 0.008, sum(src[k]) / 2, str(int(r["count"])), ha="left", va="center",
+                                           fontsize=rp.FS["small"], color=rp.TEXT, zorder=4))
+            zahlen["rechts"].append(ax.text(xr - 0.008, sum(tgt[k]) / 2, str(int(r["count"])), ha="right", va="center",
+                                            fontsize=rp.FS["small"], color=rp.TEXT, zorder=4))
+    knoten = []
     for st, tot, x, ha, dx in ((s1, t1, xl - bw, "right", -0.010), (s2, t2, xr, "left", bw + 0.010)):
+        seite = []
         for k, (top, bot) in enumerate(st):
             ax.add_patch(mpatches.Rectangle((x, bot), bw, top - bot, facecolor=rp.CLASS_COLOR[CLS[k]], edgecolor=rp.CLASS_EDGE[CLS[k]],
                                             linewidth=0.4, zorder=3))
-            ax.text(x + dx, (top + bot) / 2, f"{rp.CLASS_EN[CLS[k]]}\n$n$ = {int(tot.iloc[k])}", ha=ha, va="center",
-                    fontsize=rp.FS["annot"], color=rp.TEXT, linespacing=1.2)
+            seite.append(ax.text(x + dx, (top + bot) / 2, f"{rp.CLASS_EN[CLS[k]]}\n$n$ = {int(tot.iloc[k])}", ha=ha, va="center",
+                                 fontsize=rp.FS["annot"], color=rp.TEXT, linespacing=1.2))
+        knoten.append(seite)
     ax.text(xl - bw / 2, 1.03, phase_label(1), ha="center", va="bottom", fontsize=rp.FS["label"], fontweight="bold")
     ax.text(xr + bw / 2, 1.03, phase_label(2), ha="center", va="bottom", fontsize=rp.FS["label"], fontweight="bold")
     ax.set_xlim(0, 1); ax.set_ylim(-0.01, 1.10); ax.axis("off")
     fig.subplots_adjust(left=0.005, right=0.995, top=0.995, bottom=0.005)
+    # Namen duenner oder leerer Knoten ruecken auseinander, bis sie einander nicht mehr beruehren: erst von oben nach unten,
+    # dann, falls der unterste den Rand erreicht, von unten nach oben. Gemessen am fertigen Layout.
+    fig.canvas.draw()
+    rend = fig.canvas.get_renderer()
+    je_einheit = ax.transData.transform((0, 1))[1] - ax.transData.transform((0, 0))[1]      # Pixel je Einheit der Hochachse
+    luft = 1.5 * fig.dpi / 72.0
+    for seite in knoten:
+        hoehe = [t.get_window_extent(rend).height for t in seite]
+        mitte = [ax.transData.transform(t.get_position())[1] for t in seite]
+        mitte[0] = min(mitte[0], ax.transData.transform((0, 1.02))[1] - hoehe[0] / 2 - luft)    # unter dem Namen des Fensters bleiben
+        for i in range(1, len(seite)):                         # nach unten schieben
+            mitte[i] = min(mitte[i], mitte[i - 1] - (hoehe[i - 1] + hoehe[i]) / 2 - luft)
+        boden = ax.transData.transform((0, -0.005))[1] + hoehe[-1] / 2
+        if mitte[-1] < boden:                                  # unten kein Platz: von unten nach oben
+            mitte[-1] = boden
+            for i in range(len(seite) - 2, -1, -1):
+                mitte[i] = max(mitte[i], mitte[i + 1] + (hoehe[i + 1] + hoehe[i]) / 2 + luft)
+        for t, y_px in zip(seite, mitte):
+            alt_px = ax.transData.transform(t.get_position())[1]
+            if abs(y_px - alt_px) > 0.5:
+                t.set_y(t.get_position()[1] + (y_px - alt_px) / je_einheit)
+    for seite, schritt in (("links", 0.022), ("rechts", -0.022)):   # zwei Zahlen an benachbarten duennen Baendern: die untere rueckt ein
+        reihe = sorted(zahlen[seite], key=lambda t: -t.get_position()[1])
+        for oben, unten in zip(reihe[:-1], reihe[1:]):
+            if rp.ueberdecken(fig, oben, unten):
+                unten.set_x(unten.get_position()[0] + schritt)
     rp.save(fig, "FigP1_migration_sankey", "double", OUT_DIR, note=f"{len(m)} mutual-best pairs")
 
 
@@ -1388,9 +1683,15 @@ def main() -> None:
     ap.add_argument("--only", default=None, help="kommagetrennte Praefixe, z. B. Fig2,FigA3")
     ap.add_argument("--perturbation-dir", default=None, help="Ordner mit phase1/ und phase2/ (perturbation_*.csv), falls nicht im Output")
     ap.add_argument("--out", default=None, help="Zielordner (Standard figures_rp/ im Pipeline-Ordner)")
+    ap.add_argument("--layout", default="melden", choices=("aus", "melden", "streng"),
+                    help="Pruefung des Layouts beim Speichern: Befunde melden (Standard), abbrechen oder nicht pruefen")
     ap.add_argument("--run-dir", default=None,
                     help="Laufordner mit output_phase1/2 und output_cross_phase (Standard: Pipeline-Ordner)")
+    ap.add_argument("--lauf", default=None, help="Laufkennung fuer die Spalte lauf im Manifest (nur bei Fenstern mit Kurznamen des Felds)")
     a = ap.parse_args()
+    global LAUF
+    if a.lauf:
+        LAUF = a.lauf
     if a.run_dir:
         set_run_dir(Path(a.run_dir))
     if a.out:
@@ -1398,6 +1699,7 @@ def main() -> None:
     if a.perturbation_dir:
         PERT_DIR = Path(a.perturbation_dir).resolve()
     only = [s.strip() for s in a.only.split(",")] if a.only else None
+    rp.LAYOUT = a.layout
 
     def want(name):
         return only is None or any(name.startswith(o) for o in only)
@@ -1431,8 +1733,18 @@ def main() -> None:
     cross = None
     gescheitert = []
 
+    def entferne_fruehere(name):
+        """Die fruehere Fassung einer Abbildung aus dem Zielordner nehmen: Wird sie nicht neu gezeichnet, bleibt kein altes
+        Bild liegen (Pruefbericht Nr. 32)."""
+        if " " not in name and OUT_DIR.is_dir():
+            for alt in OUT_DIR.glob(f"{name}_*"):
+                if alt.is_file():
+                    alt.unlink()
+
     def versuche(name, fn):
-        """Eine Abbildung, die scheitert (etwa in einer Phase mit sehr wenigen Topics), haelt die uebrigen nicht auf."""
+        """Eine Abbildung, die scheitert (etwa in einer Phase mit sehr wenigen Topics), haelt die uebrigen nicht auf. Vorher
+        verschwindet ihre fruehere Fassung aus dem Zielordner."""
+        entferne_fruehere(name)
         try:
             return fn()
         except Exception as e:
@@ -1446,7 +1758,13 @@ def main() -> None:
     for name, fn in jobs:
         if want(name):
             versuche(name, fn)
-    if any(want(n) for n in ("FigP1", "FigP2", "FigP3")) and (CROSS_DIR / "topic_matches_mutual.csv").exists():
+    paar_gewollt = [n for n in ("FigP1", "FigP2", "FigP3") if want(n)]
+    if paar_gewollt and not (CROSS_DIR / "topic_matches_mutual.csv").exists():   # fehlende Eingabe: kein stilles Auslassen (Pruefbericht Nr. 32)
+        for n in paar_gewollt:
+            entferne_fruehere(n)
+        gescheitert.extend(paar_gewollt)
+        print(f"GESCHEITERT {', '.join(paar_gewollt)}: FileNotFoundError (topic_matches_mutual.csv nicht vorhanden in {CROSS_DIR.name})")
+    elif paar_gewollt:
         cross = versuche("Paardaten fuer FigP1 bis FigP3", lambda: load_cross(data))
         if cross is not None:
             if want("FigP1"):
@@ -1455,7 +1773,15 @@ def main() -> None:
                 versuche("FigP2", lambda: figP2_membership_shift(cross))
             if want("FigP3"):
                 versuche("FigP3", lambda: figP3_signature_scatter(cross))
+    if phase_feld(1):                                         # neue Felder: das Manifest nennt je Abbildung Fenster und Lauf (Pruefbericht Nr. 32)
+        for zeile in rp._MANIFEST:
+            zeile["fenster"] = fenster_der_abbildung(zeile["file"])
+            zeile["lauf"] = LAUF or ""
     rp.write_manifest(OUT_DIR)
+    if rp.LAYOUT != "aus":
+        mit = {n: len(b) for n, b in rp.LAYOUT_BEFUNDE.items() if b}
+        print(f"Layout: {len(rp.LAYOUT_BEFUNDE)} Abbildungen geprueft, {len(mit)} mit Befunden"
+              + (": " + ", ".join(f"{n.split('_')[0]} ({k})" for n, k in mit.items()) if mit else ""))
     if gescheitert:
         print("gescheitert:", ", ".join(gescheitert), "| die uebrigen Abbildungen liegen in", OUT_DIR)
         raise SystemExit(1)

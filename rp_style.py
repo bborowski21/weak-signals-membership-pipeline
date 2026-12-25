@@ -34,6 +34,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from matplotlib import font_manager
 import matplotlib.text as _mtext
+import matplotlib.collections as _mcoll
 from matplotlib.colors import LinearSegmentedColormap
 import numpy as np
 
@@ -227,13 +228,18 @@ def labels_on_top(ax, pad: float = 1.8) -> None:
         lab.set_bbox(dict(facecolor="white", edgecolor="none", pad=pad))
 
 
-def radial_ticks(ax, values, labels=None, angle_deg: float = 54.0, fontsize=None, pad: float = 1.2) -> None:
-    """Radiuswerte als EIGENE Textebene ueber den Daten.
+def radial_ticks(ax, values, labels=None, angle_deg: float = 54.0, fontsize=None, pad: float = 1.2, zorder: float = 1.6) -> None:
+    """Radiuswerte als EIGENE Textebene: ueber dem Gitter, unter den Daten.
 
     set_yticklabels reicht nicht: die Ticklabels gehoeren zum Achsenartist, und der wird
     komplett vor oder nach den Linien gezeichnet. Ein zorder am Text aendert daran nichts.
-    Deshalb werden die Werte hier abgeschaltet und als Text mit weisser Freistellflaeche
-    und zorder 25 neu gesetzt.
+    Deshalb werden die Werte hier abgeschaltet und als Text mit weisser Freistellflaeche neu gesetzt.
+
+    Bis zum 24.12.2026 lagen die Werte ueber den Daten (zorder 25). Die Freistellflaeche hat dabei Stuecke der Profile
+    verdeckt, in FigA8 bei kleinen Profilen eine ganze Ecke mit ihren zwei Kanten. Jetzt stellt die Flaeche den Wert nur
+    noch gegen das Gitter frei, Linien und Flaechen der Daten liegen darueber: ein Profil ist immer ganz zu sehen, ein
+    Ringwert kann von einer Linie gekreuzt sein. ringwerte_freistellen sucht nach dem Layout eine Stelle, an der das nicht
+    geschieht.
     """
     import numpy as _np
     labels = labels if labels is not None else [f"{v:g}" for v in values]
@@ -243,9 +249,117 @@ def radial_ticks(ax, values, labels=None, angle_deg: float = 54.0, fontsize=None
     for v, lab in zip(values, labels):
         if not lab:
             continue
-        ax.text(th, v, lab, ha="center", va="center", fontsize=fontsize or FS["small"],
-                color=TEXT_MUTED, zorder=25, clip_on=False,
-                bbox=dict(facecolor="white", edgecolor="none", pad=pad))
+        t = ax.text(th, v, lab, ha="center", va="center", fontsize=fontsize or FS["small"],
+                    color=TEXT_MUTED, zorder=zorder, clip_on=False,
+                    bbox=dict(facecolor="white", edgecolor="none", pad=pad))
+        t._ringwert = True                                    # fuer ringwerte_freistellen
+
+
+def ringwerte_freistellen(fig, achsen, bisher: float, schritt: float = 2.0, abstand_achse: float = 14.0, rand_pt: float = 1.5) -> float:
+    """Setzt die Ringwerte eines oder mehrerer Radare (radial_ticks) an den Winkel, an dem die wenigsten von ihnen von einer
+    Linie oder einem Marker der Daten gekreuzt werden. Gibt den Winkel in Grad zurueck.
+
+    Gemessen wird am fertigen Layout in Bildpunkten, deshalb erst nach subplots_adjust aufrufen. Je Winkel zaehlt zuerst, wie
+    viele Ringwerte gekreuzt werden (ihr Kasten gegen jede Strecke jeder Datenlinie und gegen die Marker ihrer Ecken), dann,
+    wie viele nur beruehrt werden (derselbe Kasten, um rand_pt Punkte vergroessert), dann die Entfernung vom bisherigen Winkel.
+    Der bisherige Winkel gewinnt also jeden Gleichstand: die Ringwerte ruecken nur, wenn das etwas verbessert (dichte Radare
+    behalten die gewohnte Stelle; die Daten liegen ohnehin ueber den Werten). Winkel, an denen sich Ringwerte untereinander
+    ueberdecken, und Winkel naeher als abstand_achse Grad an einer Achse scheiden aus. Alle uebergebenen Radare bekommen
+    denselben Winkel, damit die Ringwerte in jedem Panel an derselben Stelle stehen. Linien mit mehr als 50 Punkten gelten
+    als Bezugslinien (Nullring), nicht als Daten.
+    """
+    import numpy as _np
+    achsen = [ax for ax in _np.atleast_1d(_np.asarray(achsen, dtype=object)).ravel() if ax.get_visible() and ax.name == "polar"]
+    fig.canvas.draw()
+    r = fig.canvas.get_renderer()
+    px = fig.dpi / 72.0
+    panels = []
+    for ax in achsen:
+        werte = [t for t in ax.texts if getattr(t, "_ringwert", False)]
+        if not werte:
+            continue
+        groessen = []
+        for t in werte:
+            bb = t.get_window_extent(r)
+            groessen.append((t, float(t.get_position()[1]), bb.width / 2.0, bb.height / 2.0))
+        strecken, marker = [], []
+        for linie in ax.lines:
+            xy = _np.asarray(linie.get_xydata(), dtype=float)
+            if not linie.get_visible() or len(xy) > 50 or len(xy) < 2 or not _np.isfinite(xy).all():
+                continue
+            pkt = ax.transData.transform(xy)
+            strecken += [(pkt[i], pkt[i + 1]) for i in range(len(pkt) - 1)]
+            if linie.get_marker() not in (None, "None", "", " "):
+                marker += [(q, 0.5 * float(linie.get_markersize()) * px) for q in pkt]
+        panels.append((ax, groessen, strecken, marker))
+    if not panels:
+        return float(bisher)
+    speichen = [float(_np.rad2deg(w)) % 360.0 for w in achsen[0].get_xticks()]
+
+    def schneidet(p, q, kasten) -> bool:                     # Strecke gegen Rechteck (Liang und Barsky)
+        x0, y0, x1, y1 = kasten
+        dx, dy = q[0] - p[0], q[1] - p[1]
+        t0, t1 = 0.0, 1.0
+        for k, d in ((-dx, p[0] - x0), (dx, x1 - p[0]), (-dy, p[1] - y0), (dy, y1 - p[1])):
+            if abs(k) < 1e-12:
+                if d < 0:
+                    return False
+            else:
+                t = d / k
+                if k < 0:
+                    t0 = max(t0, t)
+                else:
+                    t1 = min(t1, t)
+                if t0 > t1:
+                    return False
+        return True
+
+    def trifft(kasten, strecken, marker) -> bool:
+        if any(schneidet(p, q, kasten) for p, q in strecken):
+            return True
+        for q, radius in marker:
+            dx = max(kasten[0] - q[0], 0.0, q[0] - kasten[2]); dy = max(kasten[1] - q[1], 0.0, q[1] - kasten[3])
+            if dx * dx + dy * dy < radius * radius:
+                return True
+        return False
+
+    def zaehle(w_grad: float):
+        """(gekreuzt, beruehrt) ueber alle Panels; None, wenn sich Ringwerte untereinander ueberdecken."""
+        th = _np.deg2rad(w_grad)
+        gekreuzt = beruehrt = 0
+        z = rand_pt * px
+        for ax, groessen, strecken, marker in panels:
+            mitten = [ax.transData.transform((th, rr)) for _, rr, _, _ in groessen]
+            eng = [(c[0] - hb, c[1] - hh, c[0] + hb, c[1] + hh) for c, (_, _, hb, hh) in zip(mitten, groessen)]
+            for i in range(len(eng)):                         # Schwelle wie in layout_befunde
+                for j in range(i + 1, len(eng)):
+                    if min(eng[i][2], eng[j][2]) - max(eng[i][0], eng[j][0]) > 0.6 * px and min(eng[i][3], eng[j][3]) - max(eng[i][1], eng[j][1]) > 0.6 * px:
+                        return None
+            for x0, y0, x1, y1 in eng:
+                if trifft((x0, y0, x1, y1), strecken, marker):
+                    gekreuzt += 1
+                elif trifft((x0 - z, y0 - z, x1 + z, y1 + z), strecken, marker):
+                    beruehrt += 1
+        return gekreuzt, beruehrt
+
+    def ferne(w):
+        d = abs(w - bisher) % 360.0
+        return min(d, 360.0 - d)
+
+    stand = zaehle(bisher)
+    beste = ((stand if stand is not None else (10 ** 9, 0)) + (0.0,), float(bisher))
+    if stand != (0, 0):
+        for w in _np.arange(0.0, 360.0, schritt):
+            w = float(w)
+            if min(min(abs(w - x), 360.0 - abs(w - x)) for x in speichen) < abstand_achse:
+                continue
+            z_ = zaehle(w)
+            if z_ is not None and z_ + (ferne(w),) < beste[0]:
+                beste = (z_ + (ferne(w),), w)
+    for _, groessen, _, _ in panels:
+        for t, rr, _, _ in groessen:
+            t.set_position((float(_np.deg2rad(beste[1])), rr))
+    return beste[1]
 
 
 def ink(color) -> str:
@@ -283,6 +397,12 @@ def class_handles(classes=None, kind: str = "line", counts: dict | None = None):
 
 
 _MANIFEST: list = []
+# Pruefung des Layouts beim Speichern: "aus" (wie bisher), "melden" (Befunde in der Ausgabe und im Manifest) oder
+# "streng" (ein Befund bricht die Abbildung ab). Der Aufrufer setzt den Wert (paper_figures_rp.py: --layout).
+LAYOUT = "aus"
+# Abbildungen, deren Texte Begriffe von Topics enthalten: die Meldung nennt dort nur die Zahl der Befunde.
+LAYOUT_OHNE_TEXTE = ("FigA8",)
+LAYOUT_BEFUNDE: dict = {}
 
 
 def save(fig, name: str, width: str, out_dir: Path | str = "figures_rp", tiff_dpi: int = 600,
@@ -294,6 +414,20 @@ def save(fig, name: str, width: str, out_dir: Path | str = "figures_rp", tiff_dp
     """
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
+    befunde = None
+    if LAYOUT in ("melden", "streng"):
+        befunde = layout_befunde(fig)
+        LAYOUT_BEFUNDE[name] = befunde
+        if befunde:
+            arten = [b[0] for b in befunde]
+            print(f"  LAYOUT {name}: {len(befunde)} Befunde ({arten.count('rand')} Rand, {arten.count('ueberdeckung')} Ueberdeckung, "
+                  f"{arten.count('daten')} Daten)")
+            ohne = name.startswith(LAYOUT_OHNE_TEXTE)           # dort nur die Befunde zu den Daten: sie nennen nur Zahlen
+            for art, text in [b for b in befunde if b[0] == "daten" or not ohne][:12]:
+                print(f"    LAYOUT-Text {name}: {text}")
+            if LAYOUT == "streng":
+                plt.close(fig)
+                raise AssertionError(f"{name}: {len(befunde)} Befunde im Layout")
     w_in, h_in = fig.get_size_inches()
     meta = {"Title": name, "Author": "", "Creator": "matplotlib", "Subject": ""}   # keine Autorenhinweise (Doppelblind)
     fig.savefig(out / f"{name}.pdf", format="pdf", metadata=meta)
@@ -312,16 +446,59 @@ def save(fig, name: str, width: str, out_dir: Path | str = "figures_rp", tiff_dp
     plt.close(fig)
     rec = {"file": name, "width_class": width, "width_mm": round(w_in * 25.4, 1),
            "height_mm": round(h_in * 25.4, 1), "tiff_dpi": tiff_dpi, "font": active_font(), "note": note}
+    if befunde is not None:
+        rec["layout"] = len(befunde)                             # Zahl der Befunde; die Spalte fehlt, wenn nicht geprueft wurde
     _MANIFEST.append(rec)
     print(f"  {name}: {rec['width_mm']} x {rec['height_mm']} mm, {width}")
     return rec
 
 
-def pruefe_layout(fig, name: str, rand_pt: float = 0.3) -> None:
-    """Bricht ab, wenn ein Text ueber den Rand der Abbildung ragt oder zwei Texte einander ueberdecken.
+def daten_befunde(fig) -> list:
+    """Daten, die ausserhalb ihrer Achse liegen und deshalb abgeschnitten oder gar nicht gezeichnet werden, als Liste von
+    Paaren ("daten", Text). Geprueft werden zwei Faelle, in denen das nie gewollt ist: eine Linie in einem Radar, deren Wert
+    ueber die Radialachse hinausgeht (das Profil laeuft dann aus dem Kreis), und Punkte einer Punktwolke ausserhalb der
+    Achsengrenzen. Der Text nennt nur Zahlen."""
+    import numpy as _np
+    befunde = []
+    for ax in fig.axes:
+        if not ax.get_visible():
+            continue
+        if ax.name == "polar":
+            lo, hi = sorted(ax.get_ylim())
+            tol = 1e-9 * max(1.0, hi - lo)
+            for linie in ax.lines:
+                if not linie.get_visible() or not linie.get_transform().contains_branch(ax.transData):
+                    continue
+                y = _np.asarray(linie.get_ydata(), dtype=float)
+                y = y[_np.isfinite(y)]
+                if y.size and (y.max() > hi + tol or y.min() < lo - tol):
+                    befunde.append(("daten", f"Linie ragt ueber die Radarachse hinaus: Werte von {y.min():.3g} bis {y.max():.3g}, "
+                                             f"Achse von {lo:.3g} bis {hi:.3g}"))
+        (x0, x1), (y0, y1) = sorted(ax.get_xlim()), sorted(ax.get_ylim())
+        tx, ty = 1e-9 * max(1.0, x1 - x0), 1e-9 * max(1.0, y1 - y0)
+        for wolke in ax.collections:
+            if not isinstance(wolke, _mcoll.PathCollection) or not wolke.get_visible():
+                continue
+            if not wolke.get_offset_transform().contains_branch(ax.transData):
+                continue
+            xy = _np.ma.filled(_np.ma.asarray(wolke.get_offsets(), dtype=float), _np.nan)
+            if xy.ndim != 2 or not len(xy):
+                continue
+            xy = xy[_np.isfinite(xy).all(axis=1)]
+            aussen = int(((xy[:, 0] < x0 - tx) | (xy[:, 0] > x1 + tx) | (xy[:, 1] < y0 - ty) | (xy[:, 1] > y1 + ty)).sum()) if ax.name != "polar" \
+                else int(((xy[:, 1] < y0 - ty) | (xy[:, 1] > y1 + ty)).sum())
+            if aussen:
+                befunde.append(("daten", f"{aussen} von {len(xy)} Punkten liegen ausserhalb der Achse"))
+    return befunde
+
+
+def layout_befunde(fig, rand_pt: float = 0.3) -> list:
+    """Befunde im Layout als Liste von Paaren (Art, Text): Art "rand", wenn ein Text ueber den Rand der Abbildung ragt,
+    Art "ueberdeckung", wenn zwei Texte einander ueberdecken, Art "daten", wenn Daten ausserhalb ihrer Achse liegen
+    (daten_befunde). Leer, wenn nichts auffaellt.
 
     Die Abbildungen haben eine feste Endbreite und werden ohne bbox_inches='tight' gespeichert; ein zu knapper Rand
-    schneidet deshalb Beschriftungen ab, ohne dass ein Fehler entsteht. Diese Pruefung macht daraus einen Fehler."""
+    schneidet deshalb Beschriftungen ab, ohne dass ein Fehler entsteht."""
     fig.canvas.draw()
     r = fig.canvas.get_renderer()
     px = fig.dpi / 72.0
@@ -342,7 +519,7 @@ def pruefe_layout(fig, name: str, rand_pt: float = 0.3) -> None:
         if bb.width <= 0 or bb.height <= 0:
             continue
         if bb.x0 < fb.x0 - rand_pt * px or bb.x1 > fb.x1 + rand_pt * px or bb.y0 < fb.y0 - rand_pt * px or bb.y1 > fb.y1 + rand_pt * px:
-            befunde.append(f"Text ragt ueber den Rand: {t.get_text()!r}")
+            befunde.append(("rand", f"Text ragt ueber den Rand: {t.get_text()!r}"))
         kaesten.append((t.get_text(), bb))
     for i in range(len(kaesten)):
         for j in range(i + 1, len(kaesten)):
@@ -350,8 +527,23 @@ def pruefe_layout(fig, name: str, rand_pt: float = 0.3) -> None:
             breite = min(a.x1, b.x1) - max(a.x0, b.x0)
             hoehe = min(a.y1, b.y1) - max(a.y0, b.y0)
             if breite > 0.6 * px and hoehe > 0.6 * px:
-                befunde.append(f"Texte ueberdecken einander: {kaesten[i][0]!r} und {kaesten[j][0]!r}")
-    assert not befunde, f"{name}: " + "; ".join(befunde)
+                befunde.append(("ueberdeckung", f"Texte ueberdecken einander: {kaesten[i][0]!r} und {kaesten[j][0]!r}"))
+    return befunde + daten_befunde(fig)
+
+
+def ueberdecken(fig, a, b, rand_pt: float = 0.6) -> bool:
+    """Ueberdecken zwei bestimmte Texte einander? Dieselbe Schwelle wie in layout_befunde."""
+    fig.canvas.draw()
+    r = fig.canvas.get_renderer()
+    px = fig.dpi / 72.0
+    x, y = a.get_window_extent(r), b.get_window_extent(r)
+    return bool(min(x.x1, y.x1) - max(x.x0, y.x0) > rand_pt * px and min(x.y1, y.y1) - max(x.y0, y.y0) > rand_pt * px)
+
+
+def pruefe_layout(fig, name: str, rand_pt: float = 0.3) -> None:
+    """Bricht ab, wenn ein Text ueber den Rand der Abbildung ragt oder zwei Texte einander ueberdecken."""
+    befunde = layout_befunde(fig, rand_pt)
+    assert not befunde, f"{name}: " + "; ".join(text for _, text in befunde)
 
 
 def write_manifest(out_dir: Path | str = "figures_rp") -> None:
@@ -360,7 +552,8 @@ def write_manifest(out_dir: Path | str = "figures_rp") -> None:
     if not _MANIFEST:
         return
     with open(out / "manifest.csv", "w", newline="", encoding="utf-8") as f:
-        w = csv.DictWriter(f, fieldnames=list(_MANIFEST[0].keys()))
+        spalten = list(_MANIFEST[0].keys()) + sorted({k for r in _MANIFEST for k in r} - set(_MANIFEST[0].keys()))
+        w = csv.DictWriter(f, fieldnames=spalten, restval="")
         w.writeheader()
         w.writerows(_MANIFEST)
     (out / "palette.json").write_text(json.dumps({

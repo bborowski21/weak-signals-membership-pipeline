@@ -123,6 +123,12 @@ INDICATOR_DIMENSIONS = {
     "Wirkungspotenzial":      ["IP1", "IP2", "IP3"],
 }
 
+# Welche Plaetze ausser der Zuordnung der Publikationen auch die Repraesentation selbst nutzen (fuer das Schema der
+# Pipeline, FigS1): EO3 und EO5 rechnen mit den Einbettungen der Dokumente, PE2 mit dem reduzierten Raum
+# (v26_entwicklung/backtest_kandidaten.py). Alle uebrigen Plaetze brauchen nur die Zuordnung und die Felder der Datensaetze.
+INDICATOR_AUS_EINBETTUNGEN = ["EO3", "EO5"]
+INDICATOR_AUS_REDUZIERTEM_RAUM = ["PE2"]
+
 # Zugehoerigkeit zur Konfiguration Emergent (Spalte m_ec): DS1, IP1, IP2, IP3 (wie entblinden.EC)
 EC_SUBINDICATORS = ["DS1", "IP1", "IP2", "IP3"]
 

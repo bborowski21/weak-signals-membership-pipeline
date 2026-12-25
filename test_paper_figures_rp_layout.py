@@ -1,0 +1,629 @@
+#!/usr/bin/env python3
+"""Test zum Layout der Abbildungen je Paar (paper_figures_rp.py, rp_style.py). Synthetisch, liest keine Daten des Projekts.
+
+  L1  layout_befunde und ueberdecken: ein Text ueber dem Rand und zwei Texte uebereinander fallen auf, eine saubere Abbildung nicht.
+  L2  save mit der Pruefung: "melden" traegt die Zahl der Befunde ins Manifest ein und nennt sie in der Ausgabe, bei Abbildungen mit
+      Begriffen von Topics (FigA8) ohne deren Texte; "streng" bricht ab; "aus" laesst das Manifest wie bisher.
+  L3  FigA6: in einem Fenster mit wenigen Topics ueberdecken sich die Koepfe der Gruppen nicht mehr (das schmale Panel waechst);
+      bei zwei grossen Fenstern bleiben die Panelbreiten bei der Zahl der Topics.
+  L4  FigA7: die Beschriftungen der zwei Schwellen ueberdecken sich nicht, auch wenn die Linien dicht beieinander stehen.
+  L5  Fig2 mit zwei Fenstern: der Hinweis auf die hybride Zone wird genau dort gekuerzt, wo er den Kasten mit den Zahlen beruehrt.
+  L6  Fig4: in jeder Zeile traegt das Topic mit dem kleinsten Wert eine Beschriftung, wenn es unter der Basislinie liegt; sonst keine.
+  L7  FigS1: der Satz zu Einbettungen und reduziertem Raum folgt dem Indikatorsatz (Pruefbericht Nr. 47); die zwei kleinen Pfeile im
+      untersten Kasten liegen zwischen den Zeilen, auf keiner Schrift.
+  L8  FigA5: 128 mm hoch, Name des Fensters steht in der Abbildung, unter der Matrix bleibt kein leeres Fuenftel.
+  L9  FigP1: Zahlen an benachbarten duennen Baendern ueberdecken sich nicht; die Namen leerer Knoten ruecken auseinander.
+  L10 FigA2: Teilstriche reichen bis zum groessten Anteil.
+  L11 Alle hier gezeichneten Abbildungen sind nach den Korrekturen ohne Befund im Layout.
+  L12 Ringwerte der Radare: sie liegen unter den Daten (kein Profil ist verdeckt); ringwerte_freistellen setzt sie an den
+      Winkel mit den wenigsten gekreuzten, dann den wenigsten beruehrten Ringwerten, bei Gleichstand bleibt der bisherige;
+      alle Panels einer Abbildung bekommen denselben Winkel; in Fig1 wird kein Ringwert gekreuzt.
+  L13 Daten ausserhalb der Achse: eine Radarlinie ueber der Radialachse und Punkte ausserhalb der Grenzen fallen als Befund der
+      Art daten auf. Die Achsen von FigA9, Fig5 und FigA11 wachsen mit den Werten (Pruefbericht Nr. 31) und behalten sonst
+      die bisherigen Grenzen.
+  L14 FigA8: Name des Fensters in der Abbildung, Legende ohne das Wort phase, wenn ein Kurzname des Felds gesetzt ist.
+  L15 Aufruf (main): eine fruehere Fassung einer Abbildung verschwindet, auch wenn die neue scheitert; eine fehlende Eingabe
+      laesst die Abbildung scheitern und den Aufruf mit 1 enden; das Manifest nennt je Abbildung Fenster und Lauf, ohne
+      Kurznamen des Felds bleibt es bei den bisherigen Spalten (Pruefbericht Nr. 32).
+  L16 FigA3 nennt die Zahl der Parallelanalyse und die der Referenzloesung, sobald sie sich unterscheiden (Pruefbericht Nr. 24);
+      Fig4: liegt ein positiver Wert unter 0,2, waechst die Achse nach links, ein Wert von 0 aendert sie nicht.
+  L17 Fig4: Die Beschriftung des kleinsten Werts unter der Basislinie steht an der gewohnten Stelle, solange dort kein Punkt
+      liegt; liegen Punkte darunter und keiner darueber, wechselt sie auf die andere Seite.
+
+Aufruf (im Pipelineordner, braucht numpy, pandas, matplotlib, Pillow):  python3 -I -B test_paper_figures_rp_layout.py
+"""
+import contextlib
+import csv
+import io
+import re
+import sys
+import tempfile
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+HIER = Path(__file__).resolve().parent
+sys.path.insert(0, str(HIER))
+ERGEBNIS = []
+KLASSEN = ["m_ws", "m_ec", "m_trend", "m_latent"]          # Reihenfolge wie in den Abbildungen: Weak Signal, Emergent, Trend, Complement
+
+
+def ok(bed, text):
+    ERGEBNIS.append((bool(bed), text))
+    print(("ok     " if bed else "FEHLER ") + text)
+
+
+def erfundenes_fenster(ordner: Path, besetzung, nr: int, rng, rho_klein=None, anteil_gross=None, knapp=0.5, kipp_max=0.6, rate_max=0.36,
+                       dim_plus=0.0, faktoren=None) -> dict:
+    """Ergebnisdateien eines Fensters, soweit Fig2, Fig4, FigA2, FigA5, FigA6 und FigA7 sie lesen. besetzung: Topics je Konfiguration
+    in der Reihenfolge Weak Signal, Emergent, Trend, Complement. rho_klein: Wert des Weak Signals mit der kleinsten Referenzkohaerenz."""
+    import config
+    ordner.mkdir(parents=True, exist_ok=True)
+    n = int(sum(besetzung))
+    klasse = np.repeat(np.arange(4), besetzung)
+    m = rng.uniform(0.05, 0.35, size=(n, 4))
+    margin = np.where(rng.uniform(size=n) < knapp, rng.uniform(0.005, 0.09, size=n), rng.uniform(0.11, 0.45, size=n))
+    for i in range(n):
+        m[i, klasse[i]] = m[i].max() + margin[i]
+    mem = pd.DataFrame(m[:, [0, 2, 1, 3]], columns=["m_ws", "m_trend", "m_ec", "m_latent"])   # Spalten wie in signal_memberships.csv
+    oben = np.sort(mem.values, axis=1)
+    mem.insert(0, "topic", range(n))
+    mem["margin"] = oben[:, -1] - oben[:, -2]
+    mem.to_csv(ordner / "signal_memberships.csv", index=False)
+    dim = pd.DataFrame(rng.normal(0, 0.5, size=(n, len(config.DIM_NAMES))), columns=config.DIM_NAMES)
+    dim[config.DIM_NAMES[3]] += dim_plus                     # eine Dimension nach oben verschoben: 90. Perzentil ueber 1.0
+    dim.insert(0, "topic", range(n))
+    dim.to_csv(ordner / "dimension_scores.csv", index=False)
+    alle = [i for inds in config.INDICATOR_DIMENSIONS.values() for i in inds]
+    ind = pd.DataFrame(rng.normal(size=(n, len(alle))), columns=alle)
+    ind.insert(0, "topic", range(n))
+    ind.to_csv(ordner / config.INDICATOR_FILE, index=False)
+    rho = np.exp(rng.normal(2.5, 0.8, size=n)).clip(1.3, 90)
+    if rho_klein is not None:
+        rho[0] = rho_klein                                   # Topic 0 ist ein Weak Signal
+    pd.DataFrame({"topic": range(n), "ratio_vs_global": rho}).to_csv(ordner / f"reference_overlap_p{nr}.csv", index=False)
+    anteil = np.exp(rng.uniform(np.log(0.004), np.log(0.04), size=n))
+    if anteil_gross is not None:
+        anteil[-1] = anteil_gross
+    pd.DataFrame({"topic": range(n), "avg_proportion": anteil, "growth_rate": rng.normal(0.03, 0.15, size=n)}).to_csv(ordner / "tem_metrics.csv", index=False)
+    # Stoertabellen, soweit Fig5 und FigA11 sie lesen
+    kipp = np.clip(kipp_max * np.exp(-mem["margin"].values / 0.05) * rng.uniform(0.6, 1.0, size=n), 0, 1)
+    kipp[int(np.argmin(mem["margin"].values))] = kipp_max
+    pd.DataFrame({"topic": range(n), "baseline_margin": mem["margin"].values, "flip_prob_s0.1": kipp}).to_csv(ordner / "perturbation_topics.csv", index=False)
+    zeilen = []
+    for s_, f in ((0.05, 0.5), (0.10, 0.8), (0.20, 1.0)):
+        zeilen.append({"noise_sd_share": s_, "flip_rate_<0.05": rate_max * f, "flip_rate_0.05-0.10": 0.3 * rate_max * f, "flip_rate_>=0.10": 0.02 * f,
+                       "n_<0.05": int((mem["margin"] < 0.05).sum()), "n_0.05-0.10": int(((mem["margin"] >= 0.05) & (mem["margin"] < 0.10)).sum()),
+                       "n_>=0.10": int((mem["margin"] >= 0.10).sum())})
+    pd.DataFrame(zeilen).to_csv(ordner / "perturbation_summary.csv", index=False)
+    pd.DataFrame({"topic": range(n), "c_v": rng.uniform(0.3, 0.8, size=n), "c_npmi": rng.uniform(-0.1, 0.3, size=n)}).to_csv(ordner / "topic_quality_per_topic.csv", index=False)
+    if faktoren:                                             # Dateien der Faktorenanalyse, soweit Fig6, FigA3 und FigA4 sie lesen
+        k = int(faktoren)
+        import json as _json
+        ev = np.sort(rng.uniform(0.2, 4.0, size=len(alle)))[::-1]
+        (ordner / "efa_summary.json").write_text(_json.dumps({"n_reference": k, "n_parallel": k, "loadings_reported": True, "kmo": 0.71, "reason": None,
+                                                             "eigenvalues": [float(v) for v in ev], "pa_thresholds_mean": [float(v) for v in np.linspace(1.8, 0.4, len(alle))]}), encoding="utf-8")
+        pd.DataFrame(np.round(rng.uniform(-0.95, 0.95, size=(len(alle), k)), 4), index=alle, columns=[f"F{j + 1}" for j in range(k)]).to_csv(ordner / f"efa_pattern_{k}f.csv")
+        phi = np.eye(k)
+        for a_ in range(k):
+            for b_ in range(a_):
+                phi[a_, b_] = phi[b_, a_] = float(rng.uniform(-0.3, 0.3))
+        pd.DataFrame(phi, index=[f"F{j + 1}" for j in range(k)], columns=[f"F{j + 1}" for j in range(k)]).to_csv(ordner / f"efa_phi_{k}f.csv")
+    return {"mem": mem, "n": n, "dim": dim}
+
+
+def main() -> int:
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    import matplotlib.text as mtext
+    import config
+    import paper_figures_rp as pr
+    import rp_style as rp
+
+    rng = np.random.default_rng(11)
+    gefangen, echt = {}, rp.save
+
+    def kasten(fig, t):
+        fig.canvas.draw()
+        return t.get_window_extent(fig.canvas.get_renderer())
+
+    def ring_gekreuzt(fig) -> bool:
+        """Kreuzt eine Datenlinie den Kasten eines Ringwerts? Dichte Abtastung, unabhaengig von rp.ringwerte_freistellen."""
+        fig.canvas.draw()
+        r_ = fig.canvas.get_renderer()
+        for ax in fig.axes:
+            if ax.name != "polar":
+                continue
+            kaesten_ = [t.get_window_extent(r_) for t in ax.texts if getattr(t, "_ringwert", False)]
+            for ln in ax.lines:
+                xy = ln.get_xydata()
+                if len(xy) > 50 or len(xy) < 2:
+                    continue
+                pkt = ax.transData.transform(xy)
+                for p_, q_ in zip(pkt[:-1], pkt[1:]):
+                    for t_ in np.linspace(0.0, 1.0, 300):
+                        x_, y_ = p_ + t_ * (q_ - p_)
+                        if any(k_.x0 <= x_ <= k_.x1 and k_.y0 <= y_ <= k_.y1 for k_ in kaesten_):
+                            return True
+        return False
+
+    def fang(fig, name, *a, **k):
+        texte = [t for t in fig.findobj(mtext.Text) if t.get_visible() and t.get_text().strip()]
+        pfeile = [t for t in fig.findobj(mtext.Annotation) if not t.get_text().strip() and t.arrow_patch is not None]
+        fig.canvas.draw()
+        r = fig.canvas.get_renderer()
+        gefangen[name] = {"texte": [t.get_text() for t in texte], "kaesten": {id(t): t.get_window_extent(r) for t in texte}, "obj": texte,
+                          "befunde": rp.layout_befunde(fig), "hoehe_mm": round(fig.get_size_inches()[1] * 25.4, 1),
+                          "pfeile": [p.arrow_patch.get_window_extent(r) for p in pfeile], "achsen": [ax.get_position().bounds for ax in fig.axes],
+                          "ticks": [[t.get_text() for t in ax.get_xticklabels()] for ax in fig.axes],
+                          "bild_unten_px": min((im.get_window_extent(r).y0 for ax in fig.axes for im in ax.images), default=None),
+                          "fig_hoehe_px": fig.bbox.height, "dpi": float(fig.dpi),
+                          "anmerkungen": [(t.get_text(), tuple(float(v) for v in t.xyann)) for t in fig.findobj(mtext.Annotation) if t.get_text().strip()],
+                          "ringwerte": [[(t.get_text(), t.get_zorder(), float(np.rad2deg(t.get_position()[0])) % 360.0) for t in ax.texts
+                                         if not isinstance(t, mtext.Annotation) and re.fullmatch(r"(\$-\$)?\d+(\.\d+)?", t.get_text())]
+                                        for ax in fig.axes if ax.name == "polar"],
+                          # Profile sind Vielecke mit wenigen Ecken; der Nullring in Fig3 (240 Punkte) ist eine Bezugslinie, keine Daten
+                          "linien_z": [min((ln.get_zorder() for ln in ax.lines if len(ln.get_xdata()) <= 8), default=None) for ax in fig.axes if ax.name == "polar"],
+                          "flaechen_z": [min((pa.get_zorder() for pa in ax.patches), default=None) for ax in fig.axes if ax.name == "polar"],
+                          "ylim": [tuple(float(v) for v in ax.get_ylim()) for ax in fig.axes],
+                          "xlim": [tuple(float(v) for v in ax.get_xlim()) for ax in fig.axes],
+                          "ring_gekreuzt": ring_gekreuzt(fig),
+                          "legende": [t.get_text() for lg in fig.legends + [ax.get_legend() for ax in fig.axes if ax.get_legend()] for t in lg.get_texts()]}
+        if name.startswith("Fig2_"):                         # gekuerzt genau dort, wo die lange Fassung einen anderen Text der Achse beruehrt
+            lang, paare = "$\\leftarrow$ hybrid zone $\\Delta$ < 0.10", []
+            for ax in fig.axes:
+                for h in [t for t in ax.texts if "hybrid zone" in t.get_text()]:
+                    ist = h.get_text()
+                    h.set_text(lang)
+                    beruehrt = any(rp.ueberdecken(fig, h, t) for t in ax.texts if t is not h)
+                    h.set_text(ist)
+                    paare.append((ist != lang, beruehrt))
+            gefangen[name]["hinweise"] = paare
+        return echt(fig, name, *a, **k)
+
+    def setze(fenster, aus):
+        pr.PHASES = {i: dict(e) for i, e in enumerate(fenster, start=1)}
+        pr.FENSTER = tuple(pr.PHASES)
+        pr.OUT_DIR = aus
+        gefangen.clear()
+        return {i: pr.load_phase(i, begriffe=False) for i in pr.FENSTER}
+
+    def schneiden(a, b, rand=0.5):
+        return min(a.x1, b.x1) - max(a.x0, b.x0) > rand and min(a.y1, b.y1) - max(a.y0, b.y0) > rand
+
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        try:
+            # ---- L1
+            fig, ax = rp.figure("single", height_mm=50)
+            ax.set_xlabel("sauber")
+            fig.subplots_adjust(left=0.2, bottom=0.25)
+            ok(rp.layout_befunde(fig) == [], "L1 eine saubere Abbildung hat keinen Befund")
+            rand = fig.text(1.02, 0.5, "ragt hinaus", ha="left")
+            b = rp.layout_befunde(fig)
+            ok(len(b) == 1 and b[0][0] == "rand" and "ragt hinaus" in b[0][1], "L1 ein Text ueber dem Rand faellt als Befund der Art rand auf")
+            rand.remove()
+            t1, t2 = fig.text(0.5, 0.6, "erster Text"), fig.text(0.52, 0.6, "zweiter Text")
+            t3 = fig.text(0.5, 0.9, "weit weg")
+            b = rp.layout_befunde(fig)
+            ok(len(b) == 1 and b[0][0] == "ueberdeckung" and rp.ueberdecken(fig, t1, t2) and not rp.ueberdecken(fig, t1, t3),
+               "L1 zwei Texte uebereinander fallen auf, ueberdecken() nennt genau dieses Paar")
+            try:
+                rp.pruefe_layout(fig, "probe"); bricht = False
+            except AssertionError as e:
+                bricht = "probe: Texte ueberdecken einander" in str(e)
+            ok(bricht, "L1 pruefe_layout bricht wie bisher mit dem Namen der Abbildung ab")
+            plt.close(fig)
+
+            # ---- L2
+            def probe(name, modus):
+                rp._MANIFEST.clear(); rp.LAYOUT_BEFUNDE.clear()
+                rp.LAYOUT = modus
+                f, a_ = rp.figure("single", height_mm=40)
+                a_.axis("off")
+                f.text(0.5, 0.6, "geheimer Begriff eins"); f.text(0.52, 0.6, "geheimer Begriff zwei")
+                puffer = io.StringIO()
+                with contextlib.redirect_stdout(puffer):
+                    try:
+                        rp.save(f, name, "single", tmp / "l2", greyscale_check=False); fehler = None
+                    except AssertionError as e:
+                        fehler = str(e)
+                rp.write_manifest(tmp / "l2")
+                kopf = next(csv.reader(open(tmp / "l2" / "manifest.csv", encoding="utf-8"))) if rp._MANIFEST else []
+                zeile = dict(rp._MANIFEST[0]) if rp._MANIFEST else {}
+                plt.close("all")
+                return puffer.getvalue(), fehler, kopf, zeile
+
+            aus, fehler, kopf, zeile = probe("FigX_probe", "melden")
+            ok(fehler is None and "LAYOUT FigX_probe: 1 Befunde (0 Rand, 1 Ueberdeckung, 0 Daten)" in aus and "LAYOUT-Text FigX_probe: Texte ueberdecken einander" in aus
+               and zeile.get("layout") == 1 and "layout" in kopf, "L2 melden: Befund in der Ausgabe mit Text, Zahl der Befunde im Manifest")
+            aus, fehler, kopf, zeile = probe("FigA8a_probe", "melden")
+            ok("LAYOUT FigA8a_probe: 1 Befunde" in aus and "geheimer Begriff" not in aus and "LAYOUT-Text" not in aus and zeile.get("layout") == 1,
+               "L2 melden bei einer Abbildung mit Begriffen: nur die Zahl der Befunde, kein Text")
+            aus, fehler, kopf, zeile = probe("FigX_probe", "streng")
+            ok(fehler is not None and "1 Befunde im Layout" in fehler and not rp._MANIFEST, "L2 streng: ein Befund bricht die Abbildung ab, sie steht nicht im Manifest")
+            aus, fehler, kopf, zeile = probe("FigX_probe", "aus")
+            ok(fehler is None and "LAYOUT" not in aus and "layout" not in zeile and kopf == ["file", "width_class", "width_mm", "height_mm", "tiff_dpi", "font", "note"],
+               "L2 aus: keine Pruefung, das Manifest hat die bisherigen Spalten")
+            rp.LAYOUT = "aus"; rp._MANIFEST.clear(); rp.LAYOUT_BEFUNDE.clear()
+
+            # ---- Daten: zwei kleine und zwei grosse Fenster
+            erfundenes_fenster(tmp / "k1", (8, 4, 3, 4), 1, rng, anteil_gross=0.31)
+            erfundenes_fenster(tmp / "k2", (14, 4, 10, 14), 2, rng, knapp=0.9)
+            erfundenes_fenster(tmp / "g3", (43, 29, 27, 47), 3, rng, rho_klein=0.9)
+            erfundenes_fenster(tmp / "g4", (66, 76, 48, 81), 4, rng, rho_klein=0.85)
+            klein = [{"dir": tmp / "k1", "years": (1991, 2002), "nr": 1, "feld": "QC"}, {"dir": tmp / "k2", "years": (2003, 2007), "nr": 2, "feld": "QC"}]
+            gross = [{"dir": tmp / "g3", "years": (2008, 2017), "nr": 3, "feld": "QC"}, {"dir": tmp / "g4", "years": (2018, 2026), "nr": 4, "feld": "QC"}]
+            rp.save = fang
+            alle_befunde = {}
+
+            # ---- L3 bis L5 und L10 an den kleinen Fenstern
+            data = setze(klein, tmp / "klein")
+            puffer = io.StringIO()
+            with contextlib.redirect_stdout(puffer):
+                pr.figA6_dimension_heatmap(data); pr.figA7_membership_heatmap(data); pr.fig2_margin_distribution(data); pr.figA2_extended_tem(data)
+                pr.fig5_ws_reference_coherence(data)
+            aus_klein = puffer.getvalue()
+            g = gefangen["FigA6_dimension_heatmap"]
+            koepfe = [t for t in g["obj"] if "$n$ = " in t.get_text() and "topics" not in t.get_text()]
+            breiten = [b[2] for b in g["achsen"][:2]]
+            def kopfluecken(g_):                                   # waagerechte Luecken zwischen benachbarten Koepfen eines Panels, in Punkten
+                kk = [t for t in g_["obj"] if "$n$ = " in t.get_text() and "topics" not in t.get_text()]
+                aus = []
+                for ax_ in {id(t.axes): t.axes for t in kk}.values():
+                    reihe = sorted((g_["kaesten"][id(t)] for t in kk if t.axes is ax_), key=lambda bb: bb.x0)
+                    aus += [(b.x0 - a.x1) * 72.0 / g_["dpi"] for a, b in zip(reihe[:-1], reihe[1:])]
+                return aus
+            luecken = kopfluecken(g)
+            ok(len(luecken) == 6 and min(luecken) >= 4.0 - 1e-6, f"L3 FigA6 mit kleinen Fenstern: zwischen benachbarten Koepfen bleiben mindestens 4 Punkte ({min(luecken):.1f})")
+            ok(len(koepfe) == 8 and not g["befunde"] and "FigA6: Panelbreiten" in aus_klein and breiten[0] / sum(breiten) > 19 / 61 + 0.03,
+               f"L3 FigA6 mit kleinen Fenstern: acht Koepfe ohne Ueberdeckung, das schmale Panel ist gewachsen ({breiten[0] / sum(breiten):.2f} statt {19 / 61:.2f})")
+            g = gefangen["FigA7_membership_heatmap"]
+            ok(sum(t == "$\\Delta$ = 0.10" for t in g["texte"]) == 2 and not g["befunde"], "L4 FigA7: Beschriftungen der Schwellen ohne Ueberdeckung")
+            g = gefangen["Fig2_margin_distribution"]
+            hinweise = [t for t in g["texte"] if "hybrid zone" in t]
+            ok(len(hinweise) == 2 and not g["befunde"] and set(hinweise) <= {"$\\leftarrow$ hybrid zone $\\Delta$ < 0.10", "$\\leftarrow$ hybrid zone"}
+               and any(k_ for k_, _ in g["hinweise"]) and all(k_ == b_ for k_, b_ in g["hinweise"]),
+               f"L5 Fig2 mit kleinen Fenstern: Hinweis genau dort gekuerzt, wo die lange Fassung den Kasten beruehrt ({sum(k_ for k_, _ in g['hinweise'])} von 2)")
+            g = gefangen["FigA2_extended_tem"]
+            ok("0.2" in g["ticks"][0] and "0.5" not in g["ticks"][0] and not g["befunde"], "L10 FigA2: Teilstriche bis 0,2 bei einem Topic mit Anteil 0,31")
+            g = gefangen["Fig4_ws_reference_coherence"]
+            ok(not any(t.startswith("T0 (") for t in g["texte"]) and not g["befunde"], "L6 Fig4 ohne Topic unter der Basislinie: keine Beschriftung")
+            alle_befunde.update({("klein", n_): v["befunde"] for n_, v in gefangen.items()})
+
+            # ---- L3, L5, L6, L8 an den grossen Fenstern
+            data = setze(gross, tmp / "gross")
+            puffer = io.StringIO()
+            with contextlib.redirect_stdout(puffer):
+                pr.figA6_dimension_heatmap(data); pr.figA7_membership_heatmap(data); pr.fig2_margin_distribution(data)
+                pr.fig5_ws_reference_coherence(data); pr.figA5_indicator_correlations(1); pr.figS1_model_interface()
+            aus_gross = puffer.getvalue()
+            g = gefangen["FigA6_dimension_heatmap"]
+            breiten = [b[2] for b in g["achsen"][:2]]
+            anteil, luecken = breiten[0] / sum(breiten), kopfluecken(g)
+            ok(146 / 417 - 0.01 <= anteil <= 0.5 and min(luecken) >= 4.0 - 1e-6 and not g["befunde"]
+               and (("FigA6: Panelbreiten" in aus_gross) == (anteil > 146 / 417 + 0.01)),
+               f"L3 FigA6 mit grossen Fenstern: Panelbreiten nach der Zahl der Topics, nur so weit gewachsen, dass die Koepfe 4 Punkte Abstand halten "
+               f"({anteil:.2f} statt {146 / 417:.2f}, kleinste Luecke {min(luecken):.1f})")
+            g = gefangen["Fig2_margin_distribution"]
+            ok(len(g["hinweise"]) == 2 and all(k_ == b_ for k_, b_ in g["hinweise"]) and not g["befunde"],
+               f"L5 Fig2 mit grossen Fenstern: dieselbe Regel, ohne Befund ({sum(k_ for k_, _ in g['hinweise'])} von 2 gekuerzt)")
+            g = gefangen["Fig4_ws_reference_coherence"]
+            marken = [t for t in g["obj"] if t.get_text().startswith("T0 (")]
+            ok(sorted(t.get_text() for t in marken) == ["T0 ($\\rho_t$ = 0.85)", "T0 ($\\rho_t$ = 0.90)"] and not g["befunde"],
+               "L6 Fig4: in beiden Zeilen ist das Topic unter der Basislinie beschriftet, ohne Ueberdeckung")
+            g = gefangen["FigA5a_indicator_correlations_phase3"]
+            ok(g["hoehe_mm"] == 128.0 and "QC, 2008 to 2017\n$n$ = 146 topics" in g["texte"] and not g["befunde"], "L8 FigA5: 128 mm hoch, Name des Fensters in der Abbildung")
+            ok(g["bild_unten_px"] is not None and g["bild_unten_px"] / g["fig_hoehe_px"] < 0.12, "L8 FigA5: unter der Matrix bleiben weniger als 12 Prozent der Hoehe")
+
+            # ---- L7
+            g = gefangen["FigS1_model_interface"]
+            ok("embeddings, for EO3 and EO5" in g["texte"] and "reduced space, for PE2 only" in g["texte"] and not g["befunde"],
+               "L7 FigS1: Einbettungen fuer EO3 und EO5, reduzierter Raum fuer PE2")
+            zeilen = [t for t in g["obj"] if t.get_text() in ("Eighteen indicators", "Five dimension scores", "Four memberships and the margin")]
+            klein_pfeile = [p for p in g["pfeile"] if p.height < 12 * g["fig_hoehe_px"] / 317.5 and p.width < 10]
+            ok(len(zeilen) == 3 and len(klein_pfeile) >= 2 and not any(schneiden(p, g["kaesten"][id(t)], rand=0.0) for p in klein_pfeile for t in zeilen),
+               f"L7 FigS1: die kleinen Pfeile im untersten Kasten liegen auf keiner der drei Zeilen ({len(klein_pfeile)} Pfeile)")
+            alt_e, alt_r = list(config.INDICATOR_AUS_EINBETTUNGEN), list(config.INDICATOR_AUS_REDUZIERTEM_RAUM)
+            try:
+                config.INDICATOR_AUS_EINBETTUNGEN[:] = ["EO3"]
+                with contextlib.redirect_stdout(io.StringIO()):
+                    pr.figS1_model_interface()
+                ok("embeddings, for EO3 only" in gefangen["FigS1_model_interface"]["texte"], "L7 FigS1: mit einem Platz heisst es for EO3 only")
+            finally:
+                config.INDICATOR_AUS_EINBETTUNGEN[:] = alt_e; config.INDICATOR_AUS_REDUZIERTEM_RAUM[:] = alt_r
+            alle_befunde.update({("gross", n_): v["befunde"] for n_, v in gefangen.items()})
+
+            # ---- L9: zwei duenne Baender nebeneinander am Ziel
+            paare = [(0, 0)] * 10 + [(1, 0)] * 3 + [(2, 0)] * 3 + [(3, 0)] * 3 + [(1, 1)] * 5 + [(2, 2)] * 9 + [(3, 3)] * 12
+            kl = {0: range(0, 43), 1: range(43, 72), 2: range(72, 99), 3: range(99, 146)}          # Topics je Konfiguration im Fenster g3
+            kr = {0: range(0, 66), 1: range(66, 142), 2: range(142, 190), 3: range(190, 271)}
+            zl, zr = {k: iter(v) for k, v in kl.items()}, {k: iter(v) for k, v in kr.items()}
+            m = pd.DataFrame([{"phase1_topic": next(zl[i]), "phase2_topic": next(zr[j]), "cosine": 0.95, "jaccard": 0.3} for i, j in paare])
+            with contextlib.redirect_stdout(io.StringIO()):
+                pr.figP1_migration_sankey({"p1": data[1], "p2": data[2], "matches": m})
+            g = gefangen["FigP1_migration_sankey"]
+            ok(g["texte"].count("3") == 6 and not g["befunde"], "L9 FigP1: drei duenne Baender mit je drei Paaren, Zahlen ohne Ueberdeckung")
+            alle_befunde[("gross", "FigP1_migration_sankey")] = g["befunde"]
+            wenige = [(0, 0), (0, 0), (0, 1), (1, 3), (2, 2), (3, 3), (3, 0)]                      # sieben Paare: jedes Band ist hoch genug fuer seine Zahl
+            zl, zr = {k: iter(v) for k, v in kl.items()}, {k: iter(v) for k, v in kr.items()}
+            m7 = pd.DataFrame([{"phase1_topic": next(zl[i]), "phase2_topic": next(zr[j]), "cosine": 0.95, "jaccard": 0.3} for i, j in wenige])
+            with contextlib.redirect_stdout(io.StringIO()):
+                pr.figP1_migration_sankey({"p1": data[1], "p2": data[2], "matches": m7})
+            g = gefangen["FigP1_migration_sankey"]
+            ok(g["texte"].count("1") == 10 and g["texte"].count("2") == 2 and not g["befunde"],
+               "L9 FigP1 mit wenigen Paaren: auch das Band eines einzelnen Paars traegt seine Zahl (fuenf Baender mit 1, eines mit 2, je links und rechts)")
+            alle_befunde[("gross", "FigP1_wenige")] = g["befunde"]
+            # leere Knoten: zwei Konfigurationen ohne Paar nebeneinander (links Emergent und Trend, rechts Trend und Complement)
+            for leer, name_ in (([(0, 0)] * 9 + [(3, 0)] * 4 + [(0, 1)] * 5, "mitte"), ([(0, 0)] * 12 + [(1, 0)] * 6, "unten"), ([(3, 3)] * 12 + [(2, 3)] * 6, "oben")):
+                zl, zr = {k: iter(v) for k, v in kl.items()}, {k: iter(v) for k, v in kr.items()}
+                ml = pd.DataFrame([{"phase1_topic": next(zl[i]), "phase2_topic": next(zr[j]), "cosine": 0.95, "jaccard": 0.3} for i, j in leer])
+                with contextlib.redirect_stdout(io.StringIO()):
+                    pr.figP1_migration_sankey({"p1": data[1], "p2": data[2], "matches": ml})
+                g = gefangen["FigP1_migration_sankey"]
+                ok(sum(1 for t in g["texte"] if t.endswith("$n$ = 0")) >= 4 and not g["befunde"],
+                   f"L9 FigP1 mit leeren Knoten ({name_}): die Namen benachbarter Knoten ohne Paar ruecken auseinander, kein Befund im Layout")
+                alle_befunde[("gross", f"FigP1_leer_{name_}")] = g["befunde"]
+
+            # ---- L12: Ringwerte
+            def radar(werte, ringe, winkel, bezug=None, rmax=5.0):
+                f_, a_ = rp.figure("single", height_mm=80, polar=True)
+                a_.set_theta_offset(np.pi / 2); a_.set_theta_direction(-1)
+                achsen_ = np.linspace(0, 2 * np.pi, 5, endpoint=False)
+                a_.set_xticks(achsen_); a_.set_xticklabels([]); a_.set_ylim(0, rmax)
+                for v in werte:
+                    a_.plot(list(achsen_) + [achsen_[0]], list(v) + [v[0]], marker="o", markersize=3, zorder=3)
+                if bezug is not None:                             # Bezugsring mit vielen Punkten: zaehlt nicht als Daten
+                    a_.plot(np.linspace(0, 2 * np.pi, 240), np.full(240, bezug), zorder=1)
+                rp.radial_ticks(a_, ringe, angle_deg=winkel)
+                f_.subplots_adjust(left=0.15, right=0.85, top=0.9, bottom=0.1)
+                return f_, a_
+
+            def ringtexte(a_):
+                return [t for t in a_.texts if getattr(t, "_ringwert", False)]
+
+            def zaehle(f_, a_, winkel=None, rand_pt=1.5):
+                """(gekreuzt, beruehrt) der Ringwerte, unabhaengig nachgerechnet: dichte Abtastung jeder Datenlinie und der Kreise um ihre
+                Ecken gegen die Kaesten der Ringwerte; None, wenn sich zwei Ringwerte ueberdecken."""
+                if winkel is not None:
+                    for t in ringtexte(a_):
+                        t.set_position((float(np.deg2rad(winkel)), t.get_position()[1]))
+                f_.canvas.draw()
+                r_ = f_.canvas.get_renderer()
+                px_ = f_.dpi / 72.0
+                kaesten_ = [t.get_window_extent(r_) for t in ringtexte(a_)]
+                for i_ in range(len(kaesten_)):
+                    for j_ in range(i_ + 1, len(kaesten_)):
+                        x_, y_ = kaesten_[i_], kaesten_[j_]
+                        if min(x_.x1, y_.x1) - max(x_.x0, y_.x0) > 0.6 * px_ and min(x_.y1, y_.y1) - max(x_.y0, y_.y0) > 0.6 * px_:
+                            return None
+                punkte_ = []
+                for ln in a_.lines:
+                    xy = ln.get_xydata()
+                    if len(xy) > 50:
+                        continue
+                    pkt = a_.transData.transform(xy)
+                    for p_, q_ in zip(pkt[:-1], pkt[1:]):
+                        punkte_ += [p_ + t_ * (q_ - p_) for t_ in np.linspace(0.0, 1.0, 500)]
+                    rad = 0.5 * ln.get_markersize() * px_
+                    for p_ in pkt:                                # Rand und Inneres der Marker
+                        punkte_ += [p_ + rr_ * rad * np.array([np.cos(w_), np.sin(w_)]) for rr_ in (0.5, 0.999) for w_ in np.linspace(0, 2 * np.pi, 60)]
+                punkte_ = np.array(punkte_)
+                innen = lambda k_, z_: bool(((punkte_[:, 0] >= k_.x0 - z_) & (punkte_[:, 0] <= k_.x1 + z_) & (punkte_[:, 1] >= k_.y0 - z_) & (punkte_[:, 1] <= k_.y1 + z_)).any())  # noqa: E731
+                gekreuzt_ = [innen(k_, 0.0) for k_ in kaesten_]
+                beruehrt_ = [not g_ and innen(k_, rand_pt * px_) for g_, k_ in zip(gekreuzt_, kaesten_)]
+                return sum(gekreuzt_), sum(beruehrt_)
+
+            f1, a1 = radar([[3.0] * 5], [1.0, 2.0, 4.0], 54.0, bezug=2.0)
+            w = rp.ringwerte_freistellen(f1, [a1], bisher=54.0)
+            ok(w == 54.0 and zaehle(f1, a1) == (0, 0), "L12 freie Ringwerte bleiben beim bisherigen Winkel; ein Bezugsring zaehlt nicht als Daten")
+            plt.close(f1)
+            f1, a1 = radar([[v] * 5 for v in np.arange(0.5, 4.9, 0.25)], [1.0, 2.0, 3.0, 4.0], 54.0)
+            w = rp.ringwerte_freistellen(f1, [a1], bisher=54.0)
+            ok(w == 54.0 and zaehle(f1, a1) == (4, 0), "L12 sind an jeder Stelle alle Ringwerte gekreuzt, bleiben sie beim bisherigen Winkel")
+            plt.close(f1)
+            einseitig = [[1.25, 1.25, 4.0, 4.0, 4.0]]                # zwischen den ersten zwei Achsen liegt die Kante bei Radius 1, sonst weit weg
+            f1, a1 = radar(einseitig, [1.0, 2.0], 36.0)
+            vorher = zaehle(f1, a1)
+            w = rp.ringwerte_freistellen(f1, [a1], bisher=36.0)
+            stellen = {round(float(np.rad2deg(t.get_position()[0])) % 360.0, 6) for t in ringtexte(a1)}
+            ferne = lambda k: min(abs(k - 36.0), 360.0 - abs(k - 36.0))  # noqa: E731
+            wertung = {}
+            for k in [36.0] + [float(k) for k in np.arange(0.0, 360.0, 2.0) if min(min(abs(k - 72.0 * j), 360.0 - abs(k - 72.0 * j)) for j in range(5)) >= 14.0]:
+                z_ = zaehle(f1, a1, winkel=k)
+                if z_ is not None:
+                    wertung[k] = z_ + (ferne(k),)
+            erwartet = min(wertung, key=lambda k: wertung[k])
+            ok(vorher is not None and vorher[0] >= 1 and w != 36.0 and stellen == {round(w, 6)} and w == erwartet and wertung[w][:2] == (0, 0),
+               f"L12 gekreuzte Ringwerte ruecken an die naechste Stelle mit den wenigsten Kreuzungen ({w:.0f} statt 36 Grad, nachgerechnet {erwartet:.0f})")
+            plt.close(f1)
+            setze(gross, tmp / "radar")
+            with contextlib.redirect_stdout(io.StringIO()):
+                pr.fig1_configuration_profiles(); pr.fig3_class_profiles(data); pr.figA8_ws_detail_radars(data, 1); pr.figA9_structure_compare(data)
+            radare = {k: v for k, v in gefangen.items() if k.startswith(("Fig1_", "Fig3_", "FigA8a", "FigA9"))}
+            unter = all(z < min(lz, fz if fz is not None else lz) for g_ in radare.values()
+                        for werte, lz, fz in zip(g_["ringwerte"], g_["linien_z"], g_["flaechen_z"]) for _, z, _ in werte if lz is not None)
+            ok(len(radare) == 4 and all(any(werte for werte in g_["ringwerte"]) for g_ in radare.values()) and unter,
+               "L12 in Fig1, Fig3, FigA8 und FigA9 liegen die Ringwerte unter den Linien und Flaechen der Daten")
+            ok(all(len({round(w_, 4) for werte in g_["ringwerte"] for _, _, w_ in werte}) == 1 for g_ in radare.values()),
+               "L12 in jeder Abbildung stehen die Ringwerte aller Panels beim selben Winkel")
+            g1 = gefangen["Fig1_configuration_profiles"]
+            ok(not g1["ring_gekreuzt"] and abs(g1["ringwerte"][0][0][2] - 18.0) > 1.0,
+               f"L12 Fig1: kein Ringwert wird von einer Linie gekreuzt (bei {g1['ringwerte'][0][0][2]:.0f} statt 18 Grad)")
+            alle_befunde.update({("radar", n_): v["befunde"] for n_, v in radare.items()})
+
+            # ---- L14: FigA8
+            g = gefangen["FigA8a_ws_detail_radars_phase3"]
+            ok("QC, 2008 to 2017" in g["texte"] and "Median of all Weak Signal topics" in g["legende"] and not any("phase" in t.lower() for t in g["legende"]),
+               "L14 FigA8: Name des Fensters in der Abbildung, Legende ohne das Wort phase")
+            setze([{"dir": tmp / "g3", "years": (2008, 2017), "nr": 3}, {"dir": tmp / "g4", "years": (2018, 2026), "nr": 4}], tmp / "ohne")
+            daten_ohne = {i: pr.load_phase(i, begriffe=False) for i in pr.FENSTER}
+            with contextlib.redirect_stdout(io.StringIO()):
+                pr.figA8_ws_detail_radars(daten_ohne, 1)
+            g = gefangen["FigA8a_ws_detail_radars_phase3"]
+            ok("Weak Signal median of the phase" in g["legende"] and "Phase 3 (2008 to 2017)" not in g["texte"],
+               "L14 FigA8 ohne Kurznamen des Felds: Legende und Kopf wie im berichteten Lauf")
+
+            # ---- L13: Daten ausserhalb der Achse
+            fig, ax = rp.figure("single", height_mm=60, polar=True)
+            ax.set_ylim(0, 1.0)
+            ax.plot([0, 1, 2, 3], [0.2, 0.5, 1.3, 0.4])
+            b = rp.layout_befunde(fig)
+            ok([x[0] for x in b] == ["daten"] and "Werte von 0.2 bis 1.3" in b[0][1], "L13 eine Radarlinie ueber der Radialachse faellt als Befund der Art daten auf")
+            plt.close(fig)
+            fig, ax = rp.figure("single", height_mm=60)
+            ax.scatter([0.1, 0.5, 2.0], [0.1, 0.5, 0.5]); ax.set_xlim(0, 1); ax.set_ylim(0, 1)
+            ax.axvline(3.0); ax.plot([0, 5], [0, 5])                 # Linien ueber die Grenzen hinaus sind kein Befund
+            fig.subplots_adjust(left=0.2, bottom=0.2)
+            b = rp.daten_befunde(fig)
+            ok(len(b) == 1 and b[0] == ("daten", "1 von 3 Punkten liegen ausserhalb der Achse"), "L13 ein Punkt ausserhalb der Achsengrenzen faellt auf, Linien nicht")
+            plt.close(fig)
+            ok(pr.a9_grenzen([-0.17, 0.9])[:3] == (-0.4, 1.0, [-0.4, 0.0, 0.4, 0.8]) and pr.a9_grenzen([-0.15, 1.07])[:3] == (-0.4, 1.4, [-0.4, 0.0, 0.4, 0.8, 1.2])
+               and pr.a9_grenzen([-0.5, 1.21])[:3] == (-0.8, 1.8, [-0.8, -0.4, 0.0, 0.4, 0.8, 1.2, 1.6]),
+               "L13 a9_grenzen: bisherige Grenzen als Mindestmass, sonst waechst die Achse um ganze Ringe")
+            erfundenes_fenster(tmp / "h3", (43, 29, 27, 47), 3, rng, kipp_max=0.93, rate_max=0.62, dim_plus=0.55)
+            hoch = [{"dir": tmp / "h3", "years": (2008, 2017), "nr": 3, "feld": "QC"}, {"dir": tmp / "g4", "years": (2018, 2026), "nr": 4, "feld": "QC"}]
+            for name, fenster, erwartet in (("gross", gross, {"A9": 1.0, "F5": 0.80, "A11": 45.0}), ("hoch", hoch, {"A9": None, "F5": 1.0, "A11": 70.0})):
+                d_ = setze(fenster, tmp / f"achse_{name}")
+                with contextlib.redirect_stdout(io.StringIO()):
+                    pr.figA9_structure_compare(d_); pr.fig4_perturbation_flip(d_); pr.figA11_perturbation_by_class()
+                a9, f5, a11 = gefangen["FigA9_structure_compare_phases"], gefangen["Fig5_perturbation_flip_vs_margin"], gefangen["FigA11_perturbation_flip_by_margin_class"]
+                q90 = max(float(d_[i]["classified"][c].quantile(0.90)) for i in (1, 2) for c in pr.DIM_NAMES)
+                if name == "gross":
+                    ok(q90 <= 1.0 and a9["ylim"][0] == (-0.4, 1.0) and abs(f5["ylim"][0][1] - 0.80) < 1e-12 and abs(a11["ylim"][0][1] - 45.0) < 1e-12,
+                       "L13 Werte innerhalb der bisherigen Grenzen: FigA9 bis 1.0, Fig5 bis 0.80, FigA11 bis 45")
+                else:
+                    ok(q90 > 1.0 and a9["ylim"][0][1] >= q90 and abs(a9["ylim"][0][1] - (0.4 * np.ceil(q90 / 0.4) + 0.2)) < 1e-9
+                       and abs(f5["ylim"][0][1] - 1.0) < 1e-12 and abs(a11["ylim"][0][1] - 70.0) < 1e-12,
+                       f"L13 Werte ueber den bisherigen Grenzen: FigA9 bis {a9['ylim'][0][1]:g} (90. Perzentil {q90:.2f}), Fig5 bis 1.0, FigA11 bis 70")
+                ok(not a9["befunde"] and not f5["befunde"] and not a11["befunde"], f"L13 FigA9, Fig5 und FigA11 ({name}) ohne Befund, auch nicht bei den Daten")
+            data = setze(gross, tmp / "gross2")
+
+            # ---- L15: Aufruf als Ganzes
+            import subprocess  # noqa: F401  (nur damit klar ist: hier laeuft main im selben Prozess, mit gesetzten Modulvariablen)
+            rp.save = echt
+            for nr_ in (3, 4):                                      # Begriffe und Zuordnungen fuer load_phase
+                n_ = len(pd.read_csv(tmp / f"g{nr_}" / "signal_memberships.csv"))
+                pd.DataFrame({"topic": np.repeat(range(n_), 2), "keyword": [f"wort{i}" for i in range(2 * n_)], "score": 0.5}).to_csv(tmp / f"g{nr_}" / "topic_keywords.csv", index=False)
+
+            def aufruf(fenster, argumente):
+                pr.PHASES = {i: dict(e) for i, e in enumerate(fenster, start=1)}
+                pr.FENSTER = (1, 2); pr.P1_DIR, pr.P2_DIR = fenster[0]["dir"], fenster[1]["dir"]; pr.CROSS_DIR = tmp / "kein_paar"; pr.PERT_DIR = None; pr.LAUF = None
+                rp._MANIFEST.clear(); rp.LAYOUT_BEFUNDE.clear()
+                alt_argv, puffer, code = sys.argv, io.StringIO(), 0
+                sys.argv = ["paper_figures_rp.py"] + argumente
+                try:
+                    with contextlib.redirect_stdout(puffer), contextlib.redirect_stderr(io.StringIO()):
+                        pr.main()
+                except SystemExit as e:
+                    code = int(e.code or 0)
+                finally:
+                    sys.argv = alt_argv
+                    plt.close("all")
+                return code, puffer.getvalue()
+
+            ziel = tmp / "aufruf"
+            ziel.mkdir()
+            (ziel / "Fig5_perturbation_flip_vs_margin.pdf").write_text("alt", encoding="utf-8")
+            (ziel / "Fig5_perturbation_flip_vs_margin_greyscale.png").write_text("alt", encoding="utf-8")
+            (ziel / "Fig2_margin_distribution.pdf").write_text("alt", encoding="utf-8")
+            (ziel / "Fig20_fremd.txt").write_text("bleibt", encoding="utf-8")
+            (tmp / "g4" / "perturbation_topics.csv").rename(tmp / "weg_p.csv")
+            code, aus = aufruf(gross, ["--out", str(ziel), "--only", "Fig2,Fig5,FigA5a,FigA8b", "--lauf", "X-20990101"])
+            (tmp / "weg_p.csv").rename(tmp / "g4" / "perturbation_topics.csv")
+            kopf_, *zeilen_ = list(csv.reader(open(ziel / "manifest.csv", encoding="utf-8")))
+            man = {z[0]: dict(zip(kopf_, z)) for z in zeilen_}
+            ok(code == 1 and "GESCHEITERT Fig5: FileNotFoundError" in aus and "gescheitert: Fig5" in aus and not list(ziel.glob("Fig5_*"))
+               and (ziel / "Fig2_margin_distribution.pdf").stat().st_size > 1000 and (ziel / "Fig20_fremd.txt").is_file(),
+               "L15 fehlende Eingabe: Fig5 scheitert, der Aufruf endet mit 1, die fruehere Fassung von Fig5 ist weg, die uebrigen sind neu gezeichnet")
+            ok(sorted(man) == ["Fig2_margin_distribution", "FigA5a_indicator_correlations_phase3", "FigA8b_ws_detail_radars_phase4"]
+               and man["Fig2_margin_distribution"]["fenster"] == "QC, 2008 to 2017; QC, 2018 to 2026" and man["FigA5a_indicator_correlations_phase3"]["fenster"] == "QC, 2008 to 2017"
+               and man["FigA8b_ws_detail_radars_phase4"]["fenster"] == "QC, 2018 to 2026" and all(z["lauf"] == "X-20990101" for z in man.values()),
+               "L15 Manifest: Fenster je Abbildung (beide, bei FigA5a und FigA8b das eigene) und die Laufkennung")
+            (ziel / "FigP1_configuration_transitions.pdf").write_text("alt", encoding="utf-8")
+            code, aus = aufruf(gross, ["--out", str(ziel), "--only", "FigP1,Fig2"])
+            ok(code == 1 and "GESCHEITERT FigP1: FileNotFoundError (topic_matches_mutual.csv nicht vorhanden in kein_paar)" in aus and "gescheitert: FigP1" in aus
+               and not list(ziel.glob("FigP1_*")) and (ziel / "Fig2_margin_distribution.pdf").stat().st_size > 1000,
+               "L15 fehlende Paardaten: FigP1 scheitert sichtbar, die fruehere Fassung ist weg, Fig2 ist neu gezeichnet")
+            ohne_feld = [{k: v for k, v in e.items() if k != "feld"} for e in gross]
+            code, aus = aufruf(ohne_feld, ["--out", str(tmp / "aufruf_o"), "--only", "Fig2,Fig1", "--layout", "aus"])
+            kopf_o = next(csv.reader(open(tmp / "aufruf_o" / "manifest.csv", encoding="utf-8")))
+            ok(code == 0 and kopf_o == ["file", "width_class", "width_mm", "height_mm", "tiff_dpi", "font", "note"] and pr.fenster_der_abbildung("Fig1_configuration_profiles") == ""
+               and pr.fenster_der_abbildung("FigS1_model_interface") == "",
+               "L15 ohne Kurznamen des Felds: Manifest mit den bisherigen Spalten; die Schemata Fig1 und FigS1 nennen kein Fenster")
+            rp.save = fang
+            rp.LAYOUT = "aus"
+
+            # ---- L16: zwei Faktorzahlen in FigA3, linker Rand von Fig4
+            import json as json_
+            erfundenes_fenster(tmp / "e3", (20, 14, 12, 18), 3, rng, faktoren=3)
+            erfundenes_fenster(tmp / "e4", (30, 22, 20, 28), 4, rng, faktoren=4, rho_klein=0.07)
+            z3 = json_.loads((tmp / "e3" / "efa_summary.json").read_text()); z3["n_parallel"] = 2
+            (tmp / "e3" / "efa_summary.json").write_text(json_.dumps(z3), encoding="utf-8")
+            zwei = [{"dir": tmp / "e3", "years": (2008, 2017), "nr": 3, "feld": "QC"}, {"dir": tmp / "e4", "years": (2018, 2026), "nr": 4, "feld": "QC"}]
+            d_ = setze(zwei, tmp / "zwei")
+            with contextlib.redirect_stdout(io.StringIO()):
+                pr.figA3_scree(); pr.fig5_ws_reference_coherence(d_)
+            g = gefangen["FigA3_scree_parallel_analysis"]
+            ok("QC, 2008 to 2017\nparallel analysis 2, reference solution 3" in g["texte"] and "QC, 2018 to 2026\nparallel analysis 4, reference solution 4" in g["texte"]
+               and "Reference solution" in g["legende"] and "Retained by parallel analysis" in g["legende"] and "Retained factors" not in g["legende"] and not g["befunde"],
+               "L16 FigA3 mit verschiedenen Faktorzahlen in einem Fenster: beide Zahlen in jedem Panel, eigene Eintraege in der Legende")
+            g = gefangen["Fig4_ws_reference_coherence"]
+            ok(g["ticks"][0][:3] == ["0.05", "0.1", "0.2"] and "T0 ($\\rho_t$ = 0.07)" in g["texte"] and not g["befunde"] and g["xlim"][0][0] < 0.05,
+               "L16 Fig4 mit einem Wert von 0,07: die Achse beginnt beim Teilstrich 0,05, der Punkt liegt nicht mehr am Rand")
+            d_ = setze(gross, tmp / "gross3")
+            with contextlib.redirect_stdout(io.StringIO()):
+                pr.figA3_scree() if False else None
+                pr.fig5_ws_reference_coherence(d_)
+            g = gefangen["Fig4_ws_reference_coherence"]
+            ok(g["ticks"][0][0] == "0.2" and abs(g["xlim"][0][0] - 0.2 * 0.83) < 1e-12, "L16 Fig4 ohne Wert unter 0,2: Achse wie bisher")
+            alle_befunde.update({("zwei", n_): v["befunde"] for n_, v in gefangen.items()})
+
+            # ---- L17: Seite der Beschriftung in Fig4
+            erfundenes_fenster(tmp / "s1", (30, 22, 20, 28), 3, rng, faktoren=3)
+            eins = [{"dir": tmp / "s1", "years": (2008, 2017), "nr": 3, "feld": "QC"}]
+            d_ = setze(eins, tmp / "seite")
+            ws_ = d_[1]["classified"]
+            ws_ = list(ws_.index[ws_["signal_type"] == "Weak Signal"])
+            jit = np.random.default_rng(20260904).uniform(-0.17, 0.17, len(ws_))        # dieselbe Streuung wie in der Abbildung (ein Fenster)
+            klein = int(np.argsort(jit)[len(jit) // 2])                                 # der Punkt mit dem kleinsten Wert liegt in der Mitte der Zeile
+
+            def schreibe(werte_):
+                alle_ = pd.read_csv(tmp / "s1" / "signal_memberships.csv")["topic"]
+                tab_ = pd.DataFrame({"topic": alle_, "ratio_vs_global": 30.0})
+                tab_ = tab_.set_index("topic"); tab_.loc[ws_, "ratio_vs_global"] = werte_; tab_.reset_index().to_csv(tmp / "s1" / "reference_overlap_p3.csv", index=False)
+            fern = np.where(np.arange(len(ws_)) == klein, 0.6, np.linspace(20.0, 90.0, len(ws_)))
+            schreibe(fern)
+            with contextlib.redirect_stdout(io.StringIO()):
+                pr.fig5_ws_reference_coherence(d_)
+            an_fern = [a_ for a_ in gefangen["Fig4_ws_reference_coherence"]["anmerkungen"] if a_[0].startswith("T")]
+            nah = np.where(jit < jit[klein], np.linspace(0.9, 2.6, len(ws_)), np.linspace(20.0, 90.0, len(ws_)))   # Punkte unter dem kleinsten: im Bereich der Beschriftung
+            nah[klein] = 0.6
+            schreibe(nah)
+            with contextlib.redirect_stdout(io.StringIO()):
+                pr.fig5_ws_reference_coherence(d_)
+            g = gefangen["Fig4_ws_reference_coherence"]
+            an_nah = [a_ for a_ in g["anmerkungen"] if a_[0].startswith("T")]
+            ok(len(an_fern) == 1 and an_fern[0][1] == (-3.0, -9.0) and len(an_nah) == 1 and an_nah[0][1] == (-3.0, 9.0) and an_nah[0][0] == an_fern[0][0]
+               and int((jit < jit[klein]).sum()) >= 3 and not g["befunde"],
+               "L17 Fig4: Beschriftung des kleinsten Werts unter dem Punkt, solange dort keiner liegt; mit Punkten darunter steht sie darueber")
+            alle_befunde.update({("seite", n_): v["befunde"] for n_, v in gefangen.items()})
+            data = setze(gross, tmp / "gross4")
+
+            # ---- L11
+            mit = {k: len(v) for k, v in alle_befunde.items() if v}
+            ok(not mit and len(alle_befunde) >= 11, f"L11 alle {len(alle_befunde)} gezeichneten Abbildungen ohne Befund im Layout" + (f": {mit}" if mit else ""))
+        finally:
+            rp.save = echt
+            rp.LAYOUT = "aus"
+            plt.close("all")
+
+    fehler = [t for b_, t in ERGEBNIS if not b_]
+    print(f"\n{len(ERGEBNIS)} Pruefungen, {len(fehler)} Fehler")
+    return 1 if fehler else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

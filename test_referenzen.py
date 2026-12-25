@@ -149,16 +149,22 @@ def teil_r5(w):
     import paper_figures_rp as p
     voll = [0.4, 3.0, 5.0, 8.0, 12.0]
     ax, texte, y, _ = bild(p, w, {1: voll, 2: [7.7, 0.0, 9.0, 20.0]})
-    ok("T1 ($\\rho_t$ = 0)" in texte and ax.get_xlim()[1] == 140 and y[0].endswith("$n$ = 5") and y[1].endswith("$n$ = 4")
+    # Seit dem 24.12.2026 traegt in jeder Zeile das Topic mit dem kleinsten Wert unter der Basislinie eine Beschriftung (vorher nur
+    # in der unteren Zeile), der Wert steht mit zwei Nachkommastellen.
+    marken = sorted(t for t in texte if t.startswith("T"))
+    ok(marken == ["T0 ($\\rho_t$ = 0.40)", "T1 ($\\rho_t$ = 0.00)"] and ax.get_xlim()[1] == 140 and y[0].endswith("$n$ = 5") and y[1].endswith("$n$ = 4")
        and [t.get_text() for t in ax.get_xticklabels()] == ["0.2", "0.5", "1", "2", "5", "10", "20", "50", "100"],
-       "R5 Topic mit rho 0: Beschriftung und Achse wie bisher")
+       "R5 Topic mit rho 0: Beschriftung in beiden Zeilen mit dem Wert, Achse wie bisher")
     ax, texte, y, _ = bild(p, w, {1: voll, 2: [7.7, 0.432, 9.0, 20.0]})
     ok("T1 ($\\rho_t$ = 0.43)" in texte, "R5 kleinster Wert 0,432: Die Beschriftung nennt ihn")
     ax, texte, y, _ = bild(p, w, {1: voll, 2: [7.7, 8.9, 9.0, 20.0]})
-    ok(not any(t.startswith("T") for t in texte), "R5 alle Werte ueber der Basislinie: keine Beschriftung")
+    ok([t for t in texte if t.startswith("T")] == ["T0 ($\\rho_t$ = 0.40)"], "R5 untere Zeile mit allen Werten ueber der Basislinie: dort keine Beschriftung")
+    ax, texte, y, _ = bild(p, w, {1: [1.4, 3.0, 5.0], 2: [7.7, 8.9, 9.0, 20.0]})
+    ok(not any(t.startswith("T") for t in texte), "R5 alle Werte beider Zeilen ueber der Basislinie: keine Beschriftung")
     ax, texte, y, text = bild(p, w, {1: voll, 2: [np.nan, 0.5, 9.0, np.nan]})
     punkte = [len(c.get_offsets()) for c in ax.collections if len(c.get_offsets()) > 1]
-    ok("T1 ($\\rho_t$ = 0.5)" in texte and y[1].endswith("$n$ = 2 of 4") and punkte == [5, 2] and "P2 [1]" in text,
+    ok("T1 ($\\rho_t$ = 0.50)" in texte and y[1].endswith("$n$ = 2 of 4") and punkte == [5, 2] and f"{p.phase_label(2)} [1]" in text
+       and f"{p.phase_label(1)} [0]" in text,
        f"R5 fehlende Werte: kein Punkt, Zahl der Topics mit Wert an der Achse, richtige Nummer ({y[1].splitlines()[-1]}, {punkte})")
     ax, texte, y, text = bild(p, w, {1: voll, 2: [np.nan] * 3})
     ok(y[1].endswith("$n$ = 0 of 3") and sum(t.startswith("median") for t in texte) == 1 and "Zeile bleibt leer" in text,
