@@ -39,12 +39,18 @@
       Fig5 fuer zwei Fenster: Der Hinweis auf die Hybridzone und der Block mit den Zahlen des Fensters halten Abstand.
   L20 text_ueberdeckung nennt die groesste Ueberdeckung zweier Texte in Punkt (negativ: der Abstand); ein Befund entsteht erst
       ueber UEBERDECKUNG_PT. Das Manifest fuehrt den Wert als Spalte ueber_pt.
+  L21 FigP2, Farbskala: Die Teilstriche liegen innerhalb der Skala, der Balken ist auf ganzer Laenge gefaerbt, auch wenn die
+      Grenze unter 0,30 liegt (Lauf A3-20261225: beim fruehesten Paar war er nur zwischen -0,10 und +0,10 gefaerbt). Zellen mit
+      weniger als drei Paaren ueber der Grenze zeigt eine Spitze am Balken an.
+  L22 Aufruf (main): Eine neu gezeichnete Abbildung ueberschreibt ihre vier Dateien und legt sie nicht neu an; was sonst unter ihrem
+      Praefix liegt (eine fruehere Abbildung, eine Kopie mit Leerzeichen und Zahl im Namen), ist danach weg.
 
 Aufruf (im Pipelineordner, braucht numpy, pandas, matplotlib, Pillow):  python3 -I -B test_paper_figures_rp_layout.py
 """
 import contextlib
 import csv
 import io
+import os
 import re
 import sys
 import tempfile
@@ -176,6 +182,8 @@ def main() -> int:
                           "ueber_pt": rp.text_ueberdeckung(fig),
                           "pfeile": [p.arrow_patch.get_window_extent(r) for p in pfeile], "achsen": [ax.get_position().bounds for ax in fig.axes],
                           "ticks": [[t.get_text() for t in ax.get_xticklabels()] for ax in fig.axes],
+                          "yticks": [[t.get_text() for t in ax.get_yticklabels()] for ax in fig.axes],
+                          "balken": [(tuple(float(v) for v in ax.get_ylim()), getattr(getattr(ax, "_colorbar", None), "extend", None)) for ax in fig.axes],
                           "bild_unten_px": min((im.get_window_extent(r).y0 for ax in fig.axes for im in ax.images), default=None),
                           "fig_hoehe_px": fig.bbox.height, "dpi": float(fig.dpi),
                           "anmerkungen": [(t.get_text(), tuple(float(v) for v in t.xyann)) for t in fig.findobj(mtext.Annotation) if t.get_text().strip()],
@@ -470,6 +478,45 @@ def main() -> int:
                f"L19 FigP2: die Farbskala nennt beide Fenster mit Jahren, kein Befund, kleinster Abstand vom Rand {g['rand_pt'][0]:.2f} pt{schwelle(4)}")
             alle_befunde[("gross", "FigP2_membership_shift_heatmap")] = g["befunde"]
 
+            # ---- L21: Farbskala von FigP2
+            nn_ = np.array([[4, 0, 1, 2], [1, 1, 0, 2], [0, 0, 2, 1], [1, 0, 2, 1]])
+            mw_ = np.array([[-0.094, np.nan, -0.32, -0.11], [0.05, 0.05, np.nan, -0.07], [np.nan, np.nan, 0.04, -0.02], [0.1003, np.nan, 0.27, -0.04]])
+            ok(pr.skala_figP2(mw_, nn_, 0.1) == ([-0.1, -0.05, 0.0, 0.05, 0.1], ["$-$0.10", "$-$0.05", "0.00", "+0.05", "+0.10"], "both")
+               and pr.skala_figP2(mw_, nn_, 0.378) == ([-0.3, -0.2, -0.1, 0.0, 0.1, 0.2, 0.3], ["$-$0.30", "$-$0.20", "$-$0.10", "0.00", "+0.10", "+0.20", "+0.30"], "neither"),
+               "L21 skala_figP2: Grenze 0,10 mit Schritten von 0,05 und Spitzen an beiden Enden; Grenze 0,378 mit den bisherigen Teilstrichen bis 0,30, ohne Spitzen")
+            ok(pr.skala_figP2(np.array([[0.15, 0.3], [0.1, -0.1]]), np.array([[5, 1], [3, 2]]), 0.15)[::2] == ([-0.15, -0.1, -0.05, 0.0, 0.05, 0.1, 0.15], "max")
+               and pr.skala_figP2(np.array([[0.25, -0.3], [0.1, -0.1]]), np.array([[5, 1], [3, 2]]), 0.25)[::2] == ([-0.2, -0.1, 0.0, 0.1, 0.2], "min")
+               and pr.skala_figP2(np.array([[0.25, -0.3], [0.1, -0.1]]), np.array([[5, 3], [3, 2]]), 0.3)[2] == "neither",
+               "L21 skala_figP2: Schritte von 0,05 unter einer Grenze von 0,2; eine Spitze nur auf der Seite, auf der eine Zelle mit weniger als drei Paaren ueber der Grenze liegt")
+
+            def paar_p2(zellen):
+                """Erfundenes Paar fuer FigP2: je Zelle (Zeile, Spalte) eine Liste von Aenderungen von m_ws, ein Paar je Wert."""
+                z1, z2, zm, t = [], [], [], 0
+                for (i_, j_), werte_ in zellen.items():
+                    for d_ in werte_:
+                        z1.append({"topic": t, "signal_type": pr.CLS[i_], "m_ws": 0.5}); z2.append({"topic": t, "signal_type": pr.CLS[j_], "m_ws": 0.5 + d_})
+                        zm.append({"phase1_topic": t, "phase2_topic": t, "cosine": 0.95, "jaccard": 0.3}); t += 1
+                return {"p1": {"classified": pd.DataFrame(z1).set_index("topic")}, "p2": {"classified": pd.DataFrame(z2).set_index("topic")}, "matches": pd.DataFrame(zm)}
+
+            def zeichne_p2(zellen):
+                with contextlib.redirect_stdout(io.StringIO()):
+                    pr.figP2_membership_shift(paar_p2(zellen))
+                g_ = gefangen["FigP2_membership_shift_heatmap"]
+                balken_ = [(lim_, ext_, marken_) for (lim_, ext_), marken_ in zip(g_["balken"], g_["yticks"]) if ext_ is not None]
+                return g_, balken_
+
+            # eine Zelle mit vier Paaren bei -0,09: Grenze 0,10; drei Zellen mit weniger Paaren liegen darueber (wie das frueheste Paar des Laufs H-20261222)
+            g, balken = zeichne_p2({(0, 0): [-0.09] * 4, (0, 2): [-0.32], (3, 2): [0.27, 0.27], (1, 1): [0.05], (3, 0): [0.12]})
+            ok(len(balken) == 1 and abs(balken[0][0][0] + 0.1) < 1e-9 and abs(balken[0][0][1] - 0.1) < 1e-9 and balken[0][1] == "both"
+               and [m_.replace("\u2212", "-") for m_ in balken[0][2]] == ["$-$0.10", "$-$0.05", "0.00", "+0.05", "+0.10"] and not g["befunde"],
+               f"L21 FigP2 mit einer Grenze von 0,10: Der Balken reicht von -0,10 bis +0,10 ({balken[0][0][0]:+.2f} bis {balken[0][0][1]:+.2f}) und ist ganz gefaerbt, "
+               "Teilstriche in Schritten von 0,05, Spitzen an beiden Enden, kein Befund im Layout")
+            alle_befunde[("gross", "FigP2_grenze_0_10")] = g["befunde"]
+            g, balken = zeichne_p2({(0, 0): [-0.36] * 4, (0, 2): [-0.32], (3, 2): [0.27, 0.27], (1, 1): [0.05] * 3})
+            ok(len(balken) == 1 and abs(balken[0][0][1] - 0.36) < 1e-9 and balken[0][1] == "neither" and len(balken[0][2]) == 7 and balken[0][2][-1] == "+0.30" and not g["befunde"],
+               "L21 FigP2 mit einer Grenze von 0,36: Teilstriche bis 0,30 wie bisher, keine Spitzen")
+            alle_befunde[("gross", "FigP2_grenze_0_36")] = g["befunde"]
+
             # ---- L12: Ringwerte
             def radar(werte, ringe, winkel, bezug=None, rmax=5.0):
                 f_, a_ = rp.figure("single", height_mm=80, polar=True)
@@ -638,8 +685,13 @@ def main() -> int:
             ziel.mkdir()
             (ziel / "Fig5_perturbation_flip_vs_margin.pdf").write_text("alt", encoding="utf-8")
             (ziel / "Fig5_perturbation_flip_vs_margin_greyscale.png").write_text("alt", encoding="utf-8")
-            (ziel / "Fig2_margin_distribution.pdf").write_text("alt", encoding="utf-8")
+            vier_ = ["Fig2_margin_distribution" + e for e in (".pdf", ".png", ".tif", "_greyscale.png")]
+            for n_ in vier_:
+                (ziel / n_).write_text("alt", encoding="utf-8")
+            (ziel / "Fig2_margin_distribution 2.png").write_text("Kopie eines Cloud-Abgleichs", encoding="utf-8")
+            (ziel / "Fig2_fruehere_abbildung.pdf").write_text("alt", encoding="utf-8")
             (ziel / "Fig20_fremd.txt").write_text("bleibt", encoding="utf-8")
+            griffe = {n_: os.open(ziel / n_, os.O_RDONLY) for n_ in vier_}        # halten die alten Dateien fest: Wird eine geloescht, hat sie danach keinen Namen mehr
             (tmp / "g4" / "perturbation_topics.csv").rename(tmp / "weg_p.csv")
             code, aus = aufruf(gross, ["--out", str(ziel), "--only", "Fig2,Fig5,FigA5a,FigA8b", "--lauf", "X-20990101"])
             (tmp / "weg_p.csv").rename(tmp / "g4" / "perturbation_topics.csv")
@@ -648,6 +700,13 @@ def main() -> int:
             ok(code == 1 and "GESCHEITERT Fig5: FileNotFoundError" in aus and "gescheitert: Fig5" in aus and not list(ziel.glob("Fig5_*"))
                and (ziel / "Fig2_margin_distribution.pdf").stat().st_size > 1000 and (ziel / "Fig20_fremd.txt").is_file(),
                "L15 fehlende Eingabe: Fig5 scheitert, der Aufruf endet mit 1, die fruehere Fassung von Fig5 ist weg, die uebrigen sind neu gezeichnet")
+            alt_ = {n_: os.fstat(g_) for n_, g_ in griffe.items()}
+            for g_ in griffe.values():
+                os.close(g_)
+            selbe_ = [n_ for n_ in vier_ if alt_[n_].st_nlink == 1 and alt_[n_].st_ino == (ziel / n_).stat().st_ino and alt_[n_].st_size > 1000]
+            ok(selbe_ == vier_ and sorted(q.name for q in ziel.glob("Fig2_*")) == sorted(vier_),
+               f"L22 Fig2 ueberschreibt seine vier Dateien (dieselbe Datei, nicht geloescht und neu angelegt: {len(selbe_)} von 4); die Kopie mit Leerzeichen "
+               "und Zahl im Namen und eine fruehere Abbildung unter demselben Praefix sind weg")
             ok(sorted(man) == ["Fig2_margin_distribution", "FigA5a_indicator_correlations_phase3", "FigA8b_ws_detail_radars_phase4"]
                and man["Fig2_margin_distribution"]["fenster"] == "QC, 2008 to 2017; QC, 2018 to 2026" and man["FigA5a_indicator_correlations_phase3"]["fenster"] == "QC, 2008 to 2017"
                and man["FigA8b_ws_detail_radars_phase4"]["fenster"] == "QC, 2018 to 2026" and all(z["lauf"] == "X-20990101" for z in man.values()),

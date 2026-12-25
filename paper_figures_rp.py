@@ -1573,6 +1573,25 @@ def figP1_migration_sankey(cross: dict) -> None:
     rp.save(fig, "FigP1_migration_sankey", "double", OUT_DIR, note=f"{len(m)} mutual-best pairs")
 
 
+def skala_figP2(mean, n, vmax: float) -> tuple:
+    """Teilstriche, ihre Beschriftung und die Spitzen des Farbbalkens von FigP2: (Liste der Werte, Liste der Texte, extend).
+
+    Die Teilstriche liegen innerhalb der Skala (-vmax bis vmax), in Schritten von 0,1 und unter einer Grenze von 0,2 in Schritten
+    von 0,05. Bis zum 25.12.2026 standen sie fest bis 0,30: Lag die Grenze darunter (fruehestes Paar des Laufs H-20261222: 0,10),
+    weiteten sie die Achse des Balkens, und er blieb ausserhalb der Skala weiss. Zellen mit weniger als drei Paaren tragen die
+    Endfarbe, wenn ihr Wert ueber die Grenze hinausgeht; eine Spitze am Balken zeigt das an (extend: "min", "max" oder "both",
+    sonst "neither")."""
+    schritt = 0.1 if vmax >= 0.2 - 1e-9 else 0.05
+    k = int(np.floor(vmax / schritt + 1e-9))
+    ticks = [round(schritt * q, 2) for q in range(-k, k + 1)]
+    marken = [("0.00" if t == 0 else f"{t:+.2f}").replace("-", "$-$") for t in ticks]
+    wenige = (np.asarray(n) > 0) & (np.asarray(n) < 3) & np.isfinite(np.asarray(mean, dtype=float))
+    werte = np.asarray(mean, dtype=float)[wenige]
+    unten, oben = bool((werte < -vmax - 1e-12).any()), bool((werte > vmax + 1e-12).any())
+    spitzen = "both" if unten and oben else "min" if unten else "max" if oben else "neither"
+    return ticks, marken, spitzen
+
+
 def figP2_membership_shift(cross: dict) -> None:
     m = cross["matches"].copy(); c1, c2 = cross["p1"]["classified"], cross["p2"]["classified"]
     m["p1_class"] = m["phase1_topic"].map(c1["signal_type"]); m["p2_class"] = m["phase2_topic"].map(c2["signal_type"])
@@ -1618,11 +1637,12 @@ def figP2_membership_shift(cross: dict) -> None:
     ax.tick_params(length=0)
     for s in ax.spines.values():
         s.set_visible(False)
-    cb = fig.colorbar(plt.cm.ScalarMappable(norm=norm, cmap=rp.CMAP_DIV), ax=ax, fraction=0.045, pad=0.04)
+    ticks, marken, spitzen = skala_figP2(mean, n, vmax)
+    cb = fig.colorbar(plt.cm.ScalarMappable(norm=norm, cmap=rp.CMAP_DIV), ax=ax, fraction=0.045, pad=0.04, extend=spitzen)
     cb.set_label(f"Mean $\\Delta m_{{\\mathrm{{ws}}}}$ ({phase_kurz(2)} $-$ {phase_kurz(1)})")
     cb.ax.tick_params(labelsize=rp.FS["tick"], width=0.5); cb.outline.set_linewidth(0.5)
-    cb.set_ticks([-0.3, -0.2, -0.1, 0.0, 0.1, 0.2, 0.3])
-    cb.set_ticklabels(["$-$0.30", "$-$0.20", "$-$0.10", "0.00", "+0.10", "+0.20", "+0.30"])  # Vorzeichen wie in den Zellen
+    cb.set_ticks(ticks)
+    cb.set_ticklabels(marken)                                # Vorzeichen wie in den Zellen
     from matplotlib.patches import Patch
     ax.legend(handles=[Patch(facecolor="white", edgecolor="#999999", hatch="///", linewidth=0.5,
                              label="fewer than three matched pairs")],
@@ -1742,27 +1762,34 @@ def main() -> None:
     cross = None
     gescheitert = []
 
-    def entferne_fruehere(name):
-        """Die fruehere Fassung einer Abbildung aus dem Zielordner nehmen: Wird sie nicht neu gezeichnet, bleibt kein altes
-        Bild liegen (Pruefbericht Nr. 32)."""
+    def entferne_fruehere(name, behalten=()):
+        """Fruehere Fassungen einer Abbildung aus dem Zielordner nehmen: Wird sie nicht neu gezeichnet, bleibt kein altes Bild
+        liegen (Pruefbericht Nr. 32). behalten: Namen der Abbildungen, die eben gespeichert wurden; ihre vier Dateien bleiben.
+        Alles andere unter dem Praefix verschwindet, auch Kopien, die ein Abgleich mit einer Cloud daneben gelegt hat (Name
+        mit Leerzeichen und Zahl, etwa "Fig2_margin_distribution 2.png")."""
         if " " not in name and OUT_DIR.is_dir():
+            bleibt = {g + e for g in behalten for e in (".pdf", ".tif", ".png", "_greyscale.png")}
             for alt in OUT_DIR.glob(f"{name}_*"):
-                if alt.is_file():
+                if alt.is_file() and alt.name not in bleibt:
                     alt.unlink()
 
     def versuche(name, fn):
-        """Eine Abbildung, die scheitert (etwa in einer Phase mit sehr wenigen Topics), haelt die uebrigen nicht auf. Vorher
-        verschwindet ihre fruehere Fassung aus dem Zielordner."""
-        entferne_fruehere(name)
+        """Eine Abbildung, die scheitert (etwa in einer Phase mit sehr wenigen Topics), haelt die uebrigen nicht auf. Ihre
+        fruehere Fassung verschwindet erst nach dem Versuch und nur, soweit sie nicht eben neu gespeichert wurde: Bestehende
+        Dateien werden ueberschrieben, nicht geloescht und neu angelegt. (25.12.2026: Nach Loeschen und Neuanlegen legte ein
+        Abgleich mit einer Cloud die alten Fassungen von 255 Dateien als Kopien neben die neuen.)"""
+        vor = len(rp._MANIFEST)
         try:
-            return fn()
+            ergebnis = fn()
         except Exception as e:
             import traceback
             traceback.print_exc()
             plt.close("all")
             gescheitert.append(name)
             print(f"GESCHEITERT {name}: {type(e).__name__}")
-            return None
+            ergebnis = None
+        entferne_fruehere(name, {z["file"] for z in rp._MANIFEST[vor:]})
+        return ergebnis
 
     for name, fn in jobs:
         if want(name):
