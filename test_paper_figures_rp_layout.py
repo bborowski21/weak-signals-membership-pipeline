@@ -29,6 +29,16 @@
       Fig4: liegt ein positiver Wert unter 0,2, waechst die Achse nach links, ein Wert von 0 aendert sie nicht.
   L17 Fig4: Die Beschriftung des kleinsten Werts unter der Basislinie steht an der gewohnten Stelle, solange dort kein Punkt
       liegt; liegen Punkte darunter und keiner darueber, wechselt sie auf die andere Seite.
+  L18 Reserve am Rand: Mit einer Ersatzschrift zaehlt ein Text als Befund, der naeher als RESERVE_ERSATZ_PT am Rand liegt; mit
+      der Zielschrift (Arial) erst einer, der darueber hinausragt. rand_abstand nennt den kleinsten Abstand, das Manifest
+      fuehrt ihn als Spalte rand_pt.
+  L19 FigP2: Die Beschriftung der Farbskala nennt beide Fenster mit ihren Jahren und haelt Abstand vom rechten Rand; Fig5
+      fuer zwei Fenster haelt oben und unten Abstand (Lauf A2-20261225: FigP2 ragte mit Arial ueber den Rand); Fig6 fuer
+      drei Fenster haelt unten Abstand (je nach Fassung von matplotlib lagen die Namen 1,0 bis 2,2 pt vom Rand).
+      Die Schwellen in Punkt gelten nur mit einer Ersatzschrift; mit Arial zaehlt, dass es keinen Befund gibt.
+      Fig5 fuer zwei Fenster: Der Hinweis auf die Hybridzone und der Block mit den Zahlen des Fensters halten Abstand.
+  L20 text_ueberdeckung nennt die groesste Ueberdeckung zweier Texte in Punkt (negativ: der Abstand); ein Befund entsteht erst
+      ueber UEBERDECKUNG_PT. Das Manifest fuehrt den Wert als Spalte ueber_pt.
 
 Aufruf (im Pipelineordner, braucht numpy, pandas, matplotlib, Pillow):  python3 -I -B test_paper_figures_rp_layout.py
 """
@@ -124,6 +134,12 @@ def main() -> int:
 
     rng = np.random.default_rng(11)
     gefangen, echt = {}, rp.save
+    # Die Schwellen fuer den Abstand vom Rand (L19) gelten nur mit einer Ersatzschrift. Mit Arial und einer anderen Fassung von
+    # matplotlib liegen die Werte anders; dort zaehlt allein, dass die Pruefung des Layouts keinen Befund meldet.
+    ersatzschrift = rp.active_font() != rp.ZIELSCHRIFT
+
+    def schwelle(pt):
+        return f" (mindestens {pt})" if ersatzschrift else f" (mit {rp.ZIELSCHRIFT} ohne Schwelle)"
 
     def kasten(fig, t):
         fig.canvas.draw()
@@ -156,6 +172,8 @@ def main() -> int:
         r = fig.canvas.get_renderer()
         gefangen[name] = {"texte": [t.get_text() for t in texte], "kaesten": {id(t): t.get_window_extent(r) for t in texte}, "obj": texte,
                           "befunde": rp.layout_befunde(fig), "hoehe_mm": round(fig.get_size_inches()[1] * 25.4, 1),
+                          "rand_pt": rp.rand_abstand(fig),
+                          "ueber_pt": rp.text_ueberdeckung(fig),
                           "pfeile": [p.arrow_patch.get_window_extent(r) for p in pfeile], "achsen": [ax.get_position().bounds for ax in fig.axes],
                           "ticks": [[t.get_text() for t in ax.get_xticklabels()] for ax in fig.axes],
                           "bild_unten_px": min((im.get_window_extent(r).y0 for ax in fig.axes for im in ax.images), default=None),
@@ -239,15 +257,89 @@ def main() -> int:
             aus, fehler, kopf, zeile = probe("FigX_probe", "melden")
             ok(fehler is None and "LAYOUT FigX_probe: 1 Befunde (0 Rand, 1 Ueberdeckung, 0 Daten)" in aus and "LAYOUT-Text FigX_probe: Texte ueberdecken einander" in aus
                and zeile.get("layout") == 1 and "layout" in kopf, "L2 melden: Befund in der Ausgabe mit Text, Zahl der Befunde im Manifest")
+            ok(kopf[-3:] == ["layout", "rand_pt", "ueber_pt"] and isinstance(zeile.get("rand_pt"), float) and zeile["rand_pt"] > 5.0,
+               f"L2 melden: das Manifest nennt den kleinsten Abstand eines Texts vom Rand ({zeile.get('rand_pt')} pt)")
+            ok(isinstance(zeile.get("ueber_pt"), float) and zeile["ueber_pt"] > rp.UEBERDECKUNG_PT,
+               f"L2 melden: das Manifest nennt die groesste Ueberdeckung zweier Texte ({zeile.get('ueber_pt')} pt, ein Befund)")
             aus, fehler, kopf, zeile = probe("FigA8a_probe", "melden")
             ok("LAYOUT FigA8a_probe: 1 Befunde" in aus and "geheimer Begriff" not in aus and "LAYOUT-Text" not in aus and zeile.get("layout") == 1,
                "L2 melden bei einer Abbildung mit Begriffen: nur die Zahl der Befunde, kein Text")
             aus, fehler, kopf, zeile = probe("FigX_probe", "streng")
             ok(fehler is not None and "1 Befunde im Layout" in fehler and not rp._MANIFEST, "L2 streng: ein Befund bricht die Abbildung ab, sie steht nicht im Manifest")
             aus, fehler, kopf, zeile = probe("FigX_probe", "aus")
-            ok(fehler is None and "LAYOUT" not in aus and "layout" not in zeile and kopf == ["file", "width_class", "width_mm", "height_mm", "tiff_dpi", "font", "note"],
+            ok(fehler is None and "LAYOUT" not in aus and "layout" not in zeile and "rand_pt" not in zeile and "ueber_pt" not in zeile
+               and kopf == ["file", "width_class", "width_mm", "height_mm", "tiff_dpi", "font", "note"],
                "L2 aus: keine Pruefung, das Manifest hat die bisherigen Spalten")
             rp.LAYOUT = "aus"; rp._MANIFEST.clear(); rp.LAYOUT_BEFUNDE.clear()
+
+            # ---- L18: Reserve am Rand mit einer Ersatzschrift
+            fig, ax = rp.figure("single", height_mm=50)
+            ax.axis("off")
+            nah = fig.text(0.5, 0.5, "nah am Rand", ha="right", va="center")
+            px18 = fig.dpi / 72.0
+
+            def ruecke(pt):                                       # rechte Kante des Kastens pt Punkt vor dem rechten Rand der Abbildung
+                nah.set_position((1.0 - pt * px18 / fig.bbox.width, 0.5))
+                return rp.rand_abstand(fig)
+
+            echte_schrift = rp.active_font
+            try:
+                d1 = ruecke(1.0)
+                mit15, ohne = rp.layout_befunde(fig, reserve_pt=1.5), rp.layout_befunde(fig, reserve_pt=0)
+                ok(abs(d1[0] - 1.0) < 0.1 and d1[1] == "nah am Rand", f"L18 rand_abstand nennt den kleinsten Abstand und seinen Text ({d1[0]:.2f} pt)")
+                ok(len(mit15) == 1 and mit15[0][0] == "rand" and "pt vom Rand" in mit15[0][1] and "nah am Rand" in mit15[0][1] and ohne == [],
+                   "L18 ein Text 1 pt vor dem Rand: Befund mit einer Reserve von 1,5 pt, keiner ohne Reserve")
+                rp.active_font = lambda: "Liberation Sans"
+                ersatz, r_ersatz = rp.layout_befunde(fig), rp.rand_reserve()
+                try:
+                    rp.pruefe_layout(fig, "probe18"); frei18 = True       # der Abbruch kennt die Reserve nicht: die Abbildung wird gezeichnet
+                except AssertionError:
+                    frei18 = False
+                try:
+                    rp.pruefe_layout(fig, "probe18", reserve_pt=1.5); bricht18 = False
+                except AssertionError as e:
+                    bricht18 = "probe18: Text liegt" in str(e)
+                rp.active_font = lambda: rp.ZIELSCHRIFT
+                ziel18, r_ziel = rp.layout_befunde(fig), rp.rand_reserve()
+                ok(r_ersatz == rp.RESERVE_ERSATZ_PT == 1.5 and len(ersatz) == 1 and "Liberation Sans statt Arial" in ersatz[0][1],
+                   "L18 mit einer Ersatzschrift gilt die Reserve von 1,5 pt: derselbe Text ist ein Befund")
+                ok(frei18 and bricht18, "L18 pruefe_layout bricht wegen der Reserve nicht ab (nur mit ausdruecklicher Reserve): die Abbildung wird gezeichnet, der Befund steht im Manifest")
+                ok(r_ziel == 0.0 and ziel18 == [], "L18 mit der Zielschrift Arial gilt keine Reserve: derselbe Text ist kein Befund")
+                rp.active_font = lambda: "Liberation Sans"
+                d2 = ruecke(2.5)
+                weit = rp.layout_befunde(fig)
+                d3 = ruecke(-1.0)
+                rp.active_font = lambda: rp.ZIELSCHRIFT
+                aussen = rp.layout_befunde(fig)
+                ok(abs(d2[0] - 2.5) < 0.1 and weit == [] and abs(d3[0] + 1.0) < 0.1 and len(aussen) == 1 and "ragt ueber den Rand" in aussen[0][1],
+                   "L18 ein Text 2,5 pt vor dem Rand ist auch mit Ersatzschrift kein Befund; einer 1 pt ueber dem Rand ist es mit jeder Schrift")
+            finally:
+                rp.active_font = echte_schrift
+            plt.close(fig)
+            leer, _ = rp.figure("single", height_mm=30)
+            leer.axes[0].axis("off")
+            ok(rp.rand_abstand(leer) == (None, ""), "L18 eine Abbildung ohne Text hat keinen Abstand")
+            plt.close(leer)
+
+            # ---- L20: groesste Ueberdeckung zweier Texte
+            fig, ax = rp.figure("single", height_mm=50)
+            ax.axis("off")
+            links = fig.text(0.5, 0.5, "links", ha="right", va="center")       # rechte Kante des Kastens bei 0.5
+            rechts = fig.text(0.5, 0.5, "rechts", ha="left", va="center")      # linke Kante des Kastens bei 0.5
+            px20 = fig.dpi / 72.0
+
+            def schiebe(pt):                                      # die Kaesten ueberdecken sich in der Breite um pt Punkt (negativ: Luecke)
+                rechts.set_position((0.5 - pt * px20 / fig.bbox.width, 0.5))
+                return rp.text_ueberdeckung(fig), [b_ for b_ in rp.layout_befunde(fig, reserve_pt=0) if b_[0] == "ueberdeckung"]
+
+            (u05, b05), (u07, b07), (um2, bm2) = schiebe(0.5), schiebe(0.7), schiebe(-2.0)
+            ok(abs(u05[0] - 0.5) < 0.05 and b05 == [] and abs(u07[0] - 0.7) < 0.05 and len(b07) == 1 and rp.UEBERDECKUNG_PT == 0.6,
+               f"L20 text_ueberdeckung misst die Ueberdeckung zweier Texte ({u05[0]:.2f} und {u07[0]:.2f} pt); ein Befund entsteht erst ueber 0,6 pt")
+            ok(abs(um2[0] + 2.0) < 0.05 and bm2 == [] and {um2[1], um2[2]} == {"links", "rechts"},
+               f"L20 getrennte Texte: negativer Wert ({um2[0]:.2f} pt) mit den zwei Texten, kein Befund")
+            rechts.set_visible(False)
+            ok(rp.text_ueberdeckung(fig) == (None, "", ""), "L20 mit einem Text gibt es keine Ueberdeckung")
+            plt.close(fig)
 
             # ---- Daten: zwei kleine und zwei grosse Fenster
             erfundenes_fenster(tmp / "k1", (8, 4, 3, 4), 1, rng, anteil_gross=0.31)
@@ -366,6 +458,17 @@ def main() -> int:
                 ok(sum(1 for t in g["texte"] if t.endswith("$n$ = 0")) >= 4 and not g["befunde"],
                    f"L9 FigP1 mit leeren Knoten ({name_}): die Namen benachbarter Knoten ohne Paar ruecken auseinander, kein Befund im Layout")
                 alle_befunde[("gross", f"FigP1_leer_{name_}")] = g["befunde"]
+
+            # ---- L19: FigP2 und Fig5 halten Abstand vom Rand
+            zl, zr = {k: iter(v) for k, v in kl.items()}, {k: iter(v) for k, v in kr.items()}
+            mp2 = pd.DataFrame([{"phase1_topic": next(zl[i]), "phase2_topic": next(zr[j]), "cosine": 0.95, "jaccard": 0.3} for i, j in paare])
+            with contextlib.redirect_stdout(io.StringIO()):
+                pr.figP2_membership_shift({"p1": data[1], "p2": data[2], "matches": mp2})
+            g = gefangen["FigP2_membership_shift_heatmap"]
+            skala = [t for t in g["texte"] if t.startswith("Mean ")]
+            ok(len(skala) == 1 and "(2018 to 2026 $-$ 2008 to 2017)" in skala[0] and not g["befunde"] and (g["rand_pt"][0] >= 4.0 or not ersatzschrift),
+               f"L19 FigP2: die Farbskala nennt beide Fenster mit Jahren, kein Befund, kleinster Abstand vom Rand {g['rand_pt'][0]:.2f} pt{schwelle(4)}")
+            alle_befunde[("gross", "FigP2_membership_shift_heatmap")] = g["befunde"]
 
             # ---- L12: Ringwerte
             def radar(werte, ringe, winkel, bezug=None, rmax=5.0):
@@ -499,6 +602,13 @@ def main() -> int:
                        and abs(f5["ylim"][0][1] - 1.0) < 1e-12 and abs(a11["ylim"][0][1] - 70.0) < 1e-12,
                        f"L13 Werte ueber den bisherigen Grenzen: FigA9 bis {a9['ylim'][0][1]:g} (90. Perzentil {q90:.2f}), Fig5 bis 1.0, FigA11 bis 70")
                 ok(not a9["befunde"] and not f5["befunde"] and not a11["befunde"], f"L13 FigA9, Fig5 und FigA11 ({name}) ohne Befund, auch nicht bei den Daten")
+                ok(f5["rand_pt"][0] >= 1.0 or not ersatzschrift, f"L19 Fig5 ({name}): kleinster Abstand eines Texts vom Rand {f5['rand_pt'][0]:.2f} pt{schwelle(1)}")
+                hinweis = [t_ for t_ in f5["obj"] if "hybrid zone" in t_.get_text()]
+                block = [t_ for t_ in f5["obj"] if "with flip probability" in t_.get_text()]
+                naehe = max((rp._ueberdeckung(f5["kaesten"][id(h_)], f5["kaesten"][id(b_)], f5["dpi"] / 72.0) for h_ in hinweis for b_ in block), default=None)
+                ok(len(hinweis) == 2 and len(block) == 2 and naehe is not None and (naehe <= -1.0 if ersatzschrift else naehe <= rp.UEBERDECKUNG_PT),
+                   f"L19 Fig5 ({name}): Hinweis auf die Hybridzone und Block halten Abstand, Ueberdeckung {naehe:.2f} pt"
+                   + (" (hoechstens -1)" if ersatzschrift else f" (mit {rp.ZIELSCHRIFT} hoechstens {rp.UEBERDECKUNG_PT})"))
             data = setze(gross, tmp / "gross2")
 
             # ---- L15: Aufruf als Ganzes
@@ -611,6 +721,19 @@ def main() -> int:
                "L17 Fig4: Beschriftung des kleinsten Werts unter dem Punkt, solange dort keiner liegt; mit Punkten darunter steht sie darueber")
             alle_befunde.update({("seite", n_): v["befunde"] for n_, v in gefangen.items()})
             data = setze(gross, tmp / "gross4")
+
+            # ---- L19: Fig6 fuer drei Fenster haelt unten Abstand (zweizeilige Namen unter den Feldern)
+            erfundenes_fenster(tmp / "e5", (25, 20, 18, 22), 1, rng, faktoren=3)
+            drei = zwei + [{"dir": tmp / "e5", "years": (2001, 2026), "nr": 1, "feld": "PIC"}]
+            setze(drei, tmp / "drei")
+            with contextlib.redirect_stdout(io.StringIO()):
+                pr.fig6_efa_loadings()
+            g = gefangen["Fig6_efa_pattern_loadings"]
+            namen = [t for t in g["texte"] if t.endswith(" factors")]
+            ok(sorted(namen) == ["PIC, 2001 to 2026\nthree factors", "QC, 2008 to 2017\nthree factors", "QC, 2018 to 2026\nfour factors"] and not g["befunde"]
+               and (g["rand_pt"][0] >= 3.0 or not ersatzschrift),
+               f"L19 Fig6 fuer drei Fenster: zweizeilige Namen unter den Feldern, kein Befund, kleinster Abstand vom Rand {g['rand_pt'][0]:.2f} pt{schwelle(3)}")
+            alle_befunde[("drei", "Fig6_efa_pattern_loadings")] = g["befunde"]
 
             # ---- L11
             mit = {k: len(v) for k, v in alle_befunde.items() if v}

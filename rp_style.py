@@ -58,6 +58,19 @@ def active_font() -> str:
     return "DejaVu Sans"
 
 
+# Die Abbildungen entstehen mit Arial. Wo Arial fehlt (Liberation Sans in der Sitzung), sitzen Texte um bis zu etwa einen Punkt
+# anders: Die Laufweiten der zwei Schriften sind gleich, die Umrisse der Zeichen und der Formelsatz nicht. Am 25.12.2026 lag die
+# Beschriftung der Farbskala von FigP2 mit Liberation Sans 0,54 pt innerhalb des Rands und ragte mit Arial darueber hinaus. Mit
+# einer Ersatzschrift zaehlt deshalb schon ein Text als Befund, der naeher als diese Reserve am Rand liegt.
+ZIELSCHRIFT = "Arial"
+RESERVE_ERSATZ_PT = 1.5
+
+
+def rand_reserve() -> float:
+    """Abstand in Punkt, den ein Text vom Rand der Abbildung halten muss: 0 mit der Zielschrift, sonst RESERVE_ERSATZ_PT."""
+    return 0.0 if active_font() == ZIELSCHRIFT else RESERVE_ERSATZ_PT
+
+
 RC = {
     "font.family": "sans-serif",
     "font.sans-serif": _FONT_STACK,
@@ -414,9 +427,12 @@ def save(fig, name: str, width: str, out_dir: Path | str = "figures_rp", tiff_dp
     """
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
-    befunde = None
+    befunde = abstand = ueber = None
     if LAYOUT in ("melden", "streng"):
-        befunde = layout_befunde(fig)
+        mess = _textkaesten(fig)                                 # einmal messen: Befunde, Abstand vom Rand und Ueberdeckung aus denselben Kaesten
+        befunde = layout_befunde(fig, kaesten=mess)
+        abstand = rand_abstand(fig, kaesten=mess)[0]
+        ueber = text_ueberdeckung(fig, kaesten=mess)[0]
         LAYOUT_BEFUNDE[name] = befunde
         if befunde:
             arten = [b[0] for b in befunde]
@@ -448,6 +464,8 @@ def save(fig, name: str, width: str, out_dir: Path | str = "figures_rp", tiff_dp
            "height_mm": round(h_in * 25.4, 1), "tiff_dpi": tiff_dpi, "font": active_font(), "note": note}
     if befunde is not None:
         rec["layout"] = len(befunde)                             # Zahl der Befunde; die Spalte fehlt, wenn nicht geprueft wurde
+        rec["rand_pt"] = "" if abstand is None else round(abstand, 2)   # kleinster Abstand eines Texts vom Rand in Punkt
+        rec["ueber_pt"] = "" if ueber is None else round(ueber, 2)     # groesste Ueberdeckung zweier Texte in Punkt (Befund ueber 0.6)
     _MANIFEST.append(rec)
     print(f"  {name}: {rec['width_mm']} x {rec['height_mm']} mm, {width}")
     return rec
@@ -492,19 +510,13 @@ def daten_befunde(fig) -> list:
     return befunde
 
 
-def layout_befunde(fig, rand_pt: float = 0.3) -> list:
-    """Befunde im Layout als Liste von Paaren (Art, Text): Art "rand", wenn ein Text ueber den Rand der Abbildung ragt,
-    Art "ueberdeckung", wenn zwei Texte einander ueberdecken, Art "daten", wenn Daten ausserhalb ihrer Achse liegen
-    (daten_befunde). Leer, wenn nichts auffaellt.
-
-    Die Abbildungen haben eine feste Endbreite und werden ohne bbox_inches='tight' gespeichert; ein zu knapper Rand
-    schneidet deshalb Beschriftungen ab, ohne dass ein Fehler entsteht."""
+def _textkaesten(fig) -> tuple:
+    """Die sichtbaren Texte der Abbildung mit ihrem Kasten, wie gezeichnet: (Bildpunkte je Punkt, Kasten der Abbildung,
+    Liste von Paaren (Text, Kasten)). Beschriftungen von Teilstrichen ausserhalb der Achse zeichnet matplotlib nicht; sie
+    zaehlen nicht mit."""
     fig.canvas.draw()
     r = fig.canvas.get_renderer()
-    px = fig.dpi / 72.0
-    fb = fig.bbox
-    kaesten, befunde = [], []
-    verborgen = set()                                   # Beschriftungen von Teilstrichen ausserhalb der Achse zeichnet matplotlib nicht
+    verborgen = set()
     for ax in fig.axes:
         for achse in (ax.xaxis, ax.yaxis):
             lo, hi = sorted(achse.get_view_interval())
@@ -512,21 +524,83 @@ def layout_befunde(fig, rand_pt: float = 0.3) -> list:
             for tick in list(achse.get_major_ticks()) + list(achse.get_minor_ticks()):
                 if not (lo - tol <= tick.get_loc() <= hi + tol):
                     verborgen.update((id(tick.label1), id(tick.label2)))
+    kaesten = []
     for t in fig.findobj(_mtext.Text):
         if not t.get_visible() or not t.get_text().strip() or id(t) in verborgen:
             continue
         bb = t.get_window_extent(r)
         if bb.width <= 0 or bb.height <= 0:
             continue
-        if bb.x0 < fb.x0 - rand_pt * px or bb.x1 > fb.x1 + rand_pt * px or bb.y0 < fb.y0 - rand_pt * px or bb.y1 > fb.y1 + rand_pt * px:
-            befunde.append(("rand", f"Text ragt ueber den Rand: {t.get_text()!r}"))
         kaesten.append((t.get_text(), bb))
+    return fig.dpi / 72.0, fig.bbox, kaesten
+
+
+def _abstand_vom_rand(bb, fb, px: float) -> float:
+    """Abstand eines Kastens vom naechsten Rand der Abbildung in Punkt; negativ, wenn er darueber hinausragt."""
+    return min(bb.x0 - fb.x0, fb.x1 - bb.x1, bb.y0 - fb.y0, fb.y1 - bb.y1) / px
+
+
+def rand_abstand(fig, kaesten=None) -> tuple:
+    """Kleinster Abstand eines Texts vom Rand der Abbildung in Punkt (negativ: der Text ragt darueber hinaus) und dieser
+    Text; (None, "") fuer eine Abbildung ohne Text. Die Zahl steht als Spalte rand_pt im Manifest: Sie zeigt, wie viel Raum
+    eine andere Schrift hat, bevor ein Text den Rand erreicht. kaesten: die Messung von _textkaesten, wenn sie schon vorliegt."""
+    px, fb, kaesten = kaesten if kaesten is not None else _textkaesten(fig)
+    if not kaesten:
+        return None, ""
+    return min((_abstand_vom_rand(bb, fb, px), text) for text, bb in kaesten)
+
+
+UEBERDECKUNG_PT = 0.6           # ab dieser Ueberdeckung zweier Textkaesten (in Punkt) meldet layout_befunde einen Befund
+
+
+def _ueberdeckung(a, b, px: float) -> float:
+    """Ueberdeckung zweier Kaesten in Punkt: die kleinere Seite ihres Schnitts. Negativ, wenn sie sich nicht schneiden; der
+    Betrag ist dann ihr Abstand in der Richtung, in der sie am weitesten getrennt sind."""
+    return min(min(a.x1, b.x1) - max(a.x0, b.x0), min(a.y1, b.y1) - max(a.y0, b.y0)) / px
+
+
+def text_ueberdeckung(fig, kaesten=None) -> tuple:
+    """Groesste Ueberdeckung zweier Texte der Abbildung in Punkt und diese zwei Texte; (None, "", "") mit weniger als zwei
+    Texten. Es ist das Mass, das layout_befunde gegen UEBERDECKUNG_PT prueft (darueber ein Befund); negativ, wenn sich keine
+    zwei Texte ueberdecken. Die Zahl steht als Spalte ueber_pt im Manifest: Sie zeigt, wie viel Raum eine andere Schrift oder
+    eine andere Fassung von matplotlib hat, bevor zwei Texte als ueberdeckt gelten. kaesten: wie bei rand_abstand."""
+    px, _, kaesten = kaesten if kaesten is not None else _textkaesten(fig)
+    groesste = (None, "", "")
+    for i in range(len(kaesten)):
+        for j in range(i + 1, len(kaesten)):
+            u = _ueberdeckung(kaesten[i][1], kaesten[j][1], px)
+            if groesste[0] is None or u > groesste[0]:
+                groesste = (u, kaesten[i][0], kaesten[j][0])
+    return groesste
+
+
+def layout_befunde(fig, rand_pt: float = 0.3, reserve_pt: float | None = None, kaesten=None) -> list:
+    """Befunde im Layout als Liste von Paaren (Art, Text): Art "rand", wenn ein Text ueber den Rand der Abbildung ragt
+    oder ihm mit einer Ersatzschrift zu nahe kommt, Art "ueberdeckung", wenn zwei Texte einander ueberdecken, Art "daten",
+    wenn Daten ausserhalb ihrer Achse liegen (daten_befunde). Leer, wenn nichts auffaellt.
+
+    Die Abbildungen haben eine feste Endbreite und werden ohne bbox_inches='tight' gespeichert; ein zu knapper Rand
+    schneidet deshalb Beschriftungen ab, ohne dass ein Fehler entsteht.
+
+    rand_pt: so weit darf der Kasten eines Texts ueber den Rand ragen (Rundung beim Zeichnen). reserve_pt: so weit muss er
+    vom Rand entfernt bleiben; ohne Angabe 0 mit der Zielschrift und RESERVE_ERSATZ_PT mit einer Ersatzschrift
+    (rand_reserve). kaesten: die Messung von _textkaesten, wenn sie schon vorliegt (save misst nur einmal)."""
+    reserve = rand_reserve() if reserve_pt is None else float(reserve_pt)
+    px, fb, kaesten = kaesten if kaesten is not None else _textkaesten(fig)
+    befunde = []
+    for text, bb in kaesten:
+        d = _abstand_vom_rand(bb, fb, px)
+        if d < -rand_pt:
+            befunde.append(("rand", f"Text ragt ueber den Rand: {text!r}"))
+        elif reserve > 0 and d < reserve:
+            befunde.append(("rand", f"Text liegt {d:.2f} pt vom Rand, mit {active_font()} statt {ZIELSCHRIFT} sind mindestens "
+                                    f"{reserve:g} pt verlangt: {text!r}"))
     for i in range(len(kaesten)):
         for j in range(i + 1, len(kaesten)):
             a, b = kaesten[i][1], kaesten[j][1]
             breite = min(a.x1, b.x1) - max(a.x0, b.x0)
             hoehe = min(a.y1, b.y1) - max(a.y0, b.y0)
-            if breite > 0.6 * px and hoehe > 0.6 * px:
+            if breite > UEBERDECKUNG_PT * px and hoehe > UEBERDECKUNG_PT * px:
                 befunde.append(("ueberdeckung", f"Texte ueberdecken einander: {kaesten[i][0]!r} und {kaesten[j][0]!r}"))
     return befunde + daten_befunde(fig)
 
@@ -540,9 +614,11 @@ def ueberdecken(fig, a, b, rand_pt: float = 0.6) -> bool:
     return bool(min(x.x1, y.x1) - max(x.x0, y.x0) > rand_pt * px and min(x.y1, y.y1) - max(x.y0, y.y0) > rand_pt * px)
 
 
-def pruefe_layout(fig, name: str, rand_pt: float = 0.3) -> None:
-    """Bricht ab, wenn ein Text ueber den Rand der Abbildung ragt oder zwei Texte einander ueberdecken."""
-    befunde = layout_befunde(fig, rand_pt)
+def pruefe_layout(fig, name: str, rand_pt: float = 0.3, reserve_pt: float = 0.0) -> None:
+    """Bricht ab, wenn ein Text ueber den Rand der Abbildung ragt oder zwei Texte einander ueberdecken. Die Reserve fuer
+    Ersatzschriften gilt hier nicht (reserve_pt 0): Ein Text nahe am Rand ist ein Befund im Manifest (save), kein Grund,
+    die Abbildung nicht zu zeichnen."""
+    befunde = layout_befunde(fig, rand_pt, reserve_pt)
     assert not befunde, f"{name}: " + "; ".join(text for _, text in befunde)
 
 

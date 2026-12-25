@@ -633,7 +633,9 @@ def fig4_perturbation_flip(data: dict) -> None:
                     fontsize=rp.FS["small"], color=rp.TEXT_MUTED)
             # Ohne ein Topic mit Kipprisiko (etwa in einer sehr kleinen Phase) entfaellt die letzte Zeile.
             kipp = f"\nhighest margin with a flip: $\\Delta$ = {float(x[y > 0].max()):.3f}" if n_flip else ""
-            ax.text(0.985, 0.90, f"{phase_label(ph)}\n$n$ = {n} topics\n"
+            # 25.12.: 0.90 -> 0.885. Mit der kleineren Achse (top und bottom unten) kam der Block dem Hinweis auf die Hybridzone
+            # 0,2 pt naeher (Ueberdeckung der Kaesten 0,26 pt bei einer Schwelle von 0,6); jetzt liegen sie knapp 2 pt auseinander.
+            ax.text(0.985, 0.885, f"{phase_label(ph)}\n$n$ = {n} topics\n"
                                  f"{n_flip} topics with flip probability > 0{kipp}",
                     transform=ax.transAxes, ha="right", va="top", fontsize=rp.FS["annot"],
                     color=rp.TEXT, linespacing=1.35)
@@ -653,8 +655,10 @@ def fig4_perturbation_flip(data: dict) -> None:
     axes[0].set_ylabel("Flip probability of the dominant\nconfiguration (noise = 10 % of SD)")
     # 07.09.: top 0.93 liess die Panel-Kennung um 0,5 pt aus der Figur ragen.
     # 30.09.: right 0.995 -> 0.982, die Beschriftung des letzten Teilstrichs (0.60) ragte sonst ueber den Rand.
+    # 25.12.: top 0.92 -> 0.915 und bottom 0.155 -> 0.165, die Panel-Kennung lag 1,3 pt vom oberen und die Beschriftung der
+    # x-Achse 1,7 pt vom unteren Rand.
     if len(fen) == 2:
-        fig.subplots_adjust(left=0.085, right=0.982, top=0.92, bottom=0.155, wspace=0.07)
+        fig.subplots_adjust(left=0.085, right=0.982, top=0.915, bottom=0.165, wspace=0.07)
     else:
         if len(fen) == 1:
             fig.subplots_adjust(left=0.175, right=0.965, top=0.80, bottom=0.155)
@@ -875,7 +879,9 @@ def fig6_efa_loadings() -> None:
     if frei:                                                  # Raender zuerst: die Abstaende links haengen von der Breite des ersten Blocks ab
         B = rp.WIDTH_MM["double"]
         etikett = 1.25 * max(len(o.replace("_", " ")) for o in order) + 1.0      # Breite der Zeilennamen in mm (7 pt)
-        fig.subplots_adjust(left=(etikett + 22.5) / B, right=0.862, top=0.925, bottom=0.105 if eng else 0.08, wspace=0.07 if eng else 0.06)
+        # 25.12.: bottom 0.105 -> 0.115 fuer drei Fenster: Die zweizeiligen Namen unter den Feldern lagen je nach Fassung von
+        # matplotlib nur 1,0 bis 2,2 pt vom unteren Rand.
+        fig.subplots_adjust(left=(etikett + 22.5) / B, right=0.862, top=0.925, bottom=0.115 if eng else 0.08, wspace=0.07 if eng else 0.06)
         b0 = axes[0].get_position().width * B
         im = _loading_panel(axes[0], mit[0], ks[0], True, order, dim_x=-(etikett + 5.5) / b0)
     else:
@@ -1621,7 +1627,9 @@ def figP2_membership_shift(cross: dict) -> None:
     ax.legend(handles=[Patch(facecolor="white", edgecolor="#999999", hatch="///", linewidth=0.5,
                              label="fewer than three matched pairs")],
               loc="upper center", bbox_to_anchor=(0.5, -0.16), frameon=False)
-    fig.subplots_adjust(left=0.24, right=0.845, top=0.97, bottom=0.28)
+    # 25.12.: right 0.845 -> 0.82. Mit den Jahren im Namen der Fenster lag die Beschriftung der Farbskala 0,5 pt vom rechten Rand
+    # und ragte mit Arial darueber hinaus.
+    fig.subplots_adjust(left=0.24, right=0.82, top=0.97, bottom=0.28)
     rp.save(fig, "FigP2_membership_shift_heatmap", "single", OUT_DIR)
 
 
@@ -1672,7 +1680,8 @@ def figP3_signature_scatter(cross: dict) -> None:
     ax.set_ylabel("Lexical similarity $\\sigma_{\\mathrm{lex}}$ (Jaccard, top-15 keywords)")
     ax.legend(loc="upper left", bbox_to_anchor=(0.01, 0.93))
     rp.grid(ax, "both")
-    fig.subplots_adjust(left=0.10, right=0.98, top=0.97, bottom=0.14)
+    # 25.12.: right 0.98 -> 0.975, die Beschriftung des letzten Teilstrichs lag 1,2 pt vom rechten Rand.
+    fig.subplots_adjust(left=0.10, right=0.975, top=0.97, bottom=0.14)
     rp.save(fig, "FigP3_signature_scatter", "mid", OUT_DIR)
 
 
