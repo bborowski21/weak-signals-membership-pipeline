@@ -11,12 +11,25 @@
   F6  Aufruf als eigener Prozess: werte.json und manifest.csv; ohne Eingaben bricht der Aufruf ab.
   F7  FigC1: Spannen und Anteile aus der Zusammenfassung der Clusterungen in Prozent, Fenster mit Jahren und Topics, Zahl der
       Faelle ausserhalb der Spanne; eine Spanne in falscher Reihenfolge und eine widerspruechliche Angabe werden abgelehnt.
+  F9  FigA8: belastbare Weak Signals aus der Tabelle je Topic, mit dem Ordner der Grenzverschiebung nur die, die in beiden
+      Richtungen wieder entstehen und ihre Konfiguration behalten; gezeichnete Werte wie in den Ergebnisdateien; ein Topic, das
+      im Hauptlauf kein Weak Signal ist, und fehlende Spalten werden abgelehnt.
+  F10 FigG1: verschobene Grenzen je Fenster aus den Tabellen je Feld, Anteile in Prozent, Spannen der Clusterungen, Zaehlung der
+      Werte unter der Spanne; eine fehlende Richtung und eine Spanne in falscher Reihenfolge werden abgelehnt.
+  F11 FigB1: Baender der Zugehoerigkeiten fuer die belastbaren Topics aller Konfigurationen aus monte_carlo_baender.csv, je Fenster
+      nach Konfiguration und Margin geordnet, gezeichnete Werte wie in den Dateien; eine Konfiguration, die dem Hauptlauf
+      widerspricht, und fehlende Spalten werden abgelehnt.
+  F12 FigN1 und FigN2: Strukturmasse und Anteile der Konfigurationen je Fenster gegen zwei Nullmodelle aus den Tabellen im
+      Ergebnisordner des Felds; Lage zur Spanne, Zaehlung der Anteile ausserhalb; fehlendes Nullmodell, falsche Spanne und
+      fehlende Spalten werden abgelehnt.
   F8  FigM: Fenster aus zwei Feldern der Phasentabelle (Ordner, Jahre, Kurzname), Fig2, Fig3 und Fig6 in einem eigenen Ordner mit
       eigenem Manifest, gezeichnete Zahlen wie nachgerechnet; fehlende Eingaben und mehr als drei Fenster werden abgelehnt.
 
 Aufruf (im Pipelineordner, braucht numpy, pandas, matplotlib, Pillow):  python3 -I -B test_paper_figures_felder.py
 """
 import csv
+import contextlib
+import io
 import json
 import statistics
 import subprocess
@@ -236,6 +249,14 @@ def main() -> int:
             roh_m = {("demo", 3): erfundenes_fenster(tmp / "daten" / "lauf_demo" / "prior" / "output_phase3", 50, 3, rng),
                      ("demo", 4): erfundenes_fenster(tmp / "daten" / "lauf_demo" / "prior" / "output_phase4", 70, 4, rng),
                      ("zwei", 1): erfundenes_fenster(tmp / "daten" / "lauf_zwei" / "prior" / "output_phase1", 40, 3, rng, fehlt=("EO5",))}
+
+            def ergaenze(ordner, nr):
+                """Was Fig4 und Fig5 zusaetzlich lesen: Referenzkohaerenz je Topic und Kippwahrscheinlichkeit je Topic."""
+                mem_ = pd.read_csv(ordner / "signal_memberships.csv")
+                pd.DataFrame({"topic": mem_["topic"], "ratio_vs_global": np.exp(rng.normal(2.0, 0.7, size=len(mem_))).clip(1.2, 80)}).to_csv(ordner / f"reference_overlap_p{nr}.csv", index=False)
+                pd.DataFrame({"topic": mem_["topic"], "baseline_margin": mem_["margin"], "flip_prob_s0.1": (0.5 * np.exp(-mem_["margin"] / 0.05)).round(4)}).to_csv(ordner / "perturbation_topics.csv", index=False)
+            for (feld_, nr_) in roh_m:
+                ergaenze(tmp / "daten" / f"lauf_{feld_}" / "prior" / f"output_phase{nr_}", nr_)
             gruppe = pf.lade_gruppe("demo:3, demo:4,zwei:1", tabelle, tmp / "daten")
             ok([(g["feld"], g["nr"], g["kurz"], g["jahre"]) for g in gruppe] == [("demo", 3, "QC", (2008, 2017)), ("demo", 4, "QC", (2018, 2026)), ("zwei", 1, "zwei", (2001, 2026))]
                and gruppe[2]["ordner"] == tmp / "daten" / "lauf_zwei" / "prior" / "output_phase1" and pf.gruppenname(gruppe) == "gruppe_qc3_qc4_zwei1",
@@ -253,10 +274,23 @@ def main() -> int:
             ok(gut and wm["fenster"]["demo-3"]["name"] == "QC, 2008 to 2017" and wm["fenster"]["zwei-1"]["name"] == "zwei, 2001 to 2026",
                "F8 FigM gibt je Fenster Topics, Margin, Konfigurationen, Faktoren und Ladungen zurueck, wie aus den Dateien nachgerechnet")
             m_text = (ziel / "manifest.csv").read_text(encoding="utf-8")
-            ok(all((ziel / f"{n}{e}").is_file() for n in ("Fig2_margin_distribution", "Fig3_class_profiles", "Fig6_efa_pattern_loadings") for e in (".pdf", ".png", ".tif", "_greyscale.png"))
-               and m_text.count("\n") == 4 and m_text.count("Fenster: QC, 2008 to 2017, QC, 2018 to 2026, zwei, 2001 to 2026") == 3 and "FigT1" not in m_text
+            ok(all((ziel / f"{n}{e}").is_file() for n in ("Fig2_margin_distribution", "Fig3_class_profiles", "Fig4_ws_reference_coherence", "Fig5_perturbation_flip_vs_margin",
+                                                           "Fig6_efa_pattern_loadings") for e in (".pdf", ".png", ".tif", "_greyscale.png"))
+               and m_text.count("\n") == 6 and m_text.count("Fenster: QC, 2008 to 2017, QC, 2018 to 2026, zwei, 2001 to 2026") == 5 and "FigT1" not in m_text
                and rp._MANIFEST == vorher_manifest,
-               "F8 FigM: drei Abbildungen im Ordner der Gruppe, eigenes Manifest mit den Fenstern, das Manifest der uebrigen Abbildungen bleibt")
+               "F8 FigM: fuenf Abbildungen des Haupttexts im Ordner der Gruppe, eigenes Manifest mit den Fenstern, das Manifest der uebrigen Abbildungen bleibt")
+            ok(texte["Fig4_ws_reference_coherence"].count("corpus baseline $\\rho_t$ = 1") == 1 and sum(t.startswith("median ") for t in texte["Fig4_ws_reference_coherence"]) == 3
+               and sum("with flip probability > 0" in t for t in texte["Fig5_perturbation_flip_vs_margin"]) == 3 and "zwei, 2001 to 2026" in texte["Fig5_perturbation_flip_vs_margin"],
+               "F8 FigM: Fig4 mit einer Zeile je Fenster, Fig5 mit einem Panel je Fenster und dem Namen als Kopf")
+            (tmp / "daten" / "lauf_demo" / "prior" / "output_phase3" / "reference_overlap_p3.csv").rename(tmp / "daten" / "weg3.csv")
+            try:
+                pf.figM_manuskript_ueber_felder(gruppe, tmp / "abb_y")
+                ok(False, "F8 eine fehlende Eingabe einer einzelnen Abbildung wird gemeldet")
+            except FileNotFoundError as e:
+                ok("reference_overlap_p3.csv fehlt" in str(e) and "QC, 2008 to 2017" in str(e), "F8 eine fehlende Eingabe einer einzelnen Abbildung wird gemeldet")
+            ohne4 = pf.figM_manuskript_ueber_felder(gruppe, tmp / "abb_y", nur=("Fig2", "Fig3"))
+            ok(ohne4["abbildungen"] == ["Fig2", "Fig3"], "F8 ohne die Abbildung, der die Eingabe fehlt, wird gezeichnet")
+            (tmp / "daten" / "weg3.csv").rename(tmp / "daten" / "lauf_demo" / "prior" / "output_phase3" / "reference_overlap_p3.csv")
             ok("n/a" in texte["Fig6_efa_pattern_loadings"] and "zwei, 2001 to 2026\nthree factors" in texte["Fig6_efa_pattern_loadings"]
                and "QC, 2008 to 2017" in texte["Fig2_margin_distribution"], "F8 FigM: Namen der Fenster nach Feld und Jahren, fehlender Indikator mit Vermerk")
             (tmp / "daten" / "lauf_zwei" / "prior" / "output_phase1" / "dimension_scores.csv").rename(tmp / "daten" / "weg.csv")
@@ -268,16 +302,276 @@ def main() -> int:
             (tmp / "daten" / "weg.csv").rename(tmp / "daten" / "lauf_zwei" / "prior" / "output_phase1" / "dimension_scores.csv")
             # ein Fenster ohne Faktoren: Fig6 entfaellt, das steht in der Rueckgabe, eine fruehere Fassung bleibt nicht liegen
             erfundenes_fenster(tmp / "daten" / "lauf_demo" / "prior" / "output_phase1", 18, 3, rng, faktoren=False)
+            ergaenze(tmp / "daten" / "lauf_demo" / "prior" / "output_phase1", 1)
             eins = pf.lade_gruppe("demo:1", tabelle, tmp / "daten")
             (tmp / "abb_o" / "gruppe_qc1").mkdir(parents=True)
             (tmp / "abb_o" / "gruppe_qc1" / "Fig6_efa_pattern_loadings.pdf").write_text("alt", encoding="utf-8")
             wo = pf.figM_manuskript_ueber_felder(eins, tmp / "abb_o")
-            ok(wo["abbildungen"] == ["Fig2", "Fig3"] and wo["entfallen"] == ["Fig6"] and wo["fenster"]["demo-1"]["faktoren"] is None
+            ok(wo["abbildungen"] == ["Fig2", "Fig3", "Fig4", "Fig5"] and wo["entfallen"] == ["Fig6"] and wo["fenster"]["demo-1"]["faktoren"] is None
                and wo["fenster"]["demo-1"]["ladungen"] is None and wo["fenster"]["demo-1"]["topics"] == 18
                and not (tmp / "abb_o" / "gruppe_qc1" / "Fig6_efa_pattern_loadings.pdf").exists()
                and (tmp / "abb_o" / "gruppe_qc1" / "Fig3_class_profiles.pdf").is_file()
-               and wm["abbildungen"] == ["Fig2", "Fig3", "Fig6"] and wm["entfallen"] == [],
+               and wm["abbildungen"] == ["Fig2", "Fig3", "Fig4", "Fig5", "Fig6"] and wm["entfallen"] == [],
                "F8 FigM ohne Faktoren: Fig6 steht unter entfallen statt unter abbildungen, eine fruehere Fassung im Ordner ist weg")
+            # der ganze Satz fuer ein einzelnes Fenster (ein Feld mit nur einem Fenster) und fuer drei Fenster
+            from test_paper_figures_rp_layout import erfundenes_fenster as volles_fenster
+            volles_fenster(tmp / "daten" / "lauf_zwei" / "prior" / "output_phase1", (12, 9, 8, 11), 1, rng, faktoren=3)
+            volles_fenster(tmp / "daten" / "lauf_demo" / "prior" / "output_phase3", (20, 14, 12, 18), 3, rng, faktoren=3)
+            volles_fenster(tmp / "daten" / "lauf_demo" / "prior" / "output_phase4", (30, 22, 20, 28), 4, rng, faktoren=4)
+            rp.LAYOUT, rp.save = "melden", echt
+            rp.LAYOUT_BEFUNDE.clear()
+            try:
+                with contextlib.redirect_stdout(io.StringIO()):
+                    we = pf.figM_manuskript_ueber_felder(pf.lade_gruppe("zwei:1", tabelle, tmp / "daten"), tmp / "abb_e", nur=pf.HAUPTTEXT + pf.ANHANG)
+                    wd = pf.figM_manuskript_ueber_felder(gruppe, tmp / "abb_d", nur=pf.HAUPTTEXT + pf.ANHANG)
+                befunde = {k: len(v) for k, v in rp.LAYOUT_BEFUNDE.items() if v}
+            finally:
+                rp.LAYOUT, rp.save = "aus", fang
+            dateien_e = sorted(p_.name for p_ in (tmp / "abb_e" / "gruppe_zwei1").glob("*.pdf"))
+            ok(we["abbildungen"] == list(pf.HAUPTTEXT + pf.ANHANG) and we["entfallen"] == [] and len(dateien_e) == 14
+               and "FigA5a_indicator_correlations_phase1.pdf" in dateien_e,
+               f"F8 FigM mit einem Fenster und dem ganzen Satz: 14 Abbildungen, nichts entfaellt ({len(dateien_e)})")
+            dateien_d = sorted(p_.name for p_ in (tmp / "abb_d" / "gruppe_qc3_qc4_zwei1").glob("*.pdf"))
+            ok(wd["entfallen"] == ["FigA9"] and len(dateien_d) == 15 and {"FigA5a_indicator_correlations_phase3.pdf", "FigA5b_indicator_correlations_phase4.pdf",
+                                                                          "FigA5c_indicator_correlations_phase1.pdf"} <= set(dateien_d),
+               f"F8 FigM mit drei Fenstern und dem ganzen Satz: 15 Abbildungen, FigA9 entfaellt ({len(dateien_d)})")
+            ok(not befunde, "F8 der ganze Satz fuer ein und fuer drei Fenster ohne Befund im Layout" + (f": {befunde}" if befunde else ""))
+
+            # ---- F9: belastbare Weak Signals
+            import config as _cfg
+            pr_dims = list(_cfg.DIM_NAMES)
+            ws_je = {}
+            for feld_, nr_ in (("demo", 3), ("demo", 4), ("zwei", 1)):
+                mem_ = pd.read_csv(tmp / "daten" / f"lauf_{feld_}" / "prior" / f"output_phase{nr_}" / "signal_memberships.csv").set_index("topic")
+                ws_je[(feld_, nr_)] = [int(t) for t in mem_.index[mem_[["m_ws", "m_ec", "m_trend", "m_latent"]].values.argmax(axis=1) == 0]]
+            kein_ws = [t for t in range(60) if t not in ws_je[("demo", 3)]][0]
+            zeilen_b = [("demo", 3, ws_je[("demo", 3)][0], "Weak Signal", 1), ("demo", 3, ws_je[("demo", 3)][1], "Weak Signal", 0),
+                        ("demo", 4, ws_je[("demo", 4)][0], "Weak Signal", 1), ("demo", 4, ws_je[("demo", 4)][1], "Weak Signal", 1),
+                        ("zwei", 1, ws_je[("zwei", 1)][0], "Weak Signal", 1), ("zwei", 1, 3, "Trend", 1)]
+            pd.DataFrame(zeilen_b, columns=["feld", "phase", "topic", "konfiguration", "belastbar"]).to_csv(tmp / "je_topic.csv", index=False)
+            (tmp / "grenze").mkdir()
+            a3, a4, b4, z1 = ws_je[("demo", 3)][0], ws_je[("demo", 4)][0], ws_je[("demo", 4)][1], ws_je[("zwei", 1)][0]
+            pd.DataFrame([(-1, 3, a3, True, True), (1, 3, a3, True, True), (-1, 4, a4, True, True), (1, 4, a4, True, False),
+                          (-1, 4, b4, True, True), (1, 4, b4, False, False)], columns=["shift_years", "phase", "topic", "recovered", "same_configuration"]
+                         ).to_csv(tmp / "grenze" / "grenzverschiebung_demo_topics.csv", index=False)
+            pd.DataFrame([(-1, 1, z1, True, True), (1, 1, z1, True, True)], columns=["shift_years", "phase", "topic", "recovered", "same_configuration"]
+                         ).to_csv(tmp / "grenze" / "grenzverschiebung_zwei_topics.csv", index=False)
+            ohne = pf.lade_belastbare(tmp / "je_topic.csv")
+            mit = pf.lade_belastbare(tmp / "je_topic.csv", tmp / "grenze")
+            ok(ohne["belastbar_gesamt"] == 5 and ohne["belastbar"] == 4 and sorted(ohne["topics"]) == sorted([("demo", 3, a3), ("demo", 4, a4), ("demo", 4, b4), ("zwei", 1, z1)])
+               and sorted(mit["topics"]) == sorted([("demo", 3, a3), ("zwei", 1, z1)]) and mit["mit_grenze"] and not ohne["mit_grenze"],
+               "F9 lade_belastbare: belastbare Weak Signals, mit der Grenzverschiebung nur die in beiden Richtungen mit gleicher Konfiguration")
+            w8 = pf.figA8_robust_weak_signals(ohne, tabelle, tmp / "daten", tmp / "abb9")
+            gut = [(t["feld"], t["phase"]) for t in w8["topics"]] == [("demo", 3), ("demo", 4), ("demo", 4), ("zwei", 1)] and w8["gezeigt"] == 4
+            for t in w8["topics"]:
+                o_ = tmp / "daten" / f"lauf_{t['feld']}" / "prior" / f"output_phase{t['phase']}"
+                mem_ = pd.read_csv(o_ / "signal_memberships.csv").set_index("topic"); dim_ = pd.read_csv(o_ / "dimension_scores.csv").set_index("topic")
+                andere = float(mem_.loc[t["topic"], ["m_trend", "m_ec", "m_latent"]].max())
+                gut &= abs(t["m_ws"] - float(mem_.loc[t["topic"], "m_ws"])) < 1e-12 and abs(t["margin"] - (float(mem_.loc[t["topic"], "m_ws"]) - andere)) < 1e-12
+                gut &= np.allclose(t["profil"], dim_.loc[t["topic"], pr_dims].values) and np.allclose(t["median"], dim_.loc[ws_je[(t["feld"], t["phase"])], pr_dims].median().values)
+            m4 = [t["m_ws"] for t in w8["topics"] if (t["feld"], t["phase"]) == ("demo", 4)]
+            tx = texte["FigA8_robust_weak_signal_profiles"]
+            ok(gut and m4 == sorted(m4, reverse=True) and w8["weak_signals_je_fenster"] == {f"{f_}-{n_}": len(v) for (f_, n_), v in ws_je.items()},
+               "F9 FigA8 gibt je Topic Zugehoerigkeit, Margin, Profil und den Median der Weak Signals des Fensters zurueck, wie aus den Dateien nachgerechnet")
+            ok("QC, 2008 to 2017" in tx and "zwei, 2001 to 2026" in tx and f"T{a3}" in tx and f"median of {len(ws_je[('demo', 3)])} Weak Signals" in tx
+               and (tmp / "abb9" / "FigA8_robust_weak_signal_profiles.pdf").is_file() and not any("term" in t for t in tx),
+               "F9 FigA8: Fenster als Koepfe, Zeilen mit Nummer des Topics und Median, ohne Begriffe")
+            # mit Begriffen (nur lokal): doppelte Breite, Begriffe neben der Nummer, nicht in den zurueckgegebenen Zahlen
+            for feld_, nr_ in (("demo", 3), ("demo", 4), ("zwei", 1)):
+                o_ = tmp / "daten" / f"lauf_{feld_}" / "prior" / f"output_phase{nr_}"
+                t_ = pd.read_csv(o_ / "signal_memberships.csv")["topic"]
+                pd.DataFrame({"topic": np.repeat(t_.values, 3), "keyword": [f"{w_} erfundener begriff {i_}" for i_ in t_.values for w_ in ("erster", "zweiter", "dritter")],
+                              "score": 0.5}).to_csv(o_ / "topic_keywords.csv", index=False)
+            w8b = pf.figA8_robust_weak_signals(ohne, tabelle, tmp / "daten", tmp / "abb9b", begriffe=True)
+            txb = texte["FigA8_robust_weak_signal_profiles"]
+            man_b = [z for z in rp._MANIFEST if z["file"] == "FigA8_robust_weak_signal_profiles"][-1]
+            ok(f"T{a3}: erster erfundener begriff {a3}" in txb and not any("zweiter erfundener" in t and "dritter" in t for t in txb) and man_b["width_class"] == "double"
+               and "mit Begriffen" in man_b["note"] and "begriff" not in json.dumps(w8b) and [t["topic"] for t in w8b["topics"]] == [t["topic"] for t in w8["topics"]]
+               and (tmp / "abb9b" / "FigA8_robust_weak_signal_profiles.pdf").is_file(),
+               "F9 FigA8 mit Begriffen: Begriffe neben der Nummer, doppelte Breite, Vermerk im Manifest; die zurueckgegebenen Zahlen enthalten keine Begriffe")
+            for feld_, nr_ in (("demo", 3), ("demo", 4), ("zwei", 1)):
+                (tmp / "daten" / f"lauf_{feld_}" / "prior" / f"output_phase{nr_}" / "topic_keywords.csv").unlink()
+            try:
+                pf.figA8_robust_weak_signals(ohne, tabelle, tmp / "daten", tmp / "abb9b", begriffe=True)
+                ok(False, "F9 FigA8 mit Begriffen ohne topic_keywords.csv scheitert")
+            except FileNotFoundError:
+                ok(True, "F9 FigA8 mit Begriffen ohne topic_keywords.csv scheitert")
+            pd.DataFrame([("demo", 3, kein_ws, "Weak Signal", 1)], columns=["feld", "phase", "topic", "konfiguration", "belastbar"]).to_csv(tmp / "falsch.csv", index=False)
+            try:
+                pf.figA8_robust_weak_signals(pf.lade_belastbare(tmp / "falsch.csv"), tabelle, tmp / "daten", tmp / "abb9")
+                ok(False, "F9 ein Topic, das im Hauptlauf kein Weak Signal ist, wird abgelehnt")
+            except AssertionError as e:
+                ok("im Hauptlauf kein Weak Signal" in str(e), "F9 ein Topic, das im Hauptlauf kein Weak Signal ist, wird abgelehnt")
+            # ---- F10: verschobene Grenzen
+            def gv_tabelle(feld_, zeilen_):
+                sp_ = ["shift_years", "phase", "n_topics_main", "n_topics_recovered", "share_topics_recovered", "n_recovered_same_configuration", "share_recovered_same_configuration",
+                       "benchmark_n_runs"] + [f"benchmark_{g_}_{k_}" for g_ in ("share_topics_recovered", "share_recovered_same_configuration") for k_ in ("min", "median", "max")]
+                pd.DataFrame(zeilen_, columns=sp_).to_csv(tmp / "grenze" / f"grenzverschiebung_{feld_}_phasen.csv", index=False)
+            gv_tabelle("demo", [(-1, 3, 50, 20, 0.40, 15, 0.75, 20, 0.45, 0.55, 0.60, 0.70, 0.80, 0.90), (1, 3, 50, 25, 0.50, 20, 0.80, 20, 0.45, 0.55, 0.60, 0.70, 0.80, 0.90),
+                                (-1, 4, 70, 35, 0.50, 28, 0.80, 20, 0.50, 0.58, 0.65, 0.76, 0.80, 0.82), (1, 4, 70, 42, 0.60, 21, 0.50, 20, 0.50, 0.58, 0.65, 0.76, 0.80, 0.82)])
+            gv_tabelle("zwei", [(-1, 1, 40, 30, 0.75, 27, 0.90, 20, 0.67, 0.72, 0.79, 0.78, 0.84, 0.92), (1, 1, 40, 28, 0.70, 21, 0.75, 20, 0.67, 0.72, 0.79, 0.78, 0.84, 0.92)])
+            gv = pf.lade_grenzverschiebung(tmp / "grenze", ["demo", "zwei"], tabelle)
+            ok([(e["feld"], e["nr"], tuple(e["jahre"]), e["topics"]) for e in gv] == [("demo", 3, (2008, 2017), 50), ("demo", 4, (2018, 2026), 70), ("zwei", 1, (2001, 2026), 40)]
+               and gv[0]["wieder"] == {"spanne": [45.0, 55.00000000000001, 60.0], "frueher": 40.0, "spaeter": 50.0, "n_frueher": 20, "n_spaeter": 25}
+               and abs(gv[1]["gleich"]["spaeter"] - 50.0) < 1e-9 and gv[2]["clusterungen"] == 20,
+               "F10 lade_grenzverschiebung: Fenster mit Jahren, Anteile in Prozent, Spannen und Zaehlwerte je Richtung")
+            wg = pf.figG1_boundary_shift(gv, tmp / "abb10")
+            tg = texte["FigG1_boundary_shift"]
+            ok(wg["unter_der_spanne"] == 3 and wg["fenster"]["demo-3"]["in_der_spanne"] == {"wieder": {"frueher": False, "spaeter": True}, "gleich": {"frueher": True, "spaeter": True}}
+               and wg["fenster"]["demo-4"]["in_der_spanne"]["gleich"] == {"frueher": True, "spaeter": False} and wg["fenster"]["zwei-1"]["in_der_spanne"]["gleich"]["spaeter"] is False
+               and wg["clusterungen"] == 20 and "QC, 2008 to 2017\n50 topics" in tg and "zwei, 2001 to 2026\n40 topics" in tg and (tmp / "abb10" / "FigG1_boundary_shift.pdf").is_file(),
+               "F10 FigG1: Werte je Fenster und Richtung, Lage zur Spanne der Clusterungen, drei Werte unter der Spanne, Kurzname aus der Phasentabelle")
+            gv_tabelle("zwei", [(-1, 1, 40, 30, 0.75, 27, 0.90, 20, 0.67, 0.72, 0.79, 0.78, 0.84, 0.92)])
+            try:
+                pf.lade_grenzverschiebung(tmp / "grenze", ["zwei"], tabelle)
+                ok(False, "F10 eine fehlende Richtung wird abgelehnt")
+            except AssertionError as e:
+                ok("je eine Zeile fuer -1 und +1 Jahr" in str(e), "F10 eine fehlende Richtung wird abgelehnt")
+            gv_tabelle("zwei", [(-1, 1, 40, 30, 0.75, 27, 0.90, 20, 0.79, 0.72, 0.67, 0.78, 0.84, 0.92), (1, 1, 40, 28, 0.70, 21, 0.75, 20, 0.79, 0.72, 0.67, 0.78, 0.84, 0.92)])
+            try:
+                pf.lade_grenzverschiebung(tmp / "grenze", ["zwei"], tabelle)
+                ok(False, "F10 eine Spanne in falscher Reihenfolge wird abgelehnt")
+            except AssertionError as e:
+                ok("Spanne in falscher Reihenfolge" in str(e), "F10 eine Spanne in falscher Reihenfolge wird abgelehnt")
+            # ---- F11: Baender der Zugehoerigkeiten
+            spalte_k = {"Weak Signal": "m_ws", "Emergent": "m_ec", "Trend": "m_trend", "Complement": "m_latent"}
+
+            def baender(feld_, nr_, ohne=()):
+                o_ = tmp / "daten" / f"lauf_{feld_}" / "prior" / f"output_phase{nr_}"
+                mem_ = pd.read_csv(o_ / "signal_memberships.csv")
+                b_ = pd.DataFrame({"topic": mem_["topic"]})
+                for c in spalte_k.values():
+                    breite_ = rng.uniform(0.02, 0.12, size=len(mem_))
+                    b_[f"{c}_p5"] = (mem_[c] - breite_).clip(0, 1); b_[f"{c}_median"] = (mem_[c] + rng.normal(0, 0.01, size=len(mem_))).clip(0, 1); b_[f"{c}_p95"] = (mem_[c] + breite_).clip(0, 1)
+                    b_[f"{c}_median"] = b_[[f"{c}_p5", f"{c}_median"]].max(axis=1); b_[f"{c}_median"] = b_[[f"{c}_p95", f"{c}_median"]].min(axis=1)
+                b_["anteil_gleich_dominant"] = rng.uniform(0.8, 1.0, size=len(mem_)).round(3)
+                b_.drop(columns=list(ohne)).to_csv(o_ / "monte_carlo_baender.csv", index=False)
+                return mem_.set_index("topic"), b_.set_index("topic")
+            roh_b = {(f_, n_): baender(f_, n_) for f_, n_ in (("demo", 3), ("demo", 4), ("zwei", 1))}
+
+            def staerkste(feld_, nr_, topic_):
+                m_ = roh_b[(feld_, nr_)][0].loc[topic_]
+                return max(spalte_k, key=lambda k_: float(m_[spalte_k[k_]]))
+            wahl = [("demo", 3, a3), ("demo", 3, kein_ws), ("demo", 4, a4), ("demo", 4, b4), ("zwei", 1, z1), ("zwei", 1, 3)]
+            pd.DataFrame([(f_, n_, t_, staerkste(f_, n_, t_), 1) for f_, n_, t_ in wahl] + [("demo", 3, ws_je[("demo", 3)][1], "Weak Signal", 0)],
+                         columns=["feld", "phase", "topic", "konfiguration", "belastbar"]).to_csv(tmp / "je_topic_alle.csv", index=False)
+            alle_b = pf.lade_belastbare(tmp / "je_topic_alle.csv", konfiguration=None)
+            ok(alle_b["belastbar"] == 6 and alle_b["konfiguration"] is None and alle_b["konfig"][("zwei", 1, 3)] == staerkste("zwei", 1, 3)
+               and pf.lade_belastbare(tmp / "je_topic_alle.csv")["belastbar"] == sum(1 for f_, n_, t_ in wahl if staerkste(f_, n_, t_) == "Weak Signal"),
+               "F11 lade_belastbare ohne Auswahl einer Konfiguration: alle belastbaren Topics mit ihrer Konfiguration; die Voreinstellung bleibt Weak Signal")
+            wb = pf.figB1_membership_bands(alle_b, tabelle, tmp / "daten", tmp / "abb11")
+            gut = wb["gezeigt"] == 6 and [(t["feld"], t["phase"]) for t in wb["topics"]] == [("demo", 3)] * 2 + [("demo", 4)] * 2 + [("zwei", 1)] * 2
+            aussen, kleinster = 0, 100.0
+            for t in wb["topics"]:
+                mem_, b_ = roh_b[(t["feld"], t["phase"])]
+                w_ = sorted(float(mem_.loc[t["topic"], c]) for c in spalte_k.values())
+                gut &= t["konfiguration"] == staerkste(t["feld"], t["phase"], t["topic"]) and abs(t["margin"] - (w_[-1] - w_[-2])) < 1e-12
+                gut &= abs(t["gleich"] - 100.0 * float(b_.loc[t["topic"], "anteil_gleich_dominant"])) < 1e-9
+                for k_, c in spalte_k.items():
+                    gut &= abs(t["lauf"][k_] - float(mem_.loc[t["topic"], c])) < 1e-12 and np.allclose(t["band"][k_], [float(b_.loc[t["topic"], f"{c}_{x_}"]) for x_ in ("p5", "median", "p95")])
+                    aussen += not (float(b_.loc[t["topic"], f"{c}_p5"]) - 1e-9 <= float(mem_.loc[t["topic"], c]) <= float(b_.loc[t["topic"], f"{c}_p95"]) + 1e-9)
+                kleinster = min(kleinster, 100.0 * float(b_.loc[t["topic"], "anteil_gleich_dominant"]))
+            reihen = [[(list(spalte_k).index(t["konfiguration"]), -t["margin"]) for t in wb["topics"] if (t["feld"], t["phase"]) == fp] for fp in (("demo", 3), ("demo", 4), ("zwei", 1))]
+            tb = texte["FigB1_membership_bands"]
+            ok(gut and wb["hauptlauf_ausserhalb_des_bands"] == aussen and abs(wb["kleinster_anteil_gleich"] - kleinster) < 1e-9 and all(r_ == sorted(r_) for r_ in reihen),
+               "F11 FigB1 gibt je Topic Konfiguration, Margin, Hauptlauf, Band und Anteil gleicher Konfiguration zurueck wie in den Dateien, je Fenster nach Konfiguration und Margin")
+            ok("QC, 2008 to 2017" in tb and "zwei, 2001 to 2026" in tb and f"T{kein_ws}" in tb and {"Weak Signal", "Emergent", "Trend", "Complement", "Membership"} <= set(tb)
+               and (tmp / "abb11" / "FigB1_membership_bands.pdf").is_file(), "F11 FigB1: Fenster als Koepfe, je Konfiguration ein Feld, Zeilen mit der Nummer des Topics")
+            falsche = next(k_ for k_ in spalte_k if k_ != staerkste("demo", 3, a3))
+            pd.DataFrame([("demo", 3, a3, falsche, 1)], columns=["feld", "phase", "topic", "konfiguration", "belastbar"]).to_csv(tmp / "falsch_b.csv", index=False)
+            try:
+                pf.figB1_membership_bands(pf.lade_belastbare(tmp / "falsch_b.csv", konfiguration=None), tabelle, tmp / "daten", tmp / "abb11")
+                ok(False, "F11 eine Konfiguration, die dem Hauptlauf widerspricht, wird abgelehnt")
+            except AssertionError as e:
+                ok("in der Tabelle der belastbaren Topics" in str(e), "F11 eine Konfiguration, die dem Hauptlauf widerspricht, wird abgelehnt")
+            baender("zwei", 1, ohne=("m_trend_p95", "anteil_gleich_dominant"))
+            try:
+                pf.figB1_membership_bands(alle_b, tabelle, tmp / "daten", tmp / "abb11")
+                ok(False, "F11 fehlende Spalten in monte_carlo_baender.csv werden abgelehnt")
+            except AssertionError as e:
+                ok("Spalten fehlen: ['m_trend_p95', 'anteil_gleich_dominant']" in str(e), "F11 fehlende Spalten in monte_carlo_baender.csv werden abgelehnt")
+            roh_b[("zwei", 1)] = baender("zwei", 1)
+
+            # ---- F12: Nullmodelle
+            klassen_k = ["m_ws", "m_trend", "m_ec", "m_latent"]
+
+            def null_tabellen(feld_, fenster_, ohne_modell=None, falsche_spanne=False, ohne_spalte=None):
+                """fenster_: Liste (nr, topics, {mass: (beobachtet, {modell: (mittel, lo, hi, p)})}, {klasse: (beobachtet, {modell: (mittel, lo, hi, p, holm, aussen)})})."""
+                o_ = tmp / "daten" / f"lauf_{feld_}" / "prior"
+                zz, za = [], []
+                for nr_, n_, masse_, anteile_ in fenster_:
+                    for modell_ in ("independent", "block"):
+                        if modell_ == ohne_modell:
+                            continue
+                        zeile = {"phase": nr_, "model": modell_, "reps": 1000, "n_topics": n_}
+                        for mass_, p_ in (("share_clear", "p_share_clear"), ("mean_within_dim_r", "p_within_dim_r"), ("r_ws_ec", "p_r_ws_ec")):
+                            beob_, je_ = masse_[mass_]
+                            mi_, lo_, hi_, pw_ = je_[modell_]
+                            if falsche_spanne and mass_ == "r_ws_ec":
+                                lo_, hi_ = hi_, lo_
+                            zeile.update({f"real_{mass_}": beob_, f"null_{mass_}_mean": mi_, f"null_{mass_}_p2.5": lo_, f"null_{mass_}_p97.5": hi_, p_: pw_})
+                        zz.append(zeile)
+                        for kl_ in klassen_k:
+                            beob_, je_ = anteile_[kl_]
+                            mi_, lo_, hi_, pw_, holm_, aussen_ = je_[modell_]
+                            za.append({"phase": nr_, "model": modell_, "klasse": kl_, "real": beob_, "null_mean": mi_, "null_p2_5": lo_, "null_p97_5": hi_, "p_two_sided": pw_,
+                                       "outside_95": aussen_, "reps": 1000, "n_topics": n_, "p_holm": holm_})
+                z_ = pd.DataFrame(zz)
+                if ohne_spalte:
+                    z_ = z_.drop(columns=[ohne_spalte])
+                z_.to_csv(o_ / "nullmodel_summary_both_phases.csv", index=False)
+                pd.DataFrame(za).to_csv(o_ / "klassenanteile_null.csv", index=False)
+
+            def masse_bsp(klar, dim, ws_ec):
+                return {"share_clear": (klar, {"independent": (0.50, 0.43, 0.58, 0.97), "block": (0.51, 0.44, 0.57, 0.98)}),
+                        "mean_within_dim_r": (dim, {"independent": (0.07, 0.05, 0.09, 0.001), "block": (dim, dim, dim, 0.9)}),
+                        "r_ws_ec": (ws_ec, {"independent": (0.14, -0.02, 0.29, 0.001), "block": (0.22, 0.07, 0.36, 0.001)})}
+
+            def anteile_bsp(ws, tr, ec, la, aussen_ws):
+                je = lambda mi, lo, hi, p_, holm, aussen: {"independent": (mi, lo, hi, p_, holm, aussen), "block": (mi + 0.01, lo + 0.01, hi + 0.01, p_, holm, aussen)}  # noqa: E731
+                return {"m_ws": (ws, je(0.34, 0.29, 0.40, 0.03, 0.2, aussen_ws)), "m_trend": (tr, je(0.26, 0.20, 0.31, 0.4, 1.0, False)),
+                        "m_ec": (ec, je(0.16, 0.10, 0.21, 0.5, 1.0, False)), "m_latent": (la, je(0.24, 0.19, 0.29, 0.6, 1.0, False))}
+            demo_f = [(1, 18, masse_bsp(0.40, 0.36, 0.58), anteile_bsp(0.39, 0.22, 0.17, 0.22, False)), (2, 40, masse_bsp(0.45, 0.27, 0.48), anteile_bsp(0.30, 0.25, 0.20, 0.25, False)),
+                      (3, 50, masse_bsp(0.44, 0.33, 0.62), anteile_bsp(0.26, 0.24, 0.20, 0.30, True)), (4, 70, masse_bsp(0.60, 0.27, 0.10), anteile_bsp(0.24, 0.26, 0.20, 0.30, True))]
+            zwei_f = [(1, 40, masse_bsp(0.52, 0.27, 0.23), anteile_bsp(0.35, 0.25, 0.15, 0.25, False))]
+            null_tabellen("demo", demo_f); null_tabellen("zwei", zwei_f)
+            nm = pf.lade_nullmodell(["demo", "zwei"], tabelle, tmp / "daten")
+            ok([(e["feld"], e["nr"], e["kurz"], e["topics"], e["replikate"]) for e in nm] == [("demo", 1, "QC", 18, 1000), ("demo", 2, "QC", 40, 1000), ("demo", 3, "QC", 50, 1000),
+                                                                                           ("demo", 4, "QC", 70, 1000), ("zwei", 1, "zwei", 40, 1000)]
+               and nm[2]["block"]["r_ws_ec"] == {"beobachtet": 0.62, "mittel": 0.22, "spanne": [0.07, 0.36], "p": 0.001}
+               and nm[3]["independent"]["anteile"]["Weak Signal"] == {"beobachtet": 0.24, "mittel": 0.34, "spanne": [0.29, 0.40], "p": 0.03, "p_holm": 0.2, "ausserhalb": True}
+               and nm[4]["block"]["anteile"]["Emergent"]["mittel"] == 0.17 and nm[0]["jahre"] == (1991, 2002),
+               "F12 lade_nullmodell: je Fenster beide Nullmodelle mit Strukturmassen und Anteilen der Konfigurationen, Namen der Konfigurationen statt der Spalten")
+            wn = pf.figN1_null_model(nm, tmp / "abb12")
+            tn = texte["FigN1_null_model_structure"]
+            ok(wn["replikate"] == 1000 and wn["fenster"]["demo-3"]["independent"]["r_ws_ec"]["ueber_der_spanne"] and not wn["fenster"]["demo-4"]["independent"]["r_ws_ec"]["ueber_der_spanne"]
+               and wn["fenster"]["demo-1"]["block"]["share_clear"]["unter_der_spanne"] and wn["fenster"]["demo-4"]["block"]["share_clear"]["ueber_der_spanne"]
+               and not wn["fenster"]["zwei-1"]["independent"]["share_clear"]["unter_der_spanne"] and wn["fenster"]["zwei-1"]["independent"]["mean_within_dim_r"]["ueber_der_spanne"]
+               and "QC, 1991 to 2002\n18 topics" in tn and "zwei, 2001 to 2026\n40 topics" in tn and "Bars: central 95 % of 1,000 replicates, tick: mean" in tn
+               and (tmp / "abb12" / "FigN1_null_model_structure.pdf").is_file(),
+               "F12 FigN1: Werte je Fenster und Nullmodell, Lage zur Spanne, Zeilen mit Jahren und Topics, Zahl der Replikate in der Legende")
+            wn2 = pf.figN2_configuration_shares_null(nm, tmp / "abb12")
+            tn2 = texte["FigN2_configuration_shares_null"]
+            ok(wn2["ausserhalb"] == {"independent": 2, "block": 2} and wn2["fenster"]["demo-3"]["independent"]["Weak Signal"]["ausserhalb"]
+               and np.allclose(wn2["fenster"]["zwei-1"]["block"]["Trend"]["spanne"], [0.21, 0.32]) and {"Weak Signal", "Emergent", "Trend", "Complement"} <= set(tn2)
+               and tn2.count("Share of topics (%)") == 4 and (tmp / "abb12" / "FigN2_configuration_shares_null.pdf").is_file(),
+               "F12 FigN2: Anteile je Fenster, Konfiguration und Nullmodell, Zaehlung der Anteile ausserhalb der mittleren 95 Prozent")
+            for name_, kw_, grund_ in (("ein fehlendes Nullmodell", {"ohne_modell": "block"}, "erwartet je eine Zeile fuer independent und block"),
+                                       ("eine Spanne in falscher Reihenfolge", {"falsche_spanne": True}, "Spanne in falscher Reihenfolge (r_ws_ec)"),
+                                       ("eine fehlende Spalte", {"ohne_spalte": "null_share_clear_p97.5"}, "Spalten fehlen: ['null_share_clear_p97.5']")):
+                null_tabellen("zwei", zwei_f, **kw_)
+                try:
+                    pf.lade_nullmodell(["zwei"], tabelle, tmp / "daten")
+                    ok(False, f"F12 {name_} wird abgelehnt")
+                except AssertionError as e:
+                    ok(grund_ in str(e), f"F12 {name_} wird abgelehnt")
+            null_tabellen("zwei", zwei_f)
+            pd.DataFrame([("demo", 3, a3, 1)], columns=["feld", "phase", "topic", "belastbar"]).to_csv(tmp / "spalte.csv", index=False)
+            try:
+                pf.lade_belastbare(tmp / "spalte.csv")
+                ok(False, "F9 eine Tabelle ohne die Spalte der Konfiguration wird abgelehnt")
+            except AssertionError as e:
+                ok("konfiguration" in str(e), "F9 eine Tabelle ohne die Spalte der Konfiguration wird abgelehnt")
             for falsch, grund in (("demo:1,demo:2,demo:3,demo:4", "ein bis drei Fenster"), ("demo:9", "keine Phase 9"), ("fehlt:1", "erwartet <Feld")):
                 try:
                     pf.lade_gruppe(falsch, tabelle, tmp / "daten")
@@ -339,6 +633,10 @@ def main() -> int:
            and r6.stdout.rstrip().endswith("NICHT GEZEICHNET: FigC1") and (tmp / "abb7" / "FigW2_phase_selection.pdf").is_file()
            and not (tmp / "abb7" / "FigC1_stability_across_clusterings.pdf").exists() and "FigC1" not in (tmp / "abb7" / "manifest.csv").read_text(),
            "F6 eine gescheiterte Abbildung haelt die uebrigen nicht auf, steht in der Meldung und der Aufruf endet mit 1" + ("" if r6.returncode == 1 else " | " + r6.stderr[-300:]))
+        # --only mit einem Namen, den das Skript nicht kennt (etwa Fig3 statt FigM): klare Meldung, Rueckgabe 1, kein Ordner
+        r7 = subprocess.run(aufruf[:-1] + [str(tmp / "abb8"), "--only", "Fig3"], capture_output=True, text=True, cwd=str(HIER))
+        ok(r7.returncode == 1 and "Keine Abbildung gewaehlt" in r7.stdout and "FigM zeichnet die Abbildungen des Manuskripts" in r7.stdout and not (tmp / "abb8").exists()
+           and "Traceback" not in r7.stderr, "F6 --only ohne eine bekannte Abbildung: Meldung statt Abbruch beim Schreiben, Rueckgabe 1")
 
     fehler = [t for b_, t in ERGEBNIS if not b_]
     print(f"\n{len(ERGEBNIS)} Pruefungen, {len(fehler)} Fehler")
