@@ -733,6 +733,8 @@ def teil_k12(tmp):
     r = b.lauf()
     ok(r.returncode == 0 and "k hat nur eine Phase: Die Stufe manuskript" in r.stdout and r.stdout.count("k hat nur eine Phase") == 1
        and r.stdout.rstrip().endswith("FERTIG"), "K12 Feld mit einer Phase: Der Treiber sagt, dass manuskript nichts gerechnet hat")
+    ok("paper_figures_felder.py (--gruppe k:1 --satz alle)" in " ".join(r.stdout.split()) and "gibt es noch nicht" not in r.stdout,
+       "K12 Feld mit einer Phase: Der Hinweis nennt den Aufruf, der die Abbildungen fuer ein einzelnes Fenster zeichnet")
 
 
 def teil_k13(tmp):

@@ -165,6 +165,9 @@ def teil_g2_g3(w, tab):
     rk = lauf(w, tab2, ["--feld", "beispiel", "--kati", "/daten/kati", "--ziel", "output_t1_ziel", "--trocken"])
     ok(rk.returncode == 0 and rk.stdout.count(", feld='BSP')") == 4 and rk.stdout.count("nr=2, feld='BSP')") == 2,
        "G2 mit Kurznamen: der Treiber reicht ihn fuer beide Fenster jedes Paars an die Abbildungen weiter")
+    rl = lauf(w, tab2, ["--feld", "beispiel", "--kati", "/daten/kati", "--ziel", "output_t1_ziel", "--trocken", "--lauf", "T-20991231"])
+    ok(rl.returncode == 0 and rl.stdout.count("m.LAUF = 'T-20991231'") == 2 and "m.LAUF" not in rk.stdout and "m.LAUF" not in r.stdout,
+       "G2 mit Kurznamen und Laufkennung: der Treiber nennt den Abbildungen den Lauf fuer ihr Manifest, sonst nicht (Pruefbericht Nr. 32)")
     ok(r.stdout.count("--phasen 1,2,3") == 4 and "klassenanteile_null.csv --phasen 1,2,3" in r.stdout,
        "G2 Robustheit ueber alle drei Phasen des Feldes")
     ok("--phase1-dir" in r.stdout and "output_phase2 --phase2-dir" in r.stdout and "output_paar_2_3" in r.stdout,

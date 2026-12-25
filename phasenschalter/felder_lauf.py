@@ -1231,7 +1231,8 @@ def stufe_manuskript(ctx):
     F = ctx.F
     if not F.paare and not ctx.nur_pruefen:
         ctx.hinweise.append(f"{F.name} hat nur eine Phase: Die Stufe manuskript rechnet je Paar benachbarter Phasen und hat "
-                            "hier nichts gerechnet. Abbildungen fuer eine einzelne Phase gibt es noch nicht")
+                            f"hier nichts gerechnet. Die Abbildungen fuer ein einzelnes Fenster zeichnet paper_figures_felder.py "
+                            f"(--gruppe {F.name}:{F.phasen[0].nr if F.phasen else 1} --satz alle)")
     namen = ["signal_memberships.csv", "dimension_scores.csv", "topic_keywords.csv", "topic_assignments.csv", "tem_metrics.csv",
              "topic_quality_per_topic.csv", "reference_overlap_p{nr}.csv", "perturbation_topics.csv", "perturbation_summary.csv",
              "efa_summary.json"]
@@ -1241,6 +1242,8 @@ def stufe_manuskript(ctx):
         vorher = (f"m.P1_DIR = R / {a.ausgabe!r}\nm.P2_DIR = R / {b.ausgabe!r}\nm.CROSS_DIR = R / {q.ausgabe!r}\n"
                   f"m.PHASES[1].update(dir=m.P1_DIR, years=({a.jahr_min}, {a.jahr_max}), nr={a.nr}{feld})\n"
                   f"m.PHASES[2].update(dir=m.P2_DIR, years=({b.jahr_min}, {b.jahr_max}), nr={b.nr}{feld})\n")
+        if F.kurz and ctx.lauf:                               # neue Felder: das Manifest der Abbildungen nennt den Lauf (Pruefbericht Nr. 32)
+            vorher += f"m.LAUF = {ctx.lauf!r}\n"
         versuche(ctx, f"[{F.variante}] A.2.{q.von}{q.nach}", f"Abbildungen des Manuskripts, Phase {q.von} und {q.nach}",
                  spec(ctx, "paper_figures_rp", ["--out", ctx.R / abbildungsordner(q), "--perturbation-dir", ctx.R],
                       vorher=vorher, eingaben=aus_ergebnis(ctx, [a, b], namen)
