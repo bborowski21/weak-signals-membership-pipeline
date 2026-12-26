@@ -139,9 +139,7 @@ MEMB = ["m_ws", "m_trend", "m_ec", "m_latent"]
 MEMB_LABEL = dict(SIGNAL_NAMES)                    # Namen der Konfigurationen aus config (Emergent, Complement)
 CLS = rp.CLASS_ORDER
 NOISE = [0.05, 0.10, 0.20]
-NOISE_COLOR = {0.05: "#c6d7ea", 0.10: "#5b8ec4", 0.20: "#07519d"}
 NOISE_MARKER = {0.05: "o", 0.10: "s", 0.20: "^"}
-NOISE_GREY = {0.05: rp.STEP_GREY[0], 0.10: rp.STEP_GREY[1], 0.20: rp.STEP_GREY[2]}
 NOISE_HATCH = {0.05: "", 0.10: "//", 0.20: "x"}
 
 # Radarachsen: identische Beschriftung in Fig1, Fig3 und FigA9 (Richtung im Namen, s. rp_style)
@@ -311,7 +309,7 @@ def figS1_model_interface() -> None:
 
     FILL_IN = "#f2f2f2"
     FILL_STEP = "#ffffff"
-    FILL_PASS = "#e8eef5"
+    FILL_PASS = "#e6e6e6"
     FILL_OUT = "#f2f2f2"
     FILL_DESC = "#fafafa"
     EDGE = "#333333"
@@ -445,7 +443,7 @@ def fig2_margin_distribution(data: dict) -> None:
         assert int(np.histogram(m, bins=bins)[0].sum()) == n, "Fig2: Topics ausserhalb der Achse"
         ax.axvspan(0, 0.05, color="#d9d9d9", alpha=0.6, lw=0, zorder=0)
         ax.axvspan(0.05, 0.10, color="#efefef", alpha=0.9, lw=0, zorder=0)
-        ax.hist(m, bins=bins, color="#3a74b0", edgecolor="white", linewidth=0.3, zorder=2)
+        ax.hist(m, bins=bins, color=rp.feld_farbe(phase_feld(ph), "flaeche"), edgecolor="white", linewidth=0.3, zorder=2)
         ax.axvline(m.median(), color=rp.TEXT, ls="--", lw=0.8, zorder=3)
         import matplotlib.transforms as mtransforms
         blend = mtransforms.blended_transform_factory(ax.transData, ax.transAxes)
@@ -618,7 +616,7 @@ def fig4_perturbation_flip(data: dict) -> None:
         x = pt["baseline_margin"].values
         ax.axvspan(0, 0.05, color="#d9d9d9", alpha=0.6, lw=0, zorder=0)
         ax.axvspan(0.05, 0.10, color="#efefef", alpha=0.9, lw=0, zorder=0)
-        ax.scatter(x, y, s=11, marker="o", facecolor="#3a74b0", edgecolor="white",
+        ax.scatter(x, y, s=11, marker="o", facecolor=rp.feld_farbe(phase_feld(ph)), edgecolor="white",
                    linewidths=0.4, alpha=0.9, zorder=3)
         blend = mtransforms.blended_transform_factory(ax.transData, ax.transAxes)
         n = len(pt); n_flip = int((y > 0).sum())
@@ -828,7 +826,7 @@ def _loading_panel(ax, ph: int, k: int, show_ylabels: bool = True, order=None, d
         cmap.set_bad("#eeeeee")
         werte = np.ma.masked_invalid(werte)
     # Skala bis +-1.0: die Ladungen reichen bis 1.00 / -0.99, bei +-0.8 sah 0.81 aus wie 1.00.
-    im = ax.imshow(werte, aspect="auto", cmap=cmap, vmin=-1.0, vmax=1.0)
+    im = rp.flaeche(ax, werte, cmap, -1.0, 1.0, aspect="auto")
     for i in range(pat.shape[0]):
         for j in range(pat.shape[1]):
             v = pat.values[i, j]
@@ -1012,6 +1010,8 @@ def figA2_extended_tem(data: dict) -> None:
 
 
 def figA3_scree() -> None:
+    from matplotlib.lines import Line2D
+    from matplotlib.patches import Patch
     mit = phasen_mit_ladungen("FigA3")
     if not mit:
         return
@@ -1026,14 +1026,14 @@ def figA3_scree() -> None:
         s = json.loads((PHASES[ph]["dir"] / "efa_summary.json").read_text())
         ev = np.array(s["eigenvalues"], dtype=float); pa = np.array(s["pa_thresholds_mean"], dtype=float)
         n_keep = int(s["n_parallel"]); x = np.arange(1, len(ev) + 1)
-        # Balken markieren nur "behalten/nicht behalten"; neutrales Grau, damit die Blau-Rampe
-        # nicht mit der Klassenfarbe "Emerging concept" verwechselt wird.
+        # Balken markieren nur "behalten/nicht behalten": ein heller Ton des Felds. Die Vergleichslinien (Parallelanalyse, Kaiser)
+        # bleiben grau.
         k_ref = int(s.get("n_reference", n_keep))             # Referenzloesung (Fig6, FigA4): mindestens drei Faktoren
-        ax.bar(x[:n_keep], ev[:n_keep], width=0.6, color="#e2e2e2", zorder=1, label="Retained by parallel analysis" if zwei_zahlen else "Retained factors")
+        ax.bar(x[:n_keep], ev[:n_keep], width=0.6, color=rp.feld_farbe(phase_feld(ph), "hell"), zorder=1, label="Retained by parallel analysis" if zwei_zahlen else "Retained factors")
         if zwei_zahlen:                                       # beide Zahlen zeigen, sobald sie sich in einem Fenster unterscheiden (Pruefbericht Nr. 24)
             ax.bar(x[:k_ref], ev[:k_ref], width=0.6, facecolor="none", edgecolor=rp.TEXT, linewidth=0.7, linestyle=(0, (3, 2)), zorder=2,
                    label="Reference solution")
-        ax.plot(x, ev, "o-", color=rp.TEXT, lw=1.0, markersize=3, label="Observed eigenvalues", zorder=3)
+        ax.plot(x, ev, "o-", color=rp.feld_farbe(phase_feld(ph)), lw=1.1, markersize=3, label="Observed eigenvalues", zorder=3)
         # frueher blaues Quadrat gestrichelt: exakt die Kodierung von "Emerging concept".
         ax.plot(x[:len(pa)], pa, color=rp.REF_LINE, ls="--", marker="x", lw=0.9, markersize=3.2,
                 markeredgewidth=0.8, label="Parallel analysis (mean)", zorder=2)
@@ -1047,7 +1047,11 @@ def figA3_scree() -> None:
         if len(mit) > 2:                                      # schmale Panels: jede zweite Faktornummer
             ax.set_xticks(x[::2])
     axes[0].set_ylabel("Eigenvalue")
-    axes[0].legend(loc="upper right", bbox_to_anchor=(0.98, 0.88 if not zwei_zahlen else 0.80))
+    felder = [phase_feld(ph) for ph in mit]
+    je = {"Observed": lambda f: Line2D([0], [0], color=rp.feld_farbe(f), lw=1.1, marker="o", markersize=3),
+          "Retained": lambda f: Patch(facecolor=rp.feld_farbe(f, "hell"), edgecolor="none")}
+    eintraege = [(rp.je_feld(felder, je[name.split()[0]]) if name.split()[0] in je else griff, name) for griff, name in zip(*axes[0].get_legend_handles_labels())]
+    rp.legende(axes[0], eintraege, loc="upper right", bbox_to_anchor=(0.98, 0.88 if not zwei_zahlen else 0.80), **rp.LEGENDE_WEISS)
     if len(mit) >= 2:
         fig.subplots_adjust(left=0.07, right=0.99, top=0.90, bottom=0.20, wspace=0.08)
     else:
@@ -1080,7 +1084,7 @@ def figA4_factor_correlations() -> None:
         vals = np.array(phi.values, dtype=float)
         mask = np.triu(np.ones_like(vals, dtype=bool))
         shown = np.where(mask, np.nan, vals)
-        im = ax.imshow(np.ma.masked_invalid(shown), cmap=rp.CMAP_DIV, vmin=-lim, vmax=lim)
+        im = rp.flaeche(ax, shown, rp.CMAP_DIV, -lim, lim)
         for i in range(phi.shape[0]):
             for j in range(phi.shape[1]):
                 if mask[i, j]:
@@ -1115,7 +1119,7 @@ def figA5_indicator_correlations(ph: int) -> None:
     mask = np.triu(np.ones_like(corr, dtype=bool), k=1)
     # 128 statt 152 mm hoch: die Matrix bleibt gleich gross, unter den Beschriftungen blieb bisher ein Fuenftel leer.
     fig, ax = rp.figure("double", height_mm=128)
-    im = ax.imshow(np.ma.masked_array(corr.values, mask=mask), cmap=rp.CMAP_DIV, vmin=-1, vmax=1)
+    im = rp.flaeche(ax, np.ma.masked_array(corr.values, mask=mask), rp.CMAP_DIV, -1, 1)
     # Name des Fensters im leeren oberen Dreieck (bisher stand das Fenster nur im Dateinamen).
     ax.text(len(order) - 0.6, -0.15, f"{phase_label(ph)}\n$n$ = {len(ind)} topics", ha="right", va="top",
             fontsize=rp.FS["label"], color=rp.TEXT, linespacing=1.3)
@@ -1159,7 +1163,7 @@ def _a6_bauen(data: dict, verhaeltnis):
         df = data[ph]["classified"].copy()
         df["o"] = df["signal_type"].map({c: i for i, c in enumerate(order)})
         df = df.sort_values(["o", "ws_distance"])
-        im = ax.imshow(df[DIM_NAMES].values.T, aspect="auto", cmap=rp.CMAP_DIV, vmin=-2, vmax=2, interpolation="nearest")
+        im = rp.flaeche(ax, df[DIM_NAMES].values.T, rp.CMAP_DIV, -2, 2, aspect="auto")
         # Panel A nennt Name UND Kurzcode, damit das Kuerzelsystem der uebrigen Abbildungen
         # (Fig6, FigA5, FigA8) mindestens einmal im Abbildungssatz aufgeloest wird.
         ax.set_yticks(range(len(DIM_NAMES)))
@@ -1241,7 +1245,7 @@ def figA7_membership_heatmap(data: dict) -> None:
     for ax, ph, letter in zip(axes, fen, "ABC"):
         df = data[ph]["classified"].sort_values("margin", ascending=False)
         cols = ["m_ws", "m_ec", "m_trend", "m_latent"]
-        im = ax.imshow(df[cols].values.T, aspect="auto", cmap=rp.CMAP_SEQ, vmin=0, vmax=1, interpolation="nearest")
+        im = rp.flaeche(ax, df[cols].values.T, rp.CMAP_SEQ, 0, 1, aspect="auto")
         ax.set_yticks(range(4)); ax.set_yticklabels([rp.CLASS_EN[MEMB_LABEL[c]] for c in cols] if ph == fen[0] else ["", "", "", ""])
         n = len(df); n05 = int((df["margin"] < 0.05).sum()); n10 = int((df["margin"] < 0.10).sum())
         marken = []
@@ -1412,13 +1416,19 @@ def figA10_topic_quality() -> None:
     fig, axes = rp.figure("double", height_mm=58, ncols=2)
     for ax, (col, lab), letter in zip(axes, specs, "AB"):
         dat = [guete[ph][col].dropna().values for ph in fen]
-        ax.boxplot(dat, tick_labels=[phase_label_n(ph, len(guete[ph])) for ph in fen], widths=0.45,
-                   patch_artist=True, showmeans=True,
-                   medianprops=dict(color=rp.TEXT, lw=1.0),
-                   meanprops=dict(marker="D", markerfacecolor=rp.TEXT_MUTED, markeredgecolor=rp.TEXT_MUTED, markersize=3.5),
-                   flierprops=dict(marker="o", markerfacecolor="none", markeredgecolor="#888888", markersize=2.5, markeredgewidth=0.5),
-                   boxprops=dict(facecolor="white", edgecolor=rp.TEXT, lw=0.8), whiskerprops=dict(color=rp.TEXT, lw=0.7),
-                   capprops=dict(color=rp.TEXT, lw=0.7))
+        kasten = ax.boxplot(dat, tick_labels=[phase_label_n(ph, len(guete[ph])) for ph in fen], widths=0.45,
+                            patch_artist=True, showmeans=True,
+                            medianprops=dict(color=rp.TEXT, lw=1.0),
+                            meanprops=dict(marker="D", markersize=3.5),
+                            flierprops=dict(marker="o", markerfacecolor="none", markersize=2.5, markeredgewidth=0.5),
+                            boxprops=dict(lw=0.8), whiskerprops=dict(lw=0.7), capprops=dict(lw=0.7))
+        for i, ph in enumerate(fen):                          # Kasten, Antennen, Mittel und Ausreisser in der Farbe des Felds, Median schwarz
+            farbe = rp.feld_farbe(phase_feld(ph))
+            kasten["boxes"][i].set(facecolor=rp.feld_farbe(phase_feld(ph), "hell"), edgecolor=farbe)
+            for teil in kasten["whiskers"][2 * i:2 * i + 2] + kasten["caps"][2 * i:2 * i + 2]:
+                teil.set_color(farbe)
+            kasten["means"][i].set(markerfacecolor=farbe, markeredgecolor=farbe)
+            kasten["fliers"][i].set_markeredgecolor(farbe)
         ax.set_ylabel(lab)
         if col == "c_npmi":       # nur hier liegt die Null im Wertebereich; in Panel A war sie eine zweite Grundlinie
             ax.axhline(0, color=rp.REF_LINE, ls="--", lw=0.5)
@@ -1428,6 +1438,7 @@ def figA10_topic_quality() -> None:
 
 
 def figA11_perturbation_by_class() -> None:
+    from matplotlib.patches import Patch
     fen = list(FENSTER)
     breite = "double" if len(fen) > 1 else "single"
     fig, axes = rp.figure(breite, height_mm=58 if len(fen) > 1 else 66, ncols=len(fen), sharey=True)
@@ -1449,11 +1460,11 @@ def figA11_perturbation_by_class() -> None:
     for ax, ph, letter in zip(axes, fen, "ABC"):
         summ = tabellen[ph]
         x = np.arange(3); w = 0.26
-        for i, s in enumerate(NOISE):
+        for i, (s, stufe) in enumerate(zip(NOISE, rp.feld_stufen(phase_feld(ph)))):
             row = summ[np.isclose(summ.noise_sd_share, s)].iloc[0]
             vals = [100 * row[f"flip_rate_{c}"] for c in classes]
-            bars = ax.bar(x + (i - 1) * w, vals, width=w - 0.03, color=NOISE_GREY[s], edgecolor=rp.TEXT, linewidth=0.4,
-                          hatch=NOISE_HATCH[s], label=f"Noise = {int(s * 100)} % of SD")
+            bars = ax.bar(x + (i - 1) * w, vals, width=w - 0.03, color=stufe, edgecolor=rp.TEXT, linewidth=0.4,
+                          hatch=NOISE_HATCH[s])
             for b, v in zip(bars, vals):
                 ax.text(b.get_x() + b.get_width() / 2, v + 0.6, "0" if v == 0 else ("<1" if v < 1 else f"{v:.0f}"),
                         ha="center", va="bottom", fontsize=rp.FS["small"], color=rp.TEXT)
@@ -1464,7 +1475,9 @@ def figA11_perturbation_by_class() -> None:
         if len(fen) > 1:
             rp.panel(ax, letter)
     axes[0].set_ylabel("Flip rate of the dominant\nconfiguration (%)")
-    axes[0].legend(loc="upper right", bbox_to_anchor=(0.98, 0.88))
+    felder = [phase_feld(ph) for ph in fen]
+    rp.legende(axes[0], [(rp.je_feld(felder, lambda f, i=i, s=s: Patch(facecolor=rp.feld_stufen(f)[i], edgecolor=rp.TEXT, linewidth=0.4, hatch=NOISE_HATCH[s])),
+                          f"Noise = {int(s * 100)} % of SD") for i, s in enumerate(NOISE)], loc="upper right", bbox_to_anchor=(0.98, 0.88), **rp.LEGENDE_WEISS)
     if len(fen) == 2:
         fig.subplots_adjust(left=0.08, right=0.99, top=0.90, bottom=0.24, wspace=0.08)
     elif len(fen) == 1:

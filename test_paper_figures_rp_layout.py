@@ -44,6 +44,13 @@
       weniger als drei Paaren ueber der Grenze zeigt eine Spitze am Balken an.
   L22 Aufruf (main): Eine neu gezeichnete Abbildung ueberschreibt ihre vier Dateien und legt sie nicht neu an; was sonst unter ihrem
       Praefix liegt (eine fruehere Abbildung, eine Kopie mit Leerzeichen und Zahl im Namen), ist danach weg.
+  L23 Vektor statt Raster: flaeche() legt die Zellen einer Matrix wie imshow (Grenzen, Farben, Ebene), als Flaechen statt als Bild;
+      ein Bild aus imshow faellt als Befund der Art raster auf; nach save() steht im PDF kein Rasterbild, auch der Farbbalken
+      nicht (Befund vom 26.12.2026: Farbbalken und Flaechen lagen als Bild mit 100 dpi bis 0,67 pt neben ihrem Rahmen).
+  L24 Farben: Alle 15 Paare der vier Konfigurationen und der zwei Felder bleiben unterscheidbar (Abstand in OKLab bei Normalsicht,
+      Protanopie und Deuteranopie, hier unabhaengig nachgerechnet); Reihen ohne Feld und die sequentielle Farbkarte sind grau; im
+      Code der Abbildungen steht kein neutrales Blau mehr; Rollen und Stufen eines Felds ordnen sich auch in Graustufen; eine
+      Legende zeigt eine Reihe aus zwei Feldern in beiden Farben mit einem Namen.
 
 Aufruf (im Pipelineordner, braucht numpy, pandas, matplotlib, Pillow):  python3 -I -B test_paper_figures_rp_layout.py
 """
@@ -147,6 +154,17 @@ def main() -> int:
     def schwelle(pt):
         return f" (mindestens {pt})" if ersatzschrift else f" (mit {rp.ZIELSCHRIFT} ohne Schwelle)"
 
+    def flaechen_unten_px(fig, r):
+        """Unterkante der Farbflaechen einer Abbildung in Bildpunkten: Bilder aus imshow und Flaechen aus rp.flaeche (Ebene 0)."""
+        import matplotlib.collections as mcoll_
+        kanten = [im.get_window_extent(r).y0 for ax in fig.axes for im in ax.images]
+        for ax in fig.axes:
+            for c in ax.collections:
+                if isinstance(c, mcoll_.QuadMesh) and c.get_zorder() == 0:
+                    bb = c.get_datalim(ax.transData)
+                    kanten.append(float(min(ax.transData.transform([(bb.x0, bb.y0), (bb.x1, bb.y1)])[:, 1])))
+        return min(kanten, default=None)
+
     def kasten(fig, t):
         fig.canvas.draw()
         return t.get_window_extent(fig.canvas.get_renderer())
@@ -184,7 +202,7 @@ def main() -> int:
                           "ticks": [[t.get_text() for t in ax.get_xticklabels()] for ax in fig.axes],
                           "yticks": [[t.get_text() for t in ax.get_yticklabels()] for ax in fig.axes],
                           "balken": [(tuple(float(v) for v in ax.get_ylim()), getattr(getattr(ax, "_colorbar", None), "extend", None)) for ax in fig.axes],
-                          "bild_unten_px": min((im.get_window_extent(r).y0 for ax in fig.axes for im in ax.images), default=None),
+                          "bild_unten_px": flaechen_unten_px(fig, r),
                           "fig_hoehe_px": fig.bbox.height, "dpi": float(fig.dpi),
                           "anmerkungen": [(t.get_text(), tuple(float(v) for v in t.xyann)) for t in fig.findobj(mtext.Annotation) if t.get_text().strip()],
                           "ringwerte": [[(t.get_text(), t.get_zorder(), float(np.rad2deg(t.get_position()[0])) % 360.0) for t in ax.texts
@@ -797,6 +815,102 @@ def main() -> int:
             # ---- L11
             mit = {k: len(v) for k, v in alle_befunde.items() if v}
             ok(not mit and len(alle_befunde) >= 11, f"L11 alle {len(alle_befunde)} gezeichneten Abbildungen ohne Befund im Layout" + (f": {mit}" if mit else ""))
+
+            # ---- L23: Farbflaechen und Farbbalken als Vektor
+            import matplotlib.collections as mcoll
+            import matplotlib.colors as mcolors
+            werte23 = np.arange(12, dtype=float).reshape(3, 4) / 11.0
+            werte23[1, 2] = np.nan
+            karte = rp.CMAP_DIV.copy()
+            karte.set_bad("#eeeeee")
+            fig, (a1, a2) = rp.figure("double", height_mm=50, ncols=2)
+            a1.imshow(np.ma.masked_invalid(werte23), aspect="auto", cmap=karte, vmin=0, vmax=1)
+            netz = rp.flaeche(a2, werte23, karte, 0, 1, aspect="auto")
+            fig.canvas.draw()
+            farben = np.asarray(netz.get_facecolor())
+            ok(a1.get_xlim() == a2.get_xlim() and a1.get_ylim() == a2.get_ylim() and isinstance(netz, mcoll.QuadMesh) and len(farben) == 12
+               and netz.get_zorder() == 0 and not netz.get_rasterized() and not a2.images,
+               "L23 flaeche: Grenzen der Achsen wie bei imshow, eine Flaeche je Zelle, Ebene 0, nicht gerastert")
+            ok(np.allclose(farben, karte(np.ma.masked_invalid(werte23)).reshape(-1, 4)) and np.allclose(farben[6], mcolors.to_rgba("#eeeeee")),
+               "L23 flaeche: jede Zelle traegt die Farbe der Farbkarte, die Zelle ohne Wert die Farbe fuer fehlende Werte")
+            b23 = rp.raster_befunde(fig)
+            ok(len(b23) == 1 and b23[0][0] == "raster" and "imshow" in b23[0][1], "L23 ein Bild aus imshow faellt als Befund der Art raster auf, die Flaechen daneben nicht")
+            plt.close(fig)
+            layout_vorher, rp.LAYOUT = rp.LAYOUT, "melden"
+            try:
+                erg23 = {}
+                for name23, mit_bild in (("L23_vektor", False), ("L23_bild", True)):
+                    fig, ax = rp.figure("single", height_mm=50)
+                    fig.subplots_adjust(left=0.2, right=0.78, bottom=0.25)
+                    voll23 = np.nan_to_num(werte23, nan=0.5)             # ohne Luecke: ein Bild mit Luecke stuende mit seiner Maske als zwei Objekte im PDF
+                    im23 = (ax.imshow(voll23, aspect="auto", cmap=rp.CMAP_DIV, vmin=0, vmax=1) if mit_bild
+                            else rp.flaeche(ax, voll23, rp.CMAP_DIV, 0, 1, aspect="auto"))
+                    balken23 = fig.colorbar(im23, cax=fig.add_axes([0.82, 0.25, 0.03, 0.6]))
+                    stufen23 = len(np.asarray(balken23.solids.get_array()).ravel())
+                    aus23 = io.StringIO()
+                    with contextlib.redirect_stdout(aus23):
+                        zeile23 = echt(fig, name23, "single", tmp / "l23")
+                    erg23[name23] = (rp.rasterbilder_im_pdf(tmp / "l23" / f"{name23}.pdf"), zeile23.get("layout"), aus23.getvalue(), stufen23)
+            finally:
+                rp.LAYOUT = layout_vorher
+            ok(erg23["L23_vektor"][0] == 0 and erg23["L23_vektor"][1] == 0 and erg23["L23_vektor"][3] >= 50,
+               f"L23 save: Flaechen und ein Farbbalken mit {erg23['L23_vektor'][3]} Stufen stehen als Vektor im PDF (kein Rasterbild, kein Befund)")
+            ok(erg23["L23_bild"][0] == 1 and erg23["L23_bild"][1] == 1 and "1 Raster" in erg23["L23_bild"][2] and "LAYOUT-Text L23_bild" in erg23["L23_bild"][2],
+               "L23 save: mit einem Bild aus imshow steht genau ein Rasterbild im PDF (das Bild, nicht der Farbbalken); Befund in Ausgabe und Manifest")
+
+            # ---- L24: Farben der Konfigurationen und Felder
+            def linear(h):
+                return [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in (int(h[i_:i_ + 2], 16) / 255 for i_ in (1, 3, 5))]
+
+            # Sehen ohne rote (protan) und ohne gruene Zapfen (deutan), Machado, Oliveira und Fernandes 2009, volle Auspraegung, linear in RGB
+            SICHT = {"normal": np.eye(3), "protan": np.array([[0.152286, 1.052583, -0.204868], [0.114503, 0.786281, 0.099216], [-0.003882, -0.048116, 1.051998]]),
+                     "deutan": np.array([[0.367322, 0.860646, -0.227968], [0.280085, 0.672501, 0.047413], [-0.011820, 0.042940, 0.968881]])}
+            M1 = np.array([[0.4122214708, 0.5363325363, 0.0514459929], [0.2119034982, 0.6806995451, 0.1073969566], [0.0883024619, 0.2817188376, 0.6299787005]])
+            M2 = np.array([[0.2104542553, 0.7936177850, -0.0040720468], [1.9779984951, -2.4285922050, 0.4505937099], [0.0259040371, 0.7827717662, -0.8086757660]])
+
+            def oklab(h, sicht="normal"):
+                return M2 @ np.cbrt(M1 @ np.clip(SICHT[sicht] @ np.array(linear(h)), 0, 1))
+            sechs = {rp.CLASS_EN[c]: rp.CLASS_COLOR[c] for c in rp.CLASS_ORDER} | rp.FIELD_COLOR
+            schwelle = {"normal": 15.0, "protan": 8.0, "deutan": 8.0}
+            namen24 = list(sechs)
+            abstand = {(x_, y_, s_): 100 * float(np.linalg.norm(oklab(sechs[x_], s_) - oklab(sechs[y_], s_)))
+                       for i_, x_ in enumerate(namen24) for y_ in namen24[i_ + 1:] for s_ in SICHT}
+            enge = {k_: round(v_, 1) for k_, v_ in abstand.items() if v_ < schwelle[k_[2]]}
+            knapp = {s_: round(min(v_ for k_, v_ in abstand.items() if k_[2] == s_), 1) for s_ in SICHT}
+            ok(list(rp.FIELD_COLOR) == ["QC", "PIC"] and len(abstand) == 45 and not enge,
+               f"L24 alle 15 Paare der sechs Farben bleiben unterscheidbar (kleinster Abstand {knapp}; Schwellen 15, 8 und 8)" + (f": {enge}" if enge else ""))
+            # Gegenprobe der Rechnung: das fruehere neutrale Blau neben dem Blau von Emergent faellt durch
+            ok(100 * float(np.linalg.norm(oklab("#3a74b0") - oklab(rp.CLASS_COLOR[rp.CLASS_ORDER[1]]))) < 15.0,
+               "L24 das fruehere neutrale Blau liegt unter der Schwelle neben Emergent (Gegenprobe der Rechnung)")
+
+            def luma(h):
+                return 0.299 * int(h[1:3], 16) + 0.587 * int(h[3:5], 16) + 0.114 * int(h[5:7], 16)
+            rollen_gut = all([luma(rp.feld_farbe(f_, r_)) for r_ in ("marke", "flaeche", "spanne", "hell")] == sorted(luma(rp.feld_farbe(f_, r_)) for r_ in ("marke", "flaeche", "spanne", "hell"))
+                             and rp.feld_farbe(f_) == rp.FIELD_COLOR[f_] for f_ in rp.FIELD_COLOR)
+            stufen_gut = all(min(luma(rp.feld_stufen(f_)[i_]) - luma(rp.feld_stufen(f_)[i_ + 1]) for i_ in (0, 1)) >= 45 for f_ in list(rp.FIELD_COLOR) + [None])
+            ok(rollen_gut and stufen_gut and rp.aufhellen("#000000", 0.5) == "#808080" and rp.aufhellen("#006c5b", 1.0) == "#ffffff" and rp.aufhellen("#006c5b", 0.0) == "#006c5b",
+               "L24 Rollen eines Felds werden von der Marke zur hellen Flaeche heller, die drei Stufen liegen in Graustufen mindestens 45 von 255 auseinander")
+            from matplotlib.lines import Line2D as L2D
+            griff = lambda f_: L2D([0], [0], color=rp.feld_farbe(f_), marker="o")  # noqa: E731
+            zwei24, eins24 = rp.je_feld(["QC", "QC", "PIC", "PIC"], griff), rp.je_feld(["QC", "QC"], griff)
+            fig, ax = rp.figure("single", height_mm=50)
+            leg = rp.legende(ax, [(zwei24, "beide Felder"), (eins24, "ein Feld")], loc="upper left")
+            fig.canvas.draw()
+            linien = {mcolors.to_hex(l_.get_color()) for l_ in leg.findobj(L2D)}
+            ok(isinstance(zwei24, tuple) and len(zwei24) == 2 and isinstance(eins24, L2D) and [t_.get_text() for t_ in leg.get_texts()] == ["beide Felder", "ein Feld"]
+               and linien == set(rp.FIELD_COLOR.values()), "L24 Legende: eine Reihe aus zwei Feldern steht in beiden Farben, mit einem Namen")
+            plt.close(fig)
+
+            def grau(h):
+                return h[1:3] == h[3:5] == h[5:7]
+            quelle = {n_: (HIER / n_).read_text(encoding="utf-8").lower() for n_ in ("paper_figures_rp.py", "paper_figures_felder.py")}
+            blau = [f"{n_}: {h_}" for n_, t_ in quelle.items() for h_ in ("#3a74b0", "#1f4e79", "#c6d7ea", "#5b8ec4", "#e8eef5") if h_ in t_]
+            neutral = [rp.feld_farbe(f_, r_) for f_ in (None, "anderes Feld") for r_ in rp.ROLLEN] + rp.feld_stufen(None)
+            ok(all(grau(h_) for h_ in neutral + list(rp.SEQ_STUFEN)) and not blau,
+               "L24 Reihen ohne Feld und die sequentielle Farbkarte sind grau; im Code der Abbildungen steht kein neutrales Blau" + (f": {blau}" if blau else ""))
+            complement = rp.CLASS_COLOR[rp.CLASS_ORDER[3]]
+            ok(grau(complement) and int(complement[1:3], 16) - int(rp.NEUTRAL_MARK[1:3], 16) >= 64 and int(rp.NEUTRAL_MARK[1:3], 16) > int(rp.TEXT[1:3], 16),
+               f"L24 die Marken einer neutralen Reihe ({rp.NEUTRAL_MARK}) sind deutlich dunkler als das Grau von Complement ({complement}) und heller als die Schrift")
         finally:
             rp.save = echt
             rp.LAYOUT = "aus"

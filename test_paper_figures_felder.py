@@ -24,6 +24,11 @@
       fehlende Spalten werden abgelehnt.
   F8  FigM: Fenster aus zwei Feldern der Phasentabelle (Ordner, Jahre, Kurzname), Fig2, Fig3 und Fig6 in einem eigenen Ordner mit
       eigenem Manifest, gezeichnete Zahlen wie nachgerechnet; fehlende Eingaben und mehr als drei Fenster werden abgelehnt.
+  F13 Farbbalken von FigA8 ohne Spitzen, die Enden der Skala als "kleiner oder gleich -2" und "groesser oder gleich 2"; in keinem
+      PDF der gezeichneten Abbildungen steht ein Rasterbild.
+  F14 Farben der Felder: In jeder Abbildung mit Reihen ohne Konfiguration traegt jedes Feld seine Farbe und keine Achse die Farbe
+      eines Felds, das sie nicht zeigt; der Hauptlauf und die verschobenen Grenzen bleiben schwarz; ein Feld ohne eigene Farbe wird
+      grau gezeichnet.
 
 Aufruf (im Pipelineordner, braucht numpy, pandas, matplotlib, Pillow):  python3 -I -B test_paper_figures_felder.py
 """
@@ -165,10 +170,35 @@ def main() -> int:
         ok([ueb[p]["urteil"] for p in ("1-2", "2-3", "3-4")] == [False, False, True], "F2 Urteil nur fuer das Paar mit zwei Fenstern ab 50 Topics")
 
         # ---- F3: Abbildung zeichnen, Texte vor dem Schliessen einsammeln
-        texte, echt = {}, rp.save
+        texte, spitzen, echt = {}, {}, rp.save
+        # F14: die erfundenen Felder bekommen fuer diesen Test die Farben von QC und PIC, unter ihrem Namen und unter dem Kurznamen
+        farben, eigene_farben = {}, dict(rp.FIELD_COLOR)
+        rp.FIELD_COLOR.update({"demo": rp.FIELD_COLOR["QC"], "zwei": rp.FIELD_COLOR["PIC"]})
+        hexe = lambda werte_: {matplotlib.colors.to_hex(c_) for c_ in np.atleast_2d(matplotlib.colors.to_rgba_array(werte_)) if c_[3] > 0}  # noqa: E731
+
+        def farben_je_achse(fig):
+            """Je Achse die Farben aller Linien, Marken, Punkte und Flaechen, dazu die aller Legenden (letzter Eintrag)."""
+            def aus(teile):
+                m = set()
+                for t in teile:
+                    if isinstance(t, matplotlib.lines.Line2D):
+                        m |= {matplotlib.colors.to_hex(t.get_color())} if t.get_linestyle() not in ("None", "none", "") else set()
+                        if t.get_marker() not in (None, "None", "none", ""):
+                            m |= {matplotlib.colors.to_hex(c_) for c_ in (t.get_markerfacecolor(), t.get_markeredgecolor()) if isinstance(c_, tuple) or str(c_).lower() != "none"}
+                    elif isinstance(t, matplotlib.patches.Patch):
+                        m |= hexe(t.get_facecolor())
+                    else:
+                        m |= hexe(t.get_facecolor()) | hexe(t.get_edgecolor())
+                return m
+            je = [aus(list(ax.lines) + list(ax.patches) + list(ax.collections)) for ax in fig.axes]
+            arten = (matplotlib.lines.Line2D, matplotlib.patches.Rectangle)
+            legenden = list(fig.legends) + [ax.get_legend() for ax in fig.axes if ax.get_legend() is not None]
+            return je + [aus([t for l_ in legenden for t in l_.findobj(lambda o: isinstance(o, arten))])]
 
         def fang(fig, name, *a, **k):
+            farben[name] = farben_je_achse(fig)
             texte[name] = [t.get_text() for t in fig.findobj(matplotlib.text.Text) if t.get_text().strip()]
+            spitzen[name] = [ax._colorbar.extend for ax in fig.axes if getattr(ax, "_colorbar", None) is not None]
             return echt(fig, name, *a, **k)
         rp.save = fang
         try:
@@ -376,6 +406,8 @@ def main() -> int:
             ok("QC, 2008 to 2017" in tx and "zwei, 2001 to 2026" in tx and f"T{a3}" in tx and f"median of {len(ws_je[('demo', 3)])} Weak Signals" in tx
                and (tmp / "abb9" / "FigA8_robust_weak_signal_profiles.pdf").is_file() and not any("term" in t for t in tx),
                "F9 FigA8: Fenster als Koepfe, Zeilen mit Nummer des Topics und Median, ohne Begriffe")
+            ok(spitzen["FigA8_robust_weak_signal_profiles"] == ["neither"] and "$\\leq$ \u22122" in tx and "$\\geq$ 2" in tx and "\u22121" in tx,
+               "F13 FigA8: Farbbalken ohne Spitzen, die Enden der Skala als kleiner oder gleich -2 und groesser oder gleich 2")
             # mit Begriffen (nur lokal): doppelte Breite, Begriffe neben der Nummer, nicht in den zurueckgegebenen Zahlen
             for feld_, nr_ in (("demo", 3), ("demo", 4), ("zwei", 1)):
                 o_ = tmp / "daten" / f"lauf_{feld_}" / "prior" / f"output_phase{nr_}"
@@ -578,8 +610,61 @@ def main() -> int:
                     ok(False, f"F8 Gruppe {falsch} wird abgelehnt")
                 except AssertionError as e:
                     ok(grund in str(e), f"F8 Gruppe {falsch} wird abgelehnt")
+            # F14: alle Abbildungen mit Reihen ohne Konfiguration, einmal mit den Farben beider Felder, einmal ohne die der erfundenen
+            farben.clear()
+            fenster_farbe = pf.lade_gruppe("demo:3,demo:4,zwei:1", tabelle, tmp / "daten")
+            with contextlib.redirect_stdout(io.StringIO()):
+                pf.figT1_transitions(ueb, tmp / "abb_farbe", tabelle)
+                pf.figW1_corpora_windows(pw, pf.lade_fenster(["demo", "zwei"], tabelle), tmp / "abb_farbe")
+                pf.figW2_phase_selection(pw, tmp / "abb_farbe")
+                pf.figC1_stability(wk, tmp / "abb_farbe")
+                pf.figG1_boundary_shift(gv, tmp / "abb_farbe")
+                pf.figN1_null_model(nm, tmp / "abb_farbe")
+                pf.figN2_configuration_shares_null(nm, tmp / "abb_farbe")
+                pf.figM_manuskript_ueber_felder(fenster_farbe, tmp / "abb_farbe", nur=("Fig2", "Fig3", "Fig5", "FigA3", "FigA10", "FigA11"))
+                farben_felder = dict(farben)
+                rp.FIELD_COLOR.clear(); rp.FIELD_COLOR.update(eigene_farben)
+                farben.clear()
+                pf.figW1_corpora_windows(pw, pf.lade_fenster(["demo", "zwei"], tabelle), tmp / "abb_ohne")
+                pf.figM_manuskript_ueber_felder(fenster_farbe, tmp / "abb_ohne", nur=("Fig2",))
+                farben_ohne = dict(farben)
         finally:
             rp.save = echt
+            rp.FIELD_COLOR.clear(); rp.FIELD_COLOR.update(eigene_farben)
+        pdfs = sorted(tmp.rglob("*.pdf"))
+        mit_bild = [str(p_.relative_to(tmp)) for p_ in pdfs if rp.rasterbilder_im_pdf(p_)]
+        # ---- F14: Farben der Felder, je Achse genau die erwarteten Toene (Eintrag -1: die Legenden)
+        T, S = rp.feld_farbe, rp.feld_stufen
+        beide = lambda *rollen_: {T(k_, r_) for k_ in ("QC", "PIC") for r_ in rollen_}  # noqa: E731
+        toene = beide(*rp.ROLLEN) | set(S("QC")) | set(S("PIC"))
+        ohne_felder = lambda menge: not menge & toene  # noqa: E731
+        t1_, w1_, w2_, c1_, g1_, n1_ = ("FigT1_transitions_across_clusterings", "FigW1_corpora_and_windows", "FigW2_phase_selection", "FigC1_stability_across_clusterings",
+                                        "FigG1_boundary_shift", "FigN1_null_model_structure")
+        a3_, a10_, a11_ = "FigA3_scree_parallel_analysis", "FigA10_topic_quality_boxplots", "FigA11_perturbation_flip_by_margin_class"
+        erwartet = {(t1_, 0): {T("QC"), rp.TEXT}, (t1_, -1): {T("QC"), rp.TEXT}, (w1_, 0): {T("QC")}, (w1_, 1): {T("PIC")}, (w2_, 0): {T("QC"), rp.TEXT}, (w2_, 1): {T("PIC"), rp.TEXT},
+                    (w2_, 2): {T("QC", "spanne"), rp.TEXT}, (w2_, 3): {T("PIC", "spanne"), rp.TEXT}, (w2_, -1): beide("marke", "spanne") | {rp.TEXT},
+                    (c1_, 0): beide("marke", "spanne", "hell"), (c1_, -1): beide("marke", "spanne", "hell") | {rp.TEXT},
+                    (g1_, 0): beide("marke", "spanne") | {rp.TEXT}, (g1_, 1): beide("marke", "spanne") | {rp.TEXT}, (g1_, -1): beide("marke", "spanne") | {rp.TEXT},
+                    **{(n1_, i_): beide("marke") for i_ in (0, 1, 2, -1)}, (a10_, 0): beide("marke", "hell"), (a10_, 1): beide("marke", "hell"),
+                    (a3_, -1): beide("marke", "hell"), (a11_, -1): set(S("QC")) | set(S("PIC"))}
+        for i_, k_ in enumerate(("QC", "QC", "PIC")):
+            erwartet.update({("Fig2_margin_distribution", i_): {T(k_, "flaeche")}, ("Fig5_perturbation_flip_vs_margin", i_): {T(k_)}, (a3_, i_): {T(k_), T(k_, "hell")}, (a11_, i_): set(S(k_))})
+        falsch, achsen_ohne = [], 0
+        for name_, achsen_ in farben_felder.items():
+            for i_, menge_ in enumerate(achsen_):
+                j_ = -1 if i_ == len(achsen_) - 1 else i_
+                soll_ = erwartet.get((name_, j_), set())
+                achsen_ohne += not soll_
+                if not soll_ <= menge_ or (menge_ & toene) - soll_ or ((name_, j_) in ((c1_, 0), (g1_, 0), (g1_, 1)) and pf.SPANNE_GRAU in menge_):
+                    falsch.append((name_.split("_")[0], j_))
+        ok(set(n_ for n_, _ in erwartet) <= set(farben_felder) and len(farben_felder) == 13 and achsen_ohne >= 14 and not falsch,
+           f"F14 in {len(farben_felder)} Abbildungen traegt jedes Feld seine Farbe ({len(erwartet)} Achsen und Legenden), {achsen_ohne} uebrige sind ohne Feldfarbe; der Hauptlauf bleibt schwarz"
+           + (f": {falsch}" if falsch else ""))
+        ok(all(ohne_felder(m_) for m_ in farben_ohne["FigW1_corpora_and_windows"]) and rp.NEUTRAL_MARK in farben_ohne["FigW1_corpora_and_windows"][0]
+           and all(ohne_felder(m_) for m_ in farben_ohne["Fig2_margin_distribution"][2:]) and rp.NEUTRAL_FILL in farben_ohne["Fig2_margin_distribution"][2]
+           and farben_ohne["Fig2_margin_distribution"][0] & toene == {T("QC", "flaeche")} and rp.FIELD_COLOR == eigene_farben,
+           "F14 ein Feld ohne eigene Farbe wird grau gezeichnet, neben einem Feld mit Farbe")
+        ok(len(pdfs) >= 30 and not mit_bild, f"F13 in keinem der {len(pdfs)} PDF der gezeichneten Abbildungen steht ein Rasterbild" + (f": {mit_bild[:4]}" if mit_bild else ""))
 
         # ---- F5
         fig, ax = rp.figure("single", height_mm=50)

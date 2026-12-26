@@ -75,7 +75,7 @@ FELD_LANG = {"quantum": "Quantum computing (QC)", "pic": "Photonic integrated ci
 FELD_NAME = {"quantum": "Quantum computing", "pic": "Photonic integrated circuits"}
 ZIEL = [("ws_to_ws", "Weak Signal"), ("ws_to_emergent", "Emergent"), ("ws_to_trend", "Trend"), ("ws_to_complement", "Complement")]
 BAND_GRAU = "#e4e4e4"
-SPANNE_GRAU = "#c9c9c9"            # Spanne einer Reihe ohne eigene Farbe
+SPANNE_GRAU = "#c9c9c9"            # Spanne einer Reihe ohne eigene Farbe (Legende zu den Konfigurationen)
 URTEIL_AB = 50                     # Urteil nur fuer Paare, deren beide Fenster im Hauptlauf so viele Topics haben
 
 
@@ -238,7 +238,9 @@ def figT1_transitions(ueb: dict, out_dir: Path = None, tabelle: Path = None) -> 
     paare = sorted(ueb)
     mit_urteil = [p for p in paare if ueb[p]["urteil"]]
     pu = mit_urteil[-1] if mit_urteil else None
-    fenster = _fenster_der_paare(paare, ueb[paare[0]]["feld"] or "quantum", tabelle or PHASENTABELLE)
+    feld = ueb[paare[0]]["feld"] or "quantum"
+    fenster = _fenster_der_paare(paare, feld, tabelle or PHASENTABELLE)
+    farbe = rp.feld_farbe(FELD_KURZ.get(feld, feld))
     breite = "double" if pu else "mid"
     if pu:
         fig, (axa, axb) = rp.figure("double", height_mm=78, ncols=2, gridspec_kw={"width_ratios": [1.22, 1.0]})
@@ -260,7 +262,7 @@ def figT1_transitions(ueb: dict, out_dir: Path = None, tabelle: Path = None) -> 
         axa.add_patch(mpatches.Rectangle((i - 0.40, u["band"][0]), 0.80, u["band"][1] - u["band"][0], facecolor=BAND_GRAU, edgecolor="none", zorder=1))
         axa.plot([i - 0.40, i + 0.40], [u["erwartet"]] * 2, color=rp.REF_LINE, lw=0.9, zorder=2)
         dx = schwarm(u["gleich"], nah, schritt, 0.22)
-        axa.scatter(i + 0.10 + dx, u["gleich"], s=punkt ** 2, marker="o", facecolor=rp.NEUTRAL_FILL, edgecolor="white", linewidth=0.4, zorder=4)
+        axa.scatter(i + 0.10 + dx, u["gleich"], s=punkt ** 2, marker="o", facecolor=farbe, edgecolor="white", linewidth=0.4, zorder=4)
         axa.scatter([i - 0.27], [u["gleich_lauf"]], s=(punkt * 1.25) ** 2, marker="D", facecolor=rp.TEXT, edgecolor="white", linewidth=0.5, zorder=5)
         axa.text(i, ymax * 0.985, f"$p$ \u2264 0.05 in\n{u['p_hoechstens_005']} of {u['n_clusterungen']}", ha="center", va="top", fontsize=rp.FS["annot"],
                  color=rp.TEXT if u["urteil"] else rp.TEXT_MUTED, linespacing=1.25)
@@ -310,7 +312,7 @@ def figT1_transitions(ueb: dict, out_dir: Path = None, tabelle: Path = None) -> 
     # ---- Legende ueber beiden Feldern
     ncl = ueb[paare[0]]["n_clusterungen"]
     griffe = [Line2D([0], [0], color="none", marker="D", markerfacecolor=rp.TEXT, markeredgecolor="white", markeredgewidth=0.5, markersize=punkt * 1.25, label="Main run"),
-              Line2D([0], [0], color="none", marker="o", markerfacecolor=rp.NEUTRAL_FILL, markeredgecolor="white", markeredgewidth=0.4, markersize=punkt,
+              Line2D([0], [0], color="none", marker="o", markerfacecolor=farbe, markeredgecolor="white", markeredgewidth=0.4, markersize=punkt,
                      label=f"Clusterings with other UMAP seeds ($n$ = {ncl})")]
     if pu:
         griffe += [Line2D([0], [0], color=rp.TEXT, lw=1.0, label="Median of the clusterings (B)"), _BandGriff(label="Random pairing: expectation and 95% range (A)")]
@@ -386,7 +388,8 @@ def figW1_corpora_windows(pw: dict, fenster: dict, out_dir: Path = None) -> dict
             rate = next((ab["wachstum"] for ab in d["abschnitte"] if ab["bis"] == b or (b >= ende and ab["bis"] >= ende)), None)
             text = jahre_text(a, b) + (minus(f"\n{rate:+.0f}% p.a.") if rate is not None else "")
             ax.text((a + b) / 2.0, 0.955, text, transform=ax.get_xaxis_transform(), ha="center", va="top", fontsize=rp.FS["annot"], color=rp.TEXT, linespacing=1.25)
-        ax.plot(x, y, color=rp.TEXT, lw=0.9, marker="o", markersize=2.6, markerfacecolor=rp.TEXT, markeredgecolor="white", markeredgewidth=0.3, zorder=3)
+        farbe = rp.feld_farbe(FELD_KURZ.get(f, f))
+        ax.plot(x, y, color=farbe, lw=1.3, marker="o", markersize=3.2, markerfacecolor=farbe, markeredgecolor="white", markeredgewidth=0.3, zorder=3)
         ax.set_ylabel("Publications per year")
         rp.grid(ax, "y")
         rp.panel(ax, buchstabe, x=-0.015)
@@ -431,6 +434,7 @@ def figW2_phase_selection(pw: dict, out_dir: Path = None) -> dict:
     werte = {}
     for j, (f, buchstabe) in enumerate(zip(felder, ("A", "B", "C", "D"))):
         d, ax, axr = pw[f], axes[0, j], axes[1, j]
+        farbe, spanne_farbe = rp.feld_farbe(FELD_KURZ.get(f, f)), rp.feld_farbe(FELD_KURZ.get(f, f), "spanne")
         da = d["publikationen"] > 0
         _log_achse(ax, d["publikationen"][da])
         ax.set_xlim(x_von - 1.2, x_bis + 1.2)
@@ -441,9 +445,9 @@ def figW2_phase_selection(pw: dict, out_dir: Path = None) -> dict:
             ax.text(jahr, 1.012, str(jahr), transform=ax.get_xaxis_transform(), ha="center", va="bottom", fontsize=rp.FS["annot"], fontweight="bold", color=rp.TEXT)
         vor = da & (d["jahre"] < d["beginn"])
         drin = da & (d["jahre"] >= d["beginn"])
-        ax.scatter(d["jahre"][vor], d["publikationen"][vor], s=9, marker="o", facecolor="white", edgecolor=rp.NEUTRAL_EDGE, linewidth=0.6, zorder=3)
+        ax.scatter(d["jahre"][vor], d["publikationen"][vor], s=9, marker="o", facecolor="white", edgecolor=farbe, linewidth=0.7, zorder=3)
         ax.plot(d["anpassung_jahre"], d["anpassung_mittel"], color=rp.TEXT, lw=1.0, zorder=3)
-        ax.scatter(d["jahre"][drin], d["publikationen"][drin], s=10, marker="o", facecolor=rp.NEUTRAL_FILL, edgecolor="white", linewidth=0.35, zorder=4)
+        ax.scatter(d["jahre"][drin], d["publikationen"][drin], s=11, marker="o", facecolor=farbe, edgecolor="white", linewidth=0.35, zorder=4)
         ax.text(d["beginn"] - 0.6, 0.04, f"fitted from {d['beginn']}", transform=ax.get_xaxis_transform(), ha="right", va="bottom", fontsize=rp.FS["annot"],
                 color=rp.TEXT_MUTED, style="italic")
         if j == 0:
@@ -460,7 +464,7 @@ def figW2_phase_selection(pw: dict, out_dir: Path = None) -> dict:
         axr.yaxis.set_major_locator(MaxNLocator(nbins=4, steps=[1, 2, 5, 10], prune="upper"))
         axr.axhline(0.0, color=rp.REF_LINE, lw=0.6, zorder=1)
         for ab in d["abschnitte"]:
-            axr.fill_between([ab["von"], ab["bis"]], [ab["intervall"][0]] * 2, [ab["intervall"][1]] * 2, color="#c6d7ea", lw=0, zorder=2)
+            axr.fill_between([ab["von"], ab["bis"]], [ab["intervall"][0]] * 2, [ab["intervall"][1]] * 2, color=spanne_farbe, lw=0, zorder=2)
             axr.plot([ab["von"], ab["bis"]], [ab["wachstum"]] * 2, color=rp.TEXT, lw=1.0, zorder=3)
             axr.text((ab["von"] + ab["bis"]) / 2.0, ab["intervall"][1] + 0.06 * spanne, minus(f"{ab['wachstum']:+.1f}%"), ha="center", va="bottom", fontsize=rp.FS["annot"],
                      color=rp.TEXT, zorder=6, bbox=dict(facecolor="white", edgecolor="none", pad=0.6))
@@ -472,12 +476,15 @@ def figW2_phase_selection(pw: dict, out_dir: Path = None) -> dict:
         werte[f] = {"bruchjahre": d["bruchjahre"], "bruch_intervalle": d["bruch_intervalle"], "raten": [round(r, 4) for r in raten],
                     "intervalle": [tuple(round(x, 4) for x in g) for g in grenzen], "beginn": d["beginn"], "niveau": d["niveau"],
                     "jahre_vor_beginn": int(vor.sum()), "jahre_in_der_anpassung": int(drin.sum())}
-    griffe = [Line2D([0], [0], color="none", marker="o", markerfacecolor=rp.NEUTRAL_FILL, markeredgecolor="white", markeredgewidth=0.35, markersize=3.6, label="Publications per year"),
-              Line2D([0], [0], color="none", marker="o", markerfacecolor="white", markeredgecolor=rp.NEUTRAL_EDGE, markeredgewidth=0.6, markersize=3.4, label="Not in the fit"),
-              Line2D([0], [0], color=rp.TEXT, lw=1.0, label="Fitted joinpoint model"),
-              mpatches.Patch(facecolor=BAND_GRAU, edgecolor="none", label="Break year: 95% interval"),
-              mpatches.Patch(facecolor="#c6d7ea", edgecolor="none", label="Growth rate: calibrated 95% interval")]
-    fig.legend(handles=griffe, loc="upper center", ncol=5, bbox_to_anchor=(0.53, 1.0), columnspacing=1.3)
+    kurz = [FELD_KURZ.get(f, f) for f in felder]
+    eintraege = [(rp.je_feld(kurz, lambda k: Line2D([0], [0], color="none", marker="o", markerfacecolor=rp.feld_farbe(k), markeredgecolor="white", markeredgewidth=0.35, markersize=3.8)),
+                  "Publications per year"),
+                 (rp.je_feld(kurz, lambda k: Line2D([0], [0], color="none", marker="o", markerfacecolor="white", markeredgecolor=rp.feld_farbe(k), markeredgewidth=0.7, markersize=3.4)),
+                  "Not in the fit"),
+                 (Line2D([0], [0], color=rp.TEXT, lw=1.0), "Fitted joinpoint model"),
+                 (mpatches.Patch(facecolor=BAND_GRAU, edgecolor="none"), "Break year: 95% interval"),
+                 (rp.je_feld(kurz, lambda k: mpatches.Patch(facecolor=rp.feld_farbe(k, "spanne"), edgecolor="none")), "Growth rate: calibrated 95% interval")]
+    rp.legende(fig, eintraege, loc="upper center", ncol=5, bbox_to_anchor=(0.53, 1.0), columnspacing=1.3)
     fig.align_ylabels(axes[:, 0])
     pruefe_layout(fig, "FigW2")
     rp.save(fig, "FigW2_phase_selection", "double", out_dir or OUT_DIR, note="Phasenwahl mit geeichten Intervallen der Wachstumsraten")
@@ -508,8 +515,9 @@ def figC1_stability(wk: list, out_dir: Path = None) -> dict:
     # ---- (A)
     axa.set_xlim(0, 100)
     for i, e in enumerate(wk):
-        for reihe, y, linie, marke in (("wieder", i - ab, hell(rp.NEUTRAL_FILL), dict(marker="o", facecolor=rp.NEUTRAL_FILL, edgecolor="white", linewidth=0.4, s=punkt ** 2)),
-                                       ("gleich", i + ab, SPANNE_GRAU, dict(marker="s", facecolor="white", edgecolor=rp.TEXT, linewidth=0.8, s=(punkt * 0.86) ** 2))):
+        k_ = FELD_KURZ.get(e["feld"], e["feld"])
+        for reihe, y, linie, marke in (("wieder", i - ab, rp.feld_farbe(k_, "spanne"), dict(marker="o", facecolor=rp.feld_farbe(k_), edgecolor="white", linewidth=0.4, s=punkt ** 2)),
+                                       ("gleich", i + ab, rp.feld_farbe(k_, "hell"), dict(marker="s", facecolor="white", edgecolor=rp.feld_farbe(k_), linewidth=0.9, s=(punkt * 0.86) ** 2))):
             lo, med, hi = e[reihe]
             axa.plot([lo, hi], [y, y], color=linie, lw=breite, solid_capstyle="butt", zorder=2)
             axa.scatter([med], [y], zorder=4, **marke)
@@ -557,14 +565,15 @@ def figC1_stability(wk: list, out_dir: Path = None) -> dict:
     fig.text(mitte, grund, "Topics with this dominant configuration (%)", ha="center", va="bottom", fontsize=rp.FS["label"], color=rp.TEXT)
     fig.text(0.008, 2.2 / hoehe, f"Marks: median. Bars: range\nof the {ncl} clusterings.", ha="left", va="bottom", fontsize=rp.FS["annot"], color=rp.TEXT_MUTED,
              style="italic", linespacing=1.2)
-    griffe = [Line2D([0], [0], color=hell(rp.NEUTRAL_FILL), lw=breite, marker="o", markerfacecolor=rp.NEUTRAL_FILL, markeredgecolor="white", markeredgewidth=0.4, markersize=punkt,
-                     label="Topics of the main run that re-emerge (A)"),
-              Line2D([0], [0], color=SPANNE_GRAU, lw=breite, marker="s", markerfacecolor="white", markeredgecolor=rp.TEXT, markeredgewidth=0.8, markersize=punkt * 0.86,
-                     label="Re-emerged topics with the same dominant configuration (A)"),
-              Line2D([0], [0], color="none", marker="D", markerfacecolor=rp.TEXT, markeredgecolor="white", markeredgewidth=0.5, markersize=punkt * 1.2, label="Main run (B)"),
-              Line2D([0], [0], color=SPANNE_GRAU, lw=breite, marker="o", markerfacecolor="#8f8f8f", markeredgecolor="#4d4d4d", markeredgewidth=0.4, markersize=punkt,
-                     label=f"Clusterings with other UMAP seeds ($n$ = {ncl}) (B)")]
-    fig.legend(handles=griffe, loc="upper center", ncol=2, bbox_to_anchor=(0.53, 1.0), columnspacing=2.0, handlelength=2.2)
+    kurz = [FELD_KURZ.get(e["feld"], e["feld"]) for e in wk]
+    eintraege = [(rp.je_feld(kurz, lambda k: Line2D([0], [0], color=rp.feld_farbe(k, "spanne"), lw=breite, marker="o", markerfacecolor=rp.feld_farbe(k), markeredgecolor="white",
+                                                    markeredgewidth=0.4, markersize=punkt)), "Topics of the main run that re-emerge (A)"),
+                 (rp.je_feld(kurz, lambda k: Line2D([0], [0], color=rp.feld_farbe(k, "hell"), lw=breite, marker="s", markerfacecolor="white", markeredgecolor=rp.feld_farbe(k),
+                                                    markeredgewidth=0.9, markersize=punkt * 0.86)), "Re-emerged topics with the same dominant configuration (A)"),
+                 (Line2D([0], [0], color="none", marker="D", markerfacecolor=rp.TEXT, markeredgecolor="white", markeredgewidth=0.5, markersize=punkt * 1.2), "Main run (B)"),
+                 (Line2D([0], [0], color=SPANNE_GRAU, lw=breite, marker="o", markerfacecolor="#8f8f8f", markeredgecolor="#4d4d4d", markeredgewidth=0.4, markersize=punkt),
+                  f"Clusterings with other UMAP seeds ($n$ = {ncl}) (B)")]
+    rp.legende(fig, eintraege, loc="upper center", ncol=2, bbox_to_anchor=(0.53, 1.0), columnspacing=2.0, handlelength=2.8)
     pruefe_layout(fig, "FigC1")
     rp.save(fig, "FigC1_stability_across_clusterings", "double", out_dir or OUT_DIR, note=f"{n} Fenster, {ncl} Clusterungen je Fenster; Spannen aus der Zusammenfassung")
     return werte
@@ -705,8 +714,9 @@ def figG1_boundary_shift(gv: list, out_dir: Path = None) -> dict:
         ax.set_xlim(0, 100); ax.set_ylim(n - 0.5, -0.5)
         for i, e in enumerate(gv):
             lo, med, hi = e[reihe]["spanne"]
-            ax.plot([lo, hi], [i, i], color=SPANNE_GRAU, lw=breite + 2.4, solid_capstyle="butt", zorder=2)
-            ax.plot([med, med], [i - 0.30, i + 0.30], color=rp.TEXT_MUTED, lw=0.9, zorder=3)
+            k_ = e.get("kurz") or FELD_KURZ.get(e["feld"], e["feld"])
+            ax.plot([lo, hi], [i, i], color=rp.feld_farbe(k_, "spanne"), lw=breite + 2.4, solid_capstyle="butt", zorder=2)
+            ax.plot([med, med], [i - 0.30, i + 0.30], color=rp.feld_farbe(k_), lw=1.2, zorder=3)
             # die zwei Richtungen leicht uebereinander: bei gleichem Wert laege sonst ein Dreieck auf dem anderen
             ax.scatter([e[reihe]["frueher"]], [i - 0.17], s=(punkt * 1.25) ** 2, marker="<", facecolor=rp.TEXT, edgecolor="white", linewidth=0.5, zorder=5)
             ax.scatter([e[reihe]["spaeter"]], [i + 0.17], s=(punkt * 1.25) ** 2, marker=">", facecolor="white", edgecolor=rp.TEXT, linewidth=0.8, zorder=5)
@@ -721,11 +731,12 @@ def figG1_boundary_shift(gv: list, out_dir: Path = None) -> dict:
     axes[0].set_yticks(range(n))
     axes[0].set_yticklabels([f"{e.get('kurz') or FELD_KURZ.get(e['feld'], e['feld'])}, {jahre_text(*e['jahre']) if e['jahre'] else 'phase ' + str(e['nr'])}\n{e['topics']} topics" for e in gv],
                             linespacing=1.2)
-    griffe = [Line2D([0], [0], color=SPANNE_GRAU, lw=breite + 2.4, marker="|", markeredgecolor=rp.TEXT_MUTED, markeredgewidth=0.9, markersize=6.5,
-                     label=f"Clusterings with other UMAP seeds ($n$ = {ncl}): range and median"),
-              Line2D([0], [0], color="none", marker="<", markerfacecolor=rp.TEXT, markeredgecolor="white", markeredgewidth=0.5, markersize=punkt * 1.25, label="Boundaries one year earlier"),
-              Line2D([0], [0], color="none", marker=">", markerfacecolor="white", markeredgecolor=rp.TEXT, markeredgewidth=0.8, markersize=punkt * 1.25, label="Boundaries one year later")]
-    fig.legend(handles=griffe, loc="upper center", ncol=3, bbox_to_anchor=(0.53, 1.0), columnspacing=2.0, handlelength=2.2)
+    kurz = [e.get("kurz") or FELD_KURZ.get(e["feld"], e["feld"]) for e in gv]
+    eintraege = [(rp.je_feld(kurz, lambda k: Line2D([0], [0], color=rp.feld_farbe(k, "spanne"), lw=breite + 2.4, solid_capstyle="butt", marker="|", markeredgecolor=rp.feld_farbe(k),
+                                                    markeredgewidth=1.2, markersize=6.5)), f"Clusterings with other UMAP seeds ($n$ = {ncl}): range and median"),
+                 (Line2D([0], [0], color="none", marker="<", markerfacecolor=rp.TEXT, markeredgecolor="white", markeredgewidth=0.5, markersize=punkt * 1.25), "Boundaries one year earlier"),
+                 (Line2D([0], [0], color="none", marker=">", markerfacecolor="white", markeredgecolor=rp.TEXT, markeredgewidth=0.8, markersize=punkt * 1.25), "Boundaries one year later")]
+    rp.legende(fig, eintraege, loc="upper center", ncol=3, bbox_to_anchor=(0.53, 1.0), columnspacing=2.0, handlelength=2.8, handletextpad=0.9)
     for e in gv:
         werte["fenster"][f"{e['feld']}-{e['nr']}"] = {"topics": e["topics"], "jahre": e["jahre"], "wieder": e["wieder"], "gleich": e["gleich"],
                                                        "in_der_spanne": {r_: {k: bool(e[r_]["spanne"][0] - 1e-9 <= e[r_][k] <= e[r_]["spanne"][2] + 1e-9) for k in ("frueher", "spaeter")}
@@ -795,13 +806,13 @@ def _null_zeilen(nm: list) -> list:
     return [f"{e['kurz']}, {jahre_text(*e['jahre']) if e['jahre'] else 'phase ' + str(e['nr'])}\n{e['topics']} topics" for e in nm]
 
 
-def _null_legende(fig, nm: list, marke: dict, x: float = 0.53) -> None:
+def _null_legende(fig, nm: list, beobachtet, x: float = 0.53) -> None:
+    """beobachtet: Griff fuer den beobachteten Wert, bei FigN1 je Feld (rp.je_feld)."""
     reps = {e["replikate"] for e in nm}
     assert len(reps) == 1, f"Fenster mit verschieden vielen Replikaten: {sorted(reps)}"
-    griffe = [Line2D([0], [0], color=NULL_GRAU[m], lw=3.4, marker="|", markeredgecolor=rp.TEXT, markeredgewidth=0.8, markersize=6.0, label=NULL_NAME[m]) for m in NULLMODELLE]
-    griffe.append(Line2D([0], [0], color="none", label="Observed", **marke))
-    griffe.append(Line2D([0], [0], color="none", marker="none", label=f"Bars: central 95 % of {tsd(reps.pop())} replicates, tick: mean"))
-    fig.legend(handles=griffe, loc="upper center", ncol=2, bbox_to_anchor=(x, 1.0), columnspacing=2.4, handlelength=2.2)
+    eintraege = [(Line2D([0], [0], color=NULL_GRAU[m], lw=3.4, marker="|", markeredgecolor=rp.TEXT, markeredgewidth=0.8, markersize=6.0), NULL_NAME[m]) for m in NULLMODELLE]
+    eintraege += [(beobachtet, "Observed"), (Line2D([0], [0], color="none", marker="none"), f"Bars: central 95 % of {tsd(reps.pop())} replicates, tick: mean")]
+    rp.legende(fig, eintraege, loc="upper center", ncol=2, bbox_to_anchor=(x, 1.0), columnspacing=2.4, handlelength=2.2)
 
 
 def _null_baender(ax, i: int, e: dict, wert, faktor: float = 1.0, modelle=NULLMODELLE) -> None:
@@ -823,7 +834,7 @@ def figN1_null_model(nm: list, out_dir: Path = None) -> dict:
     hoehe = 31.0 + 9.4 * n
     fig, axes = rp.figure("double", height_mm=hoehe, ncols=3, sharey=True)
     fig.subplots_adjust(left=0.142, right=0.985, top=1.0 - 18.5 / hoehe, bottom=12.5 / hoehe, wspace=0.14)
-    marke = dict(marker="D", markerfacecolor=rp.TEXT, markeredgecolor="white", markeredgewidth=0.5, markersize=4.6)
+    marke = lambda k: dict(marker="D", markerfacecolor=rp.feld_farbe(k), markeredgecolor="white", markeredgewidth=0.5, markersize=4.6)  # noqa: E731
     wechsel = [i for i in range(1, n) if nm[i]["feld"] != nm[i - 1]["feld"]]
     alle = lambda mass, modelle: [v for e in nm for m in modelle for v in (e[m][mass]["beobachtet"], *e[m][mass]["spanne"])]  # noqa: E731
     oben_b = max(0.5, round(0.1 * float(np.ceil((max(alle("mean_within_dim_r", ("independent",))) + 0.02) / 0.1 - 1e-9)), 1))
@@ -840,7 +851,7 @@ def figN1_null_model(nm: list, out_dir: Path = None) -> dict:
         ax.set_xlim(*grenzen); ax.set_ylim(n - 0.5, -0.5)
         for i, e in enumerate(nm):
             _null_baender(ax, i, e, lambda d, mass=mass: d[mass], faktor, modelle)
-            ax.plot([faktor * e["independent"][mass]["beobachtet"]], [i], linestyle="none", zorder=5, **marke)
+            ax.plot([faktor * e["independent"][mass]["beobachtet"]], [i], linestyle="none", zorder=5, **marke(e["kurz"]))
         if grenzen[0] < 0:
             ax.axvline(0, color=rp.REF_LINE, lw=0.6, zorder=1)
         ax.xaxis.set_major_locator(FixedLocator(ticks))
@@ -854,7 +865,7 @@ def figN1_null_model(nm: list, out_dir: Path = None) -> dict:
             ax.axhline(i - 0.5, color=rp.REF_LINE, lw=0.5, zorder=1)
     axes[0].set_yticks(range(n))
     axes[0].set_yticklabels(_null_zeilen(nm), linespacing=1.2)
-    _null_legende(fig, nm, marke)
+    _null_legende(fig, nm, rp.je_feld([e["kurz"] for e in nm], lambda k: Line2D([0], [0], color="none", **marke(k))))
     werte = {"replikate": nm[0]["replikate"], "fenster": {}}
     for e in nm:
         werte["fenster"][f"{e['feld']}-{e['nr']}"] = {
@@ -893,7 +904,7 @@ def figN2_configuration_shares_null(nm: list, out_dir: Path = None) -> dict:
             ax.axhline(i - 0.5, color=rp.REF_LINE, lw=0.5, zorder=1)
     axes[0].set_yticks(range(n))
     axes[0].set_yticklabels(_null_zeilen(nm), linespacing=1.2)
-    _null_legende(fig, nm, dict(marker="D", markerfacecolor="white", markeredgecolor=rp.TEXT, markeredgewidth=0.7, markersize=4.6))
+    _null_legende(fig, nm, Line2D([0], [0], color="none", marker="D", markerfacecolor="white", markeredgecolor=rp.TEXT, markeredgewidth=0.7, markersize=4.6))
     werte = {"replikate": nm[0]["replikate"], "fenster": {}, "ausserhalb": {m: 0 for m in NULLMODELLE}}
     for e in nm:
         assert all(abs(e["independent"]["anteile"][c]["beobachtet"] - e["block"]["anteile"][c]["beobachtet"]) < 1e-9 for c in e["block"]["anteile"]), \
@@ -1109,9 +1120,12 @@ def figA8_robust_weak_signals(bel: dict, tabelle: Path = PHASENTABELLE, daten: P
     ax.text(4.5 + 1.95, -0.85, "$\\Delta$", ha="center", va="bottom", fontsize=rp.FS["label"], color=rp.TEXT, clip_on=False)
     ax.axis("off")
     cax = fig.add_axes([links_mm / B, 20.5 / H, 5 * zelle_mm / B, 2.6 / H])
-    cb = fig.colorbar(rp.plt.cm.ScalarMappable(norm=norm, cmap=rp.CMAP_DIV), cax=cax, orientation="horizontal", extend="both")
+    # Ohne Spitzen: Die Farben enden bei -2 und 2, Werte jenseits davon tragen die Endfarbe (ihre Zahl steht in der Zelle). Das sagen
+    # die Enden der Skala als "kleiner oder gleich" und "groesser oder gleich". Bis 26.12.2026 standen dort Spitzen, die wie eine
+    # Fortsetzung der Skala wirkten.
+    cb = fig.colorbar(rp.plt.cm.ScalarMappable(norm=norm, cmap=rp.CMAP_DIV), cax=cax, orientation="horizontal")
     cb.set_label("Dimension score (mean of z-standardised indicators)"); cb.ax.tick_params(labelsize=rp.FS["tick"], width=0.5); cb.outline.set_linewidth(0.5)
-    cb.set_ticks([-2, -1, 0, 1, 2]); cb.set_ticklabels([minus(f"{v:d}") for v in (-2, -1, 0, 1, 2)])
+    cb.set_ticks([-2, -1, 0, 1, 2]); cb.set_ticklabels(["$\\leq$ " + minus("-2"), minus("-1"), "0", "1", "$\\geq$ 2"])
     namen = [f"{k}: {n[0].lower() + n[1:]}" for k, n in zip(rp.DIM_EN_CODES, rp.DIM_EN_NAMES)]
     fig.text(0.5, 1.2 / H, "      ".join(namen[:3]) + "\n" + "      ".join(namen[3:]), ha="center", va="bottom", fontsize=rp.FS["annot"], color=rp.TEXT, linespacing=1.25)
     rp.pruefe_layout(fig, "FigA8")

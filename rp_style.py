@@ -22,7 +22,13 @@ Palette (validiert mit dem dataviz-Validator, alle Paare, Weissflaeche):
     Schlechtestes CVD-Paar (protan/deutan) Delta E 11.8, Normalsicht >= 16.8;
     Graustufenwerte 100 / 68 / 160 / 128 (0 bis 255), also auch im Druck trennbar.
 Zweitkodierung ist Pflicht: Marker o / s / ^ / D, Linientypen -, --, -., :,
-Schraffuren fuer Flaechen. Phasenvergleiche laufen monochrom (Schwarz gegen Grau).
+Schraffuren fuer Flaechen. Zwei Phasen in derselben Achse laufen monochrom (Schwarz gegen Grau).
+Felder (seit 26.12.2026, FIELD_COLOR): Reihen ohne Konfiguration tragen die Farbe ihres Felds.
+    Quantum Computing (QC)   #006c5b  (Gruen, L 0.48; Graustufenwert 74)
+    PIC                      #6c2b6f  (Violett, L 0.41; Graustufenwert 70)
+    Schlechtestes Paar aller sechs Farben: Normalsicht 15.3, protan 8.3, deutan 8.4.
+Im PDF steht kein Rasterbild: Matrizen zeichnet flaeche(), save() haelt die Farbbalken als Vektor und meldet ein Bild
+aus imshow als Befund.
 """
 from __future__ import annotations
 
@@ -99,12 +105,46 @@ RC = {
 }
 matplotlib.rcParams.update(RC)
 
-# Klassenfarben sind fuer Konfigurationen reserviert. Groessen, die keine Konfiguration
-# sind (Haeufigkeiten, Wahrscheinlichkeiten, eine einzelne Serie), tragen NEUTRAL_FILL,
-# geordnete Stufen die Graustufen in STEP_GREY.
-NEUTRAL_FILL = "#3a74b0"
-NEUTRAL_EDGE = "#1f4e79"
+# Farbe hat in allen Abbildungen eine feste Bedeutung (Entscheidung vom 26.12.2026). Sie nennt die Konfiguration (CLASS_COLOR), das Feld
+# (FIELD_COLOR) oder das Vorzeichen eines Werts (CMAP_DIV). Eine Reihe ohne Konfiguration traegt die Farbe ihres Felds: Quantum Computing
+# Gruen, PIC Violett. Schwarz steht fuer den Hauptlauf und fuer angepasste Modelle, Grau fuer das, womit verglichen wird (Nullmodelle,
+# Zufall, Zonen, Bezugslinien). Vorher trugen Reihen ohne Konfiguration teils ein neutrales Blau, das im Farbton beim Blau von
+# Emergent lag, teils Schwarz und Grau.
+# Die zwei Feldfarben sind so gewaehlt, dass alle 15 Paare der sechs Farben unterscheidbar bleiben: Abstand in OKLab (mal 100)
+# mindestens 15 bei Normalsicht und mindestens 8 bei Protanopie und Deuteranopie (Modell von Machado et al. 2009). Test L24 rechnet
+# das nach. Gedruckt wird moeglicherweise in Graustufen; deshalb tragen Reihen in derselben Achse zusaetzlich Marke, Linie oder Muster.
+FIELD_COLOR = {"QC": "#006c5b", "PIC": "#6c2b6f"}            # Schluessel: Kurznamen der Felder aus der Phasentabelle
+# Ohne Feld (der berichtete Lauf vom Mai, ein Feld ohne eigene Farbe) gelten Graustufen. NEUTRAL_MARK ist dunkler als das Grau von
+# Complement (#808080), damit eine neutrale Reihe neben den Konfigurationen nicht wie Complement aussieht.
+NEUTRAL_FILL = "#6b6b6b"
+NEUTRAL_MARK = "#333333"
+NEUTRAL_LIGHT = "#bdbdbd"
+NEUTRAL_HELL = "#e2e2e2"
 STEP_GREY = ["#d0d0d0", "#8f8f8f", "#4a4a4a"]
+# Rollen einer Reihe: Anteil Weiss in der Farbe des Felds und der neutrale Ton
+ROLLEN = {"marke": (0.0, NEUTRAL_MARK),                       # Marken und Linien
+          "flaeche": (0.18, NEUTRAL_FILL),                    # Balken eines Histogramms
+          "spanne": (0.58, NEUTRAL_LIGHT),                    # Spannen und Baender hinter einer Marke derselben Farbe
+          "hell": (0.80, NEUTRAL_HELL)}                       # Kaesten, zweite Spanne, unterlegte Balken
+STUFEN_WEISS = (0.70, 0.36, 0.0)                              # drei geordnete Stufen, hell nach dunkel
+
+
+def aufhellen(farbe: str, weiss: float) -> str:
+    """Farbe mit Weiss gemischt (Anteil 0 bis 1). Deckend statt durchscheinend: Gitterlinien darunter scheinen nicht durch."""
+    assert 0.0 <= weiss <= 1.0, weiss
+    return "#" + "".join(f"{round(c + (255 - c) * weiss):02x}" for c in (int(farbe[i:i + 2], 16) for i in (1, 3, 5)))
+
+
+def feld_farbe(feld, rolle: str = "marke") -> str:
+    """Farbe einer Reihe ohne Konfiguration, nach dem Kurznamen ihres Felds (QC, PIC) und ihrer Rolle (ROLLEN)."""
+    weiss, neutral = ROLLEN[rolle]
+    return aufhellen(FIELD_COLOR[feld], weiss) if feld in FIELD_COLOR else neutral
+
+
+def feld_stufen(feld) -> list:
+    """Drei geordnete Stufen in der Farbe des Felds, hell nach dunkel (etwa drei Staerken des Rauschens)."""
+    return [aufhellen(FIELD_COLOR[feld], w) for w in STUFEN_WEISS] if feld in FIELD_COLOR else list(STEP_GREY)
+
 
 TEXT = "#111111"
 TEXT_MUTED = "#555555"
@@ -169,8 +209,9 @@ DIM_EN_NAMES = [DIM_EN[d][0] for d in DIM_DE]
 DIM_EN_CODES = [DIM_EN[d][1] for d in DIM_DE]
 
 # --------------------------------------------------------------- Farbkarten
-# sequentiell: ein Farbton (Blau), hell nach dunkel; Graustufen monoton
-CMAP_SEQ = LinearSegmentedColormap.from_list("rp_blues", ["#f5f8fc", "#c6d7ea", "#7fa5cf", "#3a74b0", "#07519d"])
+# sequentiell: Graustufen, hell nach dunkel (bis 26.12.2026 Blau, das im Farbton beim Blau von Emergent lag)
+SEQ_STUFEN = ["#f7f7f7", "#d9d9d9", "#a6a6a6", "#6b6b6b", "#2b2b2b"]
+CMAP_SEQ = LinearSegmentedColormap.from_list("rp_greys", SEQ_STUFEN)
 # divergierend: Blau, Weiss, Vermillion (Vorzeichen zusaetzlich als Zahl in die Zelle schreiben)
 CMAP_DIV = LinearSegmentedColormap.from_list("rp_div", ["#07519d", "#7fa5cf", "#f4f4f4", "#e39a7a", "#bb4717"])
 
@@ -375,6 +416,79 @@ def ringwerte_freistellen(fig, achsen, bisher: float, schritt: float = 2.0, abst
     return beste[1]
 
 
+def je_feld(felder, bau):
+    """Griff einer Legende fuer eine Reihe, die in mehreren Feldern vorkommt. bau(feld) liefert den Griff in der Farbe eines Felds.
+    Tragen die Felder verschiedene Farben, kommen die Griffe als Tupel zurueck; legende() stellt sie nebeneinander."""
+    je = {}
+    for f in felder:
+        je.setdefault(feld_farbe(f), f)
+    griffe = tuple(bau(f) for f in je.values())
+    return griffe[0] if len(griffe) == 1 else griffe
+
+
+# Legende innerhalb einer Achse: weisser Grund ohne Rahmen, damit Gitterlinien nicht durch die Namen laufen
+LEGENDE_WEISS = dict(frameon=True, facecolor="white", edgecolor="none", framealpha=1.0, borderpad=0.15)
+
+
+def legende(ziel, eintraege, **kw):
+    """Legende aus Paaren (Griff, Name) an einer Abbildung oder einer Achse; ein Griff darf ein Tupel aus je_feld sein."""
+    from matplotlib.legend_handler import HandlerTuple
+    griffe, namen = zip(*eintraege)
+    return ziel.legend(handles=list(griffe), labels=list(namen), handler_map={tuple: HandlerTuple(ndivide=None, pad=0.35)}, **kw)
+
+
+def flaeche(ax, werte, cmap, vmin: float, vmax: float, aspect="equal"):
+    """Farbflaeche einer Matrix als Vektorgrafik: eine Flaeche je Wert. Lage und Achsen wie bei ax.imshow (Mitte der Zellen auf
+    ganzen Zahlen, erste Zeile oben, Ebene 0), damit Beschriftungen und Linien an ihren Stellen bleiben. Ein Bild aus imshow steht
+    im PDF als Rasterbild in der Aufloesung der Abbildung; am 26.12.2026 lagen solche Bilder bis 0,67 pt neben ihrem Rahmen.
+    Zellen ohne Wert (maskiert oder NaN) tragen die Farbe, die die Farbkarte fuer fehlende Werte nennt (sonst bleiben sie leer)."""
+    w = np.ma.masked_invalid(np.ma.asarray(werte, dtype=float))
+    nz, ns = w.shape
+    netz = ax.pcolormesh(np.arange(ns + 1) - 0.5, np.arange(nz + 1) - 0.5, w, cmap=cmap, vmin=vmin, vmax=vmax, shading="flat",
+                         edgecolors="face", linewidth=FUGE_PT, rasterized=False, zorder=0)
+    ax.set_xlim(-0.5, ns - 0.5)
+    ax.set_ylim(nz - 0.5, -0.5)
+    ax.set_aspect(aspect)
+    return netz
+
+
+# Rand in der Farbe der Flaeche: Benachbarte Flaechen ueberdecken sich um die halbe Breite, sonst zeigen manche Betrachter von PDF
+# zwischen ihnen feine helle Linien.
+FUGE_PT = 0.2
+
+
+def als_vektor(fig) -> None:
+    """Haelt Farbbalken und Farbflaechen im PDF als Vektorgrafik. matplotlib rastert den Verlauf eines Farbbalkens ab 50 Stufen in
+    der Aufloesung der Abbildung; als Bild mit 100 dpi lag er bis 0,67 pt neben seinem Rahmen (Befund vom 26.12.2026). save() ruft
+    dies vor dem Speichern auf."""
+    for ax in fig.axes:
+        for c in ax.collections:
+            if isinstance(c, _mcoll.QuadMesh):
+                c.set_rasterized(False)
+                if len(c.get_edgecolor()) == 0:
+                    c.set_edgecolor("face")
+                    c.set_linewidth(FUGE_PT)
+
+
+def raster_befunde(fig) -> list:
+    """Teile der Abbildung, die im PDF als Rasterbild stuenden: Bilder aus imshow und alles, was gerastert gezeichnet wird.
+    Jeder Eintrag ist ("raster", Text). Im PDF der Abbildungen soll kein Rasterbild stehen."""
+    befunde = []
+    for i, ax in enumerate(fig.axes):
+        for b in ax.images:
+            befunde.append(("raster", f"Feld {i + 1}: Bild mit {b.get_array().shape[1]} mal {b.get_array().shape[0]} Zellen (imshow); als Vektor mit flaeche() zeichnen"))
+        for k in ax.get_children():
+            if k not in ax.images and getattr(k, "get_rasterized", lambda: False)():
+                befunde.append(("raster", f"Feld {i + 1}: {type(k).__name__} wird gerastert gezeichnet"))
+    return befunde
+
+
+def rasterbilder_im_pdf(pfad) -> int:
+    """Zahl der Bildobjekte in einem PDF von matplotlib (/Subtype /Image). Ein Rasterbild mit durchsichtigen Stellen zaehlt
+    doppelt (Bild und Maske); null heisst: reine Vektorgrafik."""
+    return Path(pfad).read_bytes().count(b"/Subtype /Image")
+
+
 def ink(color) -> str:
     """Schwarz oder Weiss, je nach Helligkeit der Flaeche (statt nach dem Betrag des Werts)."""
     import matplotlib.colors as _mc
@@ -427,26 +541,29 @@ def save(fig, name: str, width: str, out_dir: Path | str = "figures_rp", tiff_dp
     """
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
+    als_vektor(fig)                                              # Farbbalken und Farbflaechen bleiben Vektorgrafik
     befunde = abstand = ueber = None
     if LAYOUT in ("melden", "streng"):
         mess = _textkaesten(fig)                                 # einmal messen: Befunde, Abstand vom Rand und Ueberdeckung aus denselben Kaesten
-        befunde = layout_befunde(fig, kaesten=mess)
+        befunde = layout_befunde(fig, kaesten=mess) + raster_befunde(fig)
         abstand = rand_abstand(fig, kaesten=mess)[0]
         ueber = text_ueberdeckung(fig, kaesten=mess)[0]
         LAYOUT_BEFUNDE[name] = befunde
         if befunde:
             arten = [b[0] for b in befunde]
             print(f"  LAYOUT {name}: {len(befunde)} Befunde ({arten.count('rand')} Rand, {arten.count('ueberdeckung')} Ueberdeckung, "
-                  f"{arten.count('daten')} Daten)")
-            ohne = name.startswith(LAYOUT_OHNE_TEXTE)           # dort nur die Befunde zu den Daten: sie nennen nur Zahlen
-            for art, text in [b for b in befunde if b[0] == "daten" or not ohne][:12]:
+                  f"{arten.count('daten')} Daten" + (f", {arten.count('raster')} Raster" if "raster" in arten else "") + ")")
+            ohne = name.startswith(LAYOUT_OHNE_TEXTE)           # dort nur die Befunde zu den Daten und zum Raster: sie nennen nur Zahlen
+            for art, text in [b for b in befunde if b[0] in ("daten", "raster") or not ohne][:12]:
                 print(f"    LAYOUT-Text {name}: {text}")
             if LAYOUT == "streng":
                 plt.close(fig)
                 raise AssertionError(f"{name}: {len(befunde)} Befunde im Layout")
     w_in, h_in = fig.get_size_inches()
     meta = {"Title": name, "Author": "", "Creator": "matplotlib", "Subject": ""}   # keine Autorenhinweise (Doppelblind)
-    fig.savefig(out / f"{name}.pdf", format="pdf", metadata=meta)
+    # dpi wirkt im PDF nur auf gerasterte Teile. Es soll keine geben (als_vektor, flaeche); entstuende doch einer, laege er mit 600 dpi
+    # hoechstens 0,06 pt neben seinem Rahmen.
+    fig.savefig(out / f"{name}.pdf", format="pdf", metadata=meta, dpi=tiff_dpi)
     import io
     from PIL import Image
     buf = io.BytesIO()
@@ -637,6 +754,8 @@ def write_manifest(out_dir: Path | str = "figures_rp") -> None:
         "markers": {CLASS_EN[c]: CLASS_MARKER[c] for c in CLASS_ORDER},
         "linestyles": {CLASS_EN[c]: CLASS_LS[c] for c in CLASS_ORDER},
         "phases": {str(k): v for k, v in PHASE_COLOR.items()},
-        "sequential": ["#f5f8fc", "#c6d7ea", "#7fa5cf", "#3a74b0", "#07519d"],
+        "sequential": SEQ_STUFEN,
+        "fields": FIELD_COLOR,
+        "neutral": {"fill": NEUTRAL_FILL, "mark": NEUTRAL_MARK, "light": NEUTRAL_LIGHT, "pale": NEUTRAL_HELL},
         "diverging": ["#07519d", "#7fa5cf", "#f4f4f4", "#e39a7a", "#bb4717"],
         "font": active_font(), "font_sizes_pt": FS, "widths_mm": WIDTH_MM}, indent=2))
