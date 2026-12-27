@@ -80,7 +80,7 @@ HIER = Path(__file__).resolve().parent
 sys.path.insert(0, str(HIER))
 ERGEBNIS = []
 # dieselbe Suche wie in test_paper_figures_felder.py (F15)
-FREMD = re.compile(r"UMAP|(?<![a-z])re-emerg|Weak Signals|flip|corpus|T0 |Baseline margin|\$\\Delta(?! m)|\d %", re.I)
+FREMD = re.compile(r"UMAP|(?<![a-z])re-emerg|Weak Signals|flip|corpus|T0 |Baseline margin|\b(?:main|control) run\b|\$\\Delta(?! m)|\d %", re.I)
 alle_texte = {}
 KLASSEN = ["m_ws", "m_ec", "m_trend", "m_latent"]          # Reihenfolge wie in den Abbildungen: Weak Signal, Emergent, Trend, Complement
 

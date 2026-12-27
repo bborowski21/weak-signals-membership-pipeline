@@ -32,7 +32,7 @@
   F16 FigA8: Die Spalten folgen der Reihenfolge der Dimensionen in den Tabellen des Papers (PE, DI, DS, EO, IP), und jeder Wert steht
       unter seinem Kuerzel.
   F15 Worte: In keiner gezeichneten Abbildung steht ein Ausdruck, den das Paper nicht verwendet (UMAP, re-emerge, Weak Signals als
-      Name der Konfiguration, flip, corpus, das Zeichen fuer die Margin); Prozentzeichen ohne Abstand.
+      Name der Konfiguration, flip, corpus, main run, das Zeichen fuer die Margin); Prozentzeichen ohne Abstand.
 
 Aufruf (im Pipelineordner, braucht numpy, pandas, matplotlib, Pillow):  python3 -I -B test_paper_figures_felder.py
 """
@@ -54,7 +54,7 @@ HIER = Path(__file__).resolve().parent
 sys.path.insert(0, str(HIER))
 ERGEBNIS = []
 # Ausdruecke, die das Paper nicht verwendet: je Abbildung wuerden sie einen Begriff einfuehren, den der Leser nirgends erklaert findet
-FREMD = re.compile(r"UMAP|(?<![a-z])re-emerg|Weak Signals|flip|corpus|T0 |Baseline margin|\$\\Delta(?! m)|\d %", re.I)
+FREMD = re.compile(r"UMAP|(?<![a-z])re-emerg|Weak Signals|flip|corpus|T0 |Baseline margin|\b(?:main|control) run\b|\$\\Delta(?! m)|\d %", re.I)
 alle_texte = {}
 
 
@@ -760,8 +760,8 @@ def main() -> int:
     # ---- F15: Worte des Papers in allen Abbildungen, die hier gezeichnet worden sind
     fremd = [(n_, t_) for n_, ts_ in sorted(alle_texte.items()) for t_ in sorted(ts_) if FREMD.search(t_)]
     ok(len(alle_texte) >= 12 and not fremd, f"F15 {len(alle_texte)} Abbildungen ohne Ausdruck, den das Paper nicht verwendet" + (f": {fremd[:4]}" if fremd else ""))
-    ok(all(FREMD.search(x_) for x_ in ("Clusterings with other UMAP seeds", "Re-emerging topics", "topics that re-emerge", "43 Weak Signals", "Flip rate", "corpus baseline", "margin $\\Delta$", "95 % of"))
-       and not any(FREMD.search(x_) for x_ in ("pre-emergence", "Weak Signal topics", "Mean $\\Delta m_{\\mathrm{ws}}$", "95% range", "Share (%)")), "F15 der Suchausdruck trifft die alten Worte und laesst die neuen stehen")
+    ok(all(FREMD.search(x_) for x_ in ("Clusterings with other UMAP seeds", "Re-emerging topics", "topics that re-emerge", "43 Weak Signals", "Flip rate", "corpus baseline", "Main run (B)", "the control run", "margin $\\Delta$", "95 % of"))
+       and not any(FREMD.search(x_) for x_ in ("pre-emergence", "Weak Signal topics", "Main analysis (B)", "Monte Carlo runs", "Mean $\\Delta m_{\\mathrm{ws}}$", "95% range", "Share (%)")), "F15 der Suchausdruck trifft die alten Worte und laesst die neuen stehen")
 
     fehler = [t for b_, t in ERGEBNIS if not b_]
     print(f"\n{len(ERGEBNIS)} Pruefungen, {len(fehler)} Fehler")

@@ -656,7 +656,7 @@ def fig4_perturbation_flip(data: dict) -> None:
         assert float(x.max()) <= upper and float(y.max()) <= oben, "Fig5: Topics ausserhalb der Achse"
         ax.xaxis.set_major_locator(FixedLocator(ticks))
         ax.yaxis.set_major_locator(FixedLocator([round(0.2 * k, 1) for k in range(int(round(oben / 0.2)) + 1)]))
-        ax.set_xlabel("Margin in the main run")
+        ax.set_xlabel("Margin in the main analysis")
         rp.grid(ax)
         if len(fen) == 2:
             rp.panel(ax, letter)

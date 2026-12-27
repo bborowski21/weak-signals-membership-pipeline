@@ -311,14 +311,14 @@ def figT1_transitions(ueb: dict, out_dir: Path = None, tabelle: Path = None) -> 
 
     # ---- Legende ueber beiden Feldern
     ncl = ueb[paare[0]]["n_clusterungen"]
-    griffe = [Line2D([0], [0], color="none", marker="D", markerfacecolor=rp.TEXT, markeredgecolor="white", markeredgewidth=0.5, markersize=punkt * 1.25, label="Main run"),
+    griffe = [Line2D([0], [0], color="none", marker="D", markerfacecolor=rp.TEXT, markeredgecolor="white", markeredgewidth=0.5, markersize=punkt * 1.25, label="Main analysis"),
               Line2D([0], [0], color="none", marker="o", markerfacecolor=farbe, markeredgecolor="white", markeredgewidth=0.4, markersize=punkt,
                      label=f"Clusterings with other random seeds ($n$ = {ncl})")]
     if pu:
         griffe += [Line2D([0], [0], color=rp.TEXT, lw=1.0, label="Median of the clusterings (B)"), _BandGriff(label="Random pairing: expectation and 95% range (A)")]
     else:
         griffe += [_BandGriff(label="Random pairing: expectation and 95% range")]
-    fig.legend(handles=griffe, loc="upper center", ncol=len(griffe), bbox_to_anchor=(0.53 if pu else 0.50, 1.0), columnspacing=1.6,   # ohne (B) fuellt sie die Breite
+    fig.legend(handles=griffe, loc="upper center", ncol=len(griffe), bbox_to_anchor=(0.50, 1.0), columnspacing=1.6,   # fuellt die Breite fast aus
                handler_map={_BandGriff: _BandZeichner()})
     pruefe_layout(fig, "FigT1")
     rp.save(fig, "FigT1_transitions_across_clusterings", breite, out_dir or OUT_DIR,
@@ -568,10 +568,10 @@ def figC1_stability(wk: list, out_dir: Path = None) -> dict:
              style="italic", linespacing=1.2)
     kurz = [FELD_KURZ.get(e["feld"], e["feld"]) for e in wk]
     eintraege = [(rp.je_feld(kurz, lambda k: Line2D([0], [0], color=rp.feld_farbe(k, "spanne"), lw=breite, marker="o", markerfacecolor=rp.feld_farbe(k), markeredgecolor="white",
-                                                    markeredgewidth=0.4, markersize=punkt)), "Topics of the main run that recur (A)"),
+                                                    markeredgewidth=0.4, markersize=punkt)), "Topics of the main analysis that recur (A)"),
                  (rp.je_feld(kurz, lambda k: Line2D([0], [0], color=rp.feld_farbe(k, "hell"), lw=breite, marker="s", markerfacecolor="white", markeredgecolor=rp.feld_farbe(k),
                                                     markeredgewidth=0.9, markersize=punkt * 0.86)), "Recurring topics with the same dominant configuration (A)"),
-                 (Line2D([0], [0], color="none", marker="D", markerfacecolor=rp.TEXT, markeredgecolor="white", markeredgewidth=0.5, markersize=punkt * 1.2), "Main run (B)"),
+                 (Line2D([0], [0], color="none", marker="D", markerfacecolor=rp.TEXT, markeredgecolor="white", markeredgewidth=0.5, markersize=punkt * 1.2), "Main analysis (B)"),
                  (Line2D([0], [0], color=SPANNE_GRAU, lw=breite, marker="o", markerfacecolor="#8f8f8f", markeredgecolor="#4d4d4d", markeredgewidth=0.4, markersize=punkt),
                   f"Clusterings with other random seeds ($n$ = {ncl}) (B)")]
     rp.legende(fig, eintraege, loc="upper center", ncol=2, bbox_to_anchor=(0.53, 1.0), columnspacing=2.0, handlelength=2.8)
@@ -711,7 +711,7 @@ def figG1_boundary_shift(gv: list, out_dir: Path = None) -> dict:
     punkt, breite = 4.2, 2.6
     wechsel = [i for i in range(1, n) if gv[i]["feld"] != gv[i - 1]["feld"]]
     werte = {"clusterungen": ncl, "fenster": {}}
-    for ax, reihe, titel, buchstabe in zip(axes, ("wieder", "gleich"), ("Topics of the main run that recur", "Recurring topics with the same dominant configuration"), "AB"):
+    for ax, reihe, titel, buchstabe in zip(axes, ("wieder", "gleich"), ("Topics of the main analysis that recur", "Recurring topics with the same dominant configuration"), "AB"):
         ax.set_xlim(0, 100); ax.set_ylim(n - 0.5, -0.5)
         for i, e in enumerate(gv):
             lo, med, hi = e[reihe]["spanne"]
@@ -1027,8 +1027,8 @@ def figB1_membership_bands(bel: dict, tabelle: Path = PHASENTABELLE, daten: Path
     fig.text((30.0 / B + 1.0 - 17.0 / B) / 2.0, (fuss_mm - 8.6) / H, "Membership", ha="center", va="top", fontsize=rp.FS["label"], color=rp.TEXT)
     griffe = [Line2D([0], [0], color=SPANNE_GRAU, lw=breite, marker="|", markeredgecolor=rp.TEXT_MUTED, markeredgewidth=0.8, markersize=6.0,
                      label="Monte Carlo runs: 5th to 95th percentile and median"),
-              Line2D([0], [0], color="none", marker="D", markerfacecolor=rp.TEXT, markeredgecolor=rp.TEXT, markeredgewidth=0.5, markersize=punkt, label="Main run, dominant configuration"),
-              Line2D([0], [0], color="none", marker="D", markerfacecolor="white", markeredgecolor=rp.TEXT, markeredgewidth=0.5, markersize=punkt, label="Main run, other configurations")]
+              Line2D([0], [0], color="none", marker="D", markerfacecolor=rp.TEXT, markeredgecolor=rp.TEXT, markeredgewidth=0.5, markersize=punkt, label="Main analysis, dominant configuration"),
+              Line2D([0], [0], color="none", marker="D", markerfacecolor="white", markeredgecolor=rp.TEXT, markeredgewidth=0.5, markersize=punkt, label="Main analysis, other configurations")]
     fig.legend(handles=griffe, loc="lower center", ncol=3, bbox_to_anchor=(0.5, 0.0), columnspacing=1.6, handlelength=2.0)
     pruefe_layout(fig, "FigB1")
     n = len(zeilen)
