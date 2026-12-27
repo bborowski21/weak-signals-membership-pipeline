@@ -508,6 +508,92 @@ def fig2_margin_distribution(data: dict) -> None:
     rp.save(fig, "Fig2_margin_distribution", breite, OUT_DIR)
 
 
+def fig2_margin_and_noise(data: dict) -> dict:
+    """Margin und Rauschen in einem Bild, je Fenster eine Spalte: oben die Verteilung der Margin wie in fig2_margin_distribution, unten
+    die Kippwahrscheinlichkeit gegen die Margin wie in fig4_perturbation_flip (Stufe 10 % der Standardabweichung).
+
+    Seit dem Paket A8 (27.12.2026): Das Paper zeigt beide Bilder zusammen, weil das untere den Grund fuer die Grenze der hybriden Zone
+    liefert. Beide Zeilen haben dieselbe x-Achse. Unten steht je Zone das Mittel der Kippwahrscheinlichkeit, denn darauf bezieht sich
+    der Text (Abschnitt 4.5). Die zwei einzelnen Abbildungen bleiben daneben bestehen.
+
+    Rueckgabe: je Fenster die gezeichneten Zahlen."""
+    S = 0.1
+    ZONEN = ((0.0, 0.05), (0.05, 0.10), (0.10, np.inf))
+    fen = list(FENSTER)
+    tabs = {}
+    for ph in fen:
+        pfad, _ = pert_paths(ph)
+        if pfad is None:
+            raise FileNotFoundError(f"Fig2 mit Rauschen: perturbation_topics.csv fehlt fuer {phase_label(ph)}")
+        t = pd.read_csv(pfad).set_index("topic")
+        m = data[ph]["classified"]["margin"]
+        # Beide Zeilen einer Spalte muessen dieselben Topics mit derselben Margin zeigen
+        assert set(t.index) == set(m.index) and np.allclose(t["baseline_margin"].reindex(m.index).values, m.values, atol=1e-6), \
+            f"Fig2 mit Rauschen: {phase_label(ph)}: Topics oder Margin in perturbation_topics.csv passen nicht zu signal_memberships.csv"
+        tabs[ph] = t.reindex(m.index)
+    einzeln = len(fen) == 1
+    breite = "single" if einzeln else "double"
+    fig, axes = rp.figure(breite, height_mm=118 if einzeln else 112, nrows=2, ncols=len(fen))
+    axes = np.asarray(axes).reshape(2, len(fen))
+    upper = margin_axis_upper([data[ph]["classified"]["margin"] for ph in fen])
+    bins = np.arange(0, upper + 0.005, 0.01)
+    hoechste = max(float(t[f"flip_prob_s{S}"].max()) for t in tabs.values())
+    oben = 0.80 if hoechste <= 0.78 else min(1.0, round(0.2 * float(np.ceil((hoechste + 0.02) / 0.2 - 1e-9)), 1))   # wie in Fig5
+    kasten = dict(facecolor="white", edgecolor="none", pad=1.2)                          # die Linien des Rasters laufen nicht durch den Text
+    prozent = lambda v: "below 0.1%" if v < 0.1 else f"{v:.1f}%"                          # noqa: E731
+    werte = {}
+    for k, ph in enumerate(fen):
+        a, b = axes[0, k], axes[1, k]
+        x = data[ph]["classified"]["margin"]
+        y = tabs[ph][f"flip_prob_s{S}"]
+        n = len(x); n05 = int((x < 0.05).sum()); n10 = int((x < 0.10).sum())
+        assert int(np.histogram(x, bins=bins)[0].sum()) == n and float(y.max()) <= oben, "Fig2 mit Rauschen: Topics ausserhalb der Achse"
+        hybride_zone(a)
+        a.hist(x, bins=bins, color=rp.feld_farbe(phase_feld(ph), "flaeche"), edgecolor="white", linewidth=0.3, zorder=2)
+        a.axvline(x.median(), color=rp.TEXT, ls="--", lw=0.8, zorder=3)
+        a.text(0.98, 0.97, f"$n$ = {n} topics\nmedian {x.median():.3f}\nbelow 0.05: {100 * n05 / n:.0f}%\n0.05 to below 0.10: {100 * (n10 - n05) / n:.0f}%\n"
+                           f"at least 0.10: {100 * (n - n10) / n:.0f}%", transform=a.transAxes, ha="right", va="top", fontsize=rp.FS["annot"], color=rp.TEXT,
+               linespacing=1.3, bbox=kasten, zorder=4)
+        a.annotate(phase_label(ph), xy=(0.0, 1.0), xycoords="axes fraction", xytext=(0, 5.0), textcoords="offset points",
+                   fontsize=rp.FS["label"], fontweight="bold", ha="left", va="bottom", color=rp.TEXT, annotation_clip=False)
+        a.yaxis.set_major_locator(MaxNLocator(5, integer=True))
+        a.tick_params(axis="x", labelbottom=False)
+        mittel = []
+        for u, o in ZONEN:
+            drin = (x >= u) & (x < o)
+            mittel.append(100.0 * float(y[drin].mean()) if bool(drin.any()) else None)
+        hybride_zone(b)
+        b.scatter(x.values, y.values, s=11, marker="o", facecolor=rp.feld_farbe(phase_feld(ph)), edgecolor="white", linewidths=0.4, alpha=0.9, zorder=3)
+        b.text(0.98, 0.97, "mean share of replicates\n" + "\n".join(f"{name}: {'no topic' if v is None else prozent(v)}"
+                                                                     for name, v in zip(("below 0.05", "0.05 to below 0.10", "at least 0.10"), mittel)),
+               transform=b.transAxes, ha="right", va="top", fontsize=rp.FS["annot"], color=rp.TEXT, linespacing=1.3, bbox=kasten, zorder=4)
+        b.set_ylim(-0.02, oben)
+        b.yaxis.set_major_locator(FixedLocator([round(0.2 * i, 1) for i in range(int(round(oben / 0.2)) + 1)]))
+        b.set_xlabel("Margin")
+        if k:
+            b.tick_params(axis="y", labelleft=False)
+        for ax in (a, b):
+            ax.set_xlim(-0.006, upper)
+            ax.xaxis.set_major_locator(MultipleLocator(0.1))
+            rp.grid(ax)
+        if not einzeln:
+            rp.panel(a, "ABC"[k], x=-0.015)
+        werte[phase_label(ph)] = {"topics": n, "median": float(x.median()), "unter_005": n05, "unter_010": n10, "rauschen": mittel, "achse_bis": upper, "kipp_bis": oben}
+    axes[0, 0].set_ylabel("Number of topics")
+    axes[1, 0].set_ylabel("Share of noise replicates in which\nthe dominant configuration changes")
+    if einzeln:
+        fig.subplots_adjust(left=0.175, right=0.965, top=0.845, bottom=0.095, hspace=0.12)
+    else:
+        fig.subplots_adjust(left=0.085, right=0.985, top=0.895, bottom=0.095, wspace=0.17, hspace=0.12)
+    fig.align_ylabels(axes[:, 0])
+    from matplotlib.lines import Line2D
+    fig.legend(handles=hybride_griffe() + [Line2D([0], [0], color=rp.TEXT, ls="--", lw=0.8, label="Median")],
+               loc="upper center", ncol=1 if einzeln else 3, bbox_to_anchor=(0.52, 1.0), columnspacing=1.8)
+    rp.pruefe_layout(fig, "Fig2")
+    rp.save(fig, "Fig2_margin_and_noise", breite, OUT_DIR)
+    return werte
+
+
 def _radar_grenzen(data: dict, fen) -> tuple:
     """Grenzen und Teilstriche der Radarachse in Fig3 aus den Daten; die bisherigen Grenzen (-1.2 und 1.0) sind das Mindestmass.
     Liegt ein Profil ausserhalb, waechst die Achse in Schritten von 0,5, statt das Profil abzuschneiden."""

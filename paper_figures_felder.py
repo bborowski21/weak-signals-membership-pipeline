@@ -5,6 +5,8 @@ je Paar benachbarter Phasen zeichnet paper_figures_rp.py; hier stehen die Abbild
 Felder oder mehrere Clusterungen zugleich zeigen. Gelesen werden nur Ergebnisdateien mit Zahlen:
 
   --uebergaenge  Tabelle je Clusterung aus uebergaenge_clusterungen.py (uebergaenge_clusterungen_<feld>.csv)
+  --matrizen     dazu uebergaenge_clusterungen_<feld>.json aus demselben Lauf (Uebergangsmatrix je Clusterung), fuer die Erwartung
+                 bei zufaelliger Paarung in Teil B von FigT1
   --phasenwahl   Ordner mit <feld>/phasenwahl_<feld>.json aus phasenschalter/phasenwahl.py (ab 1.2, mit Eichung)
   --wiederkehr   Zusammenfassung der Clusterungen je Fenster (wiederkehr_zusammenfassung.json): Spannen ueber die
                  Clusterungen als kleinster Wert, Median, groesster Wert
@@ -12,11 +14,14 @@ Felder oder mehrere Clusterungen zugleich zeigen. Gelesen werden nur Ergebnisdat
                  --daten ORDNER (der Ordner, in dem die Ergebnisordner der Felder liegen; Standard: Pipeline-Ordner).
                  Gelesen werden je Fenster signal_memberships.csv, dimension_scores.csv, efa_summary.json und
                  efa_pattern_<k>f.csv
+  --namen        Tabelle mit den Spalten feld, phase, topic, name: von Hand vergebene Namen der Topics, die FigA8 zeigt
   Phasentabelle  phasenschalter/phasen.json (Fenster und Publikationen der Felder)
 
 Abbildungen (Auswahlnamen fuer --only):
   FigT1 transitions_across_clusterings   Uebergaenge zwischen benachbarten Fenstern: Hauptlauf, Clusterungen mit
-                                         anderen Startwerten und zufaellige Paarung; Verbleib der Weak Signals
+                                         anderen Startwerten und zufaellige Paarung; Verbleib der Weak Signals. Mit
+                                         --matrizen zusaetzlich transitions_and_expectation: auch Teil B zeigt Erwartung und
+                                         Spanne bei zufaelliger Paarung, beide Teile haben dieselbe Skala (Haupttext)
   FigW1 corpora_and_windows              Publikationen je Jahr in beiden Feldern mit den Fenstern (Haupttext)
   FigW2 phase_selection                  Phasenwahl je Feld: Jahreswerte, angepasster Verlauf, Bruchjahre mit
                                          Intervallen, Wachstumsraten mit geeichten Intervallen (Supplement)
@@ -31,10 +36,12 @@ Abbildungen (Auswahlnamen fuer --only):
                                          (aus --belastbar, mit --grenze die nach E9), je Topic eine Zeile (Supplement)
   FigA8 robust_weak_signal_profiles      Profile der belastbaren Weak Signals aller Fenster (aus --belastbar; mit --grenze nur
                                          die, die auch die um ein Jahr verschobene Grenze ueberstehen): Tabelle mit Farbe,
-                                         je Topic die fuenf Dimensionsscores, Zugehoerigkeit und Margin
+                                         je Topic die fuenf Dimensionsscores, Zugehoerigkeit und Margin. Mit --namen
+                                         zusaetzlich robust_weak_signals_named: Namen statt Nummern (Haupttext)
   FigM  Abbildungen des Manuskripts fuer die ein bis drei Fenster aus --gruppe nebeneinander: mit --satz haupttext
                                          Fig2 bis Fig6 (Margin, Profile der Konfigurationen, Referenzkohaerenz,
-                                         Kippwahrscheinlichkeit, Ladungen), mit --satz anhang FigA2 bis FigA11 (ohne
+                                         Kippwahrscheinlichkeit, Ladungen) und Fig2N (Margin und Kippwahrscheinlichkeit in
+                                         einem Bild, Datei Fig2_margin_and_noise), mit --satz anhang FigA2 bis FigA11 (ohne
                                          FigA1 und FigA8, die Begriffe oder Zuordnungen der Topics lesen), mit --satz
                                          alle beide. Ein einzelnes Fenster (--gruppe pic:1) ergibt den Satz eines Felds
                                          mit nur einem Fenster. Gezeichnet von paper_figures_rp.py, mit den Namen der
@@ -42,9 +49,9 @@ Abbildungen (Auswahlnamen fuer --only):
 
 Jede Funktion gibt die gezeichneten Zahlen zurueck (fuer Tests und fuer die Pruefung gegen die Quellen).
 
-Aufruf:  python3 paper_figures_felder.py --uebergaenge PFAD.csv --phasenwahl ORDNER --wiederkehr PFAD.json
+Aufruf:  python3 paper_figures_felder.py --uebergaenge PFAD.csv [--matrizen PFAD.json] --phasenwahl ORDNER --wiederkehr PFAD.json
                                          [--gruppe quantum:3,quantum:4,pic:1 [--satz haupttext|anhang|alle] [--daten ORDNER]]
-                                         [--belastbar wiederkehr_je_topic.csv [--grenze ORDNER] [--begriffe]]
+                                         [--belastbar wiederkehr_je_topic.csv [--grenze ORDNER] [--begriffe] [--namen PFAD.csv]]
                                          [--felder quantum,pic] [--only FigT1,FigW1] [--out figures_felder] [--layout aus|melden|streng]
 """
 from __future__ import annotations
@@ -229,8 +236,47 @@ def lade_wiederkehr(pfad: Path, tabelle: Path = PHASENTABELLE) -> list:
 
 
 # ------------------------------------------------------------------ FigT1
-def figT1_transitions(ueb: dict, out_dir: Path = None, tabelle: Path = None) -> dict:
+SPALTE_DER_MATRIX = {"ws_to_ws": "WS", "ws_to_emergent": "Emergent", "ws_to_trend": "Trend", "ws_to_complement": "Complement"}   # Namen in uebergaenge_clusterungen_<feld>.json
+
+
+def lade_zufall(ueb: dict, pfad_csv: Path, pfad_json: Path) -> dict:
+    """Ergaenzt je Paar mit Urteil die Erwartung bei zufaelliger Paarung fuer die Partner der Weak Signals ("ws_zufall").
+
+    Zufaellige Paarung heisst: Die Partner einer Clusterung werden unter ihren Paaren neu verteilt, die Konfigurationen beider Seiten
+    bleiben. Wie viele der n Weak Signals dann einen Partner der Konfiguration k haben, folgt der hypergeometrischen Verteilung (N Paare,
+    davon C mit einem Partner der Konfiguration k). Je Clusterung sind das der Erwartungswert C/N und die zentralen 95 Prozent;
+    gezeichnet werden wie in Teil A die Mediane ueber die Clusterungen. Die Matrizen muessen zur Tabelle je Clusterung passen."""
+    from scipy.stats import hypergeom
+    tab = pd.read_csv(pfad_csv, dtype={"clustering": str})
+    roh = json.loads(Path(pfad_json).read_text(encoding="utf-8"))["pairs"]
+    matrizen = {f"{z['from']}-{z['to']}": z["clusterings"] for z in roh}
+    aus = {p: dict(u) for p, u in ueb.items()}
+    for paar, u in aus.items():
+        if not u["urteil"]:
+            continue
+        assert paar in matrizen, f"{Path(pfad_json).name}: Paar {paar} fehlt"
+        cl = matrizen[paar]
+        d = tab[(tab["pair"] == paar) & (tab["clustering"] != "run")]
+        assert len(cl) == u["n_clusterungen"] == len(d), f"Paar {paar}: {len(cl)} Matrizen, {len(d)} Clusterungen in der Tabelle"
+        je = {k: [] for k, _ in ZIEL}
+        for z, (_, zeile) in zip(cl, d.iterrows()):
+            m = z["matrix"]
+            N, n = sum(v for r in m.values() for v in r.values()), sum(m["WS"].values())
+            assert N == int(zeile["n_pairs"]) and n == int(zeile["n_ws_pairs"]) and all(m["WS"][SPALTE_DER_MATRIX[k]] == int(zeile[k]) for k, _ in ZIEL), \
+                f"Paar {paar}, Startwert {z.get('seed')}: Matrix und Tabelle passen nicht zusammen"
+            if n:
+                for k, _ in ZIEL:
+                    C = sum(r[SPALTE_DER_MATRIX[k]] for r in m.values())
+                    je[k].append((100.0 * C / N, 100.0 * hypergeom.ppf(0.025, N, C, n) / n, 100.0 * hypergeom.ppf(0.975, N, C, n) / n))
+        u["ws_zufall"] = {k: dict(zip(("erwartet", "unten", "oben"), (float(np.median(s)) for s in zip(*v)))) for k, v in je.items()}
+    return aus
+
+
+def figT1_transitions(ueb: dict, out_dir: Path = None, tabelle: Path = None, zufall: bool = False) -> dict:
     """Uebergaenge zwischen benachbarten Fenstern ueber die Clusterungen.
+
+    Mit zufall=True (braucht lade_zufall) steht die zufaellige Paarung auch in (B), beide Teile haben dieselbe Skala, und ueber jeder
+    Konfiguration stehen Median und Erwartung als Zahl. Diese Fassung zeigt das Paper (Datei FigT1_transitions_and_expectation).
 
     (A) Anteil der Paare, die ihre Konfiguration behalten: Hauptlauf, Clusterungen, zufaellige Paarung.
     (B) Verbleib der Weak Signals mit Partner im Paar mit Urteil (beide Fenster mit mindestens 50 Topics); gibt es mehrere solche
@@ -242,9 +288,11 @@ def figT1_transitions(ueb: dict, out_dir: Path = None, tabelle: Path = None) -> 
     fenster = _fenster_der_paare(paare, feld, tabelle or PHASENTABELLE)
     farbe = rp.feld_farbe(FELD_KURZ.get(feld, feld))
     breite = "double" if pu else "mid"
+    zf = ueb[pu].get("ws_zufall") if zufall and pu else None
+    assert zf or not zufall, "FigT1 mit Erwartung in (B) braucht ein Paar mit zwei grossen Fenstern und seine Matrizen (lade_zufall)"
     if pu:
-        fig, (axa, axb) = rp.figure("double", height_mm=78, ncols=2, gridspec_kw={"width_ratios": [1.22, 1.0]})
-        fig.subplots_adjust(left=0.062, right=0.985, top=0.86, bottom=0.20, wspace=0.27)
+        fig, (axa, axb) = rp.figure("double", height_mm=78, ncols=2, gridspec_kw={"width_ratios": [1.0, 1.12] if zf else [1.22, 1.0]})   # mit Zahlen ueber den vier Spalten braucht (B) mehr Breite
+        fig.subplots_adjust(left=0.062, right=0.985, top=0.86, bottom=0.20, wspace=0.25 if zf else 0.27)
     else:
         fig, axa = rp.figure("mid", height_mm=78)
         fig.subplots_adjust(left=0.085, right=0.98, top=0.86, bottom=0.20)
@@ -253,6 +301,9 @@ def figT1_transitions(ueb: dict, out_dir: Path = None, tabelle: Path = None) -> 
     # ---- (A)
     oben = max(max(ueb[p]["gleich"].max(), ueb[p]["gleich_lauf"], ueb[p]["band"][1]) for p in paare)
     ymax = 10.0 * np.ceil((oben + 9.0) / 10.0)
+    if zf:                                                    # dieselbe Skala in (A) und (B), oben Platz fuer zwei Zeilen
+        hoch = max([z["oben"] for z in zf.values()] + [max(np.nanmax(ueb[pu]["ws"][k]), ueb[pu]["ws_lauf"][k]) for k, _ in ZIEL])
+        ymax = max(ymax, 10.0 * np.ceil((hoch + 9.0) / 10.0))
     axa.set_xlim(-0.6, len(paare) - 0.4)
     axa.set_ylim(0, ymax)
     nah, schritt = _masse(axa, punkt * 1.02)
@@ -282,7 +333,7 @@ def figT1_transitions(ueb: dict, out_dir: Path = None, tabelle: Path = None) -> 
         # ---- (B)
         u = ueb[pu]
         obenb = max(max(np.nanmax(u["ws"][k]), u["ws_lauf"][k]) for k, _ in ZIEL)
-        ymaxb = 10.0 * np.ceil((obenb + 4.0) / 10.0)
+        ymaxb = ymax if zf else 10.0 * np.ceil((obenb + 4.0) / 10.0)
         axb.set_xlim(-0.6, len(ZIEL) - 0.4)
         axb.set_ylim(0, ymaxb)
         nahb, schrittb = _masse(axb, punkt * 1.02)
@@ -293,9 +344,14 @@ def figT1_transitions(ueb: dict, out_dir: Path = None, tabelle: Path = None) -> 
             axb.scatter(i + 0.10 + dx, v, s=punkt ** 2, marker="o", facecolor=rp.CLASS_COLOR[name], edgecolor=rp.CLASS_EDGE[name], linewidth=0.4, zorder=4)
             med = float(np.median(v))
             axb.plot([i - 0.16, i + 0.36], [med, med], color=rp.TEXT, lw=1.0, zorder=3)
-            axb.text(i + 0.40, med, f"{med:.0f}%", ha="left", va="center", fontsize=rp.FS["annot"], color=rp.TEXT)
+            if zf:
+                axb.add_patch(mpatches.Rectangle((i - 0.42, zf[k]["unten"]), 0.84, zf[k]["oben"] - zf[k]["unten"], facecolor=BAND_GRAU, edgecolor="none", zorder=1))
+                axb.plot([i - 0.42, i + 0.42], [zf[k]["erwartet"]] * 2, color=rp.REF_LINE, lw=0.9, zorder=2)
+                axb.text(i, ymaxb * 0.985, f"median {med:.0f}%\nexpected {zf[k]['erwartet']:.0f}%", ha="center", va="top", fontsize=rp.FS["annot"], color=rp.TEXT, linespacing=1.25)
+            else:
+                axb.text(i + 0.40, med, f"{med:.0f}%", ha="left", va="center", fontsize=rp.FS["annot"], color=rp.TEXT)
             axb.scatter([i - 0.30], [u["ws_lauf"][k]], s=(punkt * 1.25) ** 2, marker="D", facecolor=rp.TEXT, edgecolor="white", linewidth=0.5, zorder=5)
-            werte["B"][k] = {"lauf": u["ws_lauf"][k], "median": med, "min": float(v.min()), "max": float(v.max())}
+            werte["B"][k] = {"lauf": u["ws_lauf"][k], "median": med, "min": float(v.min()), "max": float(v.max()), **({"zufall": zf[k]} if zf else {})}
         werte["B"]["paar"] = pu
         axb.set_xticks(range(len(ZIEL)))
         axb.set_xticklabels([rp.CLASS_EN[name] for _, name in ZIEL])
@@ -315,14 +371,15 @@ def figT1_transitions(ueb: dict, out_dir: Path = None, tabelle: Path = None) -> 
               Line2D([0], [0], color="none", marker="o", markerfacecolor=farbe, markeredgecolor="white", markeredgewidth=0.4, markersize=punkt,
                      label=f"Clusterings with other random seeds ($n$ = {ncl})")]
     if pu:
-        griffe += [Line2D([0], [0], color=rp.TEXT, lw=1.0, label="Median of the clusterings (B)"), _BandGriff(label="Random pairing: expectation and 95% range (A)")]
+        griffe += [Line2D([0], [0], color=rp.TEXT, lw=1.0, label="Median of the clusterings (B)"), _BandGriff(label="Random pairing: expectation and 95% range" + ("" if zf else " (A)"))]
     else:
         griffe += [_BandGriff(label="Random pairing: expectation and 95% range")]
     fig.legend(handles=griffe, loc="upper center", ncol=len(griffe), bbox_to_anchor=(0.50, 1.0), columnspacing=1.6,   # fuellt die Breite fast aus
                handler_map={_BandGriff: _BandZeichner()})
     pruefe_layout(fig, "FigT1")
-    rp.save(fig, "FigT1_transitions_across_clusterings", breite, out_dir or OUT_DIR,
-            note=f"Paare {', '.join(paare)}; " + (f"Verbleib der Weak Signals fuer Paar {pu}" if pu else "kein Paar mit zwei grossen Fenstern, ohne (B)"))
+    rp.save(fig, "FigT1_transitions_and_expectation" if zf else "FigT1_transitions_across_clusterings", breite, out_dir or OUT_DIR,
+            note=f"Paare {', '.join(paare)}; " + (f"Verbleib der Weak Signals fuer Paar {pu}" if pu else "kein Paar mit zwei grossen Fenstern, ohne (B)")
+                 + (", mit Erwartung bei zufaelliger Paarung" if zf else ""))
     return werte
 
 
@@ -601,13 +658,14 @@ def gruppenname(fenster: list) -> str:
     return "gruppe_" + "_".join(f"{f['kurz'].lower()}{f['nr']}" for f in fenster)
 
 
-HAUPTTEXT = ("Fig2", "Fig3", "Fig4", "Fig5", "Fig6")
+HAUPTTEXT = ("Fig2", "Fig2N", "Fig3", "Fig4", "Fig5", "Fig6")
+DATEI = {"Fig2N": "Fig2_margin_and_noise"}        # Abbildungen, deren Datei nicht mit dem Auswahlnamen beginnt
 ANHANG = ("FigA2", "FigA3", "FigA4", "FigA5", "FigA6", "FigA7", "FigA9", "FigA10", "FigA11")
 
 
 def figM_manuskript_ueber_felder(fenster: list, out_dir: Path = None, nur=HAUPTTEXT) -> dict:
-    """Abbildungen des Manuskripts fuer ein bis drei Fenster, auch aus verschiedenen Feldern: im Haupttext Fig2 (Margin), Fig3
-    (Profile der Konfigurationen), Fig4 (Referenzkohaerenz), Fig5 (Kippwahrscheinlichkeit) und Fig6 (Ladungen), dazu auf Wunsch
+    """Abbildungen des Manuskripts fuer ein bis drei Fenster, auch aus verschiedenen Feldern: im Haupttext Fig2 (Margin), Fig2N
+    (Margin und Kippwahrscheinlichkeit in einem Bild), Fig3 (Profile der Konfigurationen), Fig4 (Referenzkohaerenz), Fig5 (Kippwahrscheinlichkeit) und Fig6 (Ladungen), dazu auf Wunsch
     die Abbildungen des Anhangs (ANHANG; FigA9 nur fuer ein oder zwei Fenster). Ein einzelnes Fenster ergibt den Satz eines
     Felds mit nur einem Fenster (PIC). Gezeichnet wird mit den Funktionen aus paper_figures_rp.py, damit die Abbildungen je Paar
     und die ueber Felder hinweg gleich aussehen. Begriffe der Topics werden nicht gelesen. Die Rueckgabe nennt unter
@@ -618,7 +676,7 @@ def figM_manuskript_ueber_felder(fenster: list, out_dir: Path = None, nur=HAUPTT
     pr.PHASES = {i: {"dir": f["ordner"], "years": f["jahre"], "nr": f["nr"], "feld": f["kurz"]} for i, f in enumerate(fenster, start=1)}
     pr.FENSTER = tuple(pr.PHASES)
     pr.OUT_DIR = ziel
-    braucht = {"Fig4": ["reference_overlap_p{nr}.csv"], "Fig5": ["perturbation_topics.csv"], "FigA2": ["tem_metrics.csv"],
+    braucht = {"Fig4": ["reference_overlap_p{nr}.csv"], "Fig5": ["perturbation_topics.csv"], "Fig2N": ["perturbation_topics.csv"], "FigA2": ["tem_metrics.csv"],
                "FigA5": [pr.config.INDICATOR_FILE], "FigA10": ["topic_quality_per_topic.csv"], "FigA11": ["perturbation_summary.csv"]}
     for i in pr.FENSTER:
         namen = ["signal_memberships.csv", "dimension_scores.csv", "efa_summary.json"] + [d.format(nr=pr.phase_nr(i)) for n in nur for d in braucht.get(n, [])]
@@ -627,7 +685,7 @@ def figM_manuskript_ueber_felder(fenster: list, out_dir: Path = None, nur=HAUPTT
             raise FileNotFoundError(f"{pr.phase_label(i)}: {', '.join(fehlt)} fehlt in {pr.PHASES[i]['dir']}")
     data = {i: pr.load_phase(i, begriffe=False) for i in pr.FENSTER}
     # Fig4 und Fig5: die Funktionen heissen in paper_figures_rp.py umgekehrt (dort erklaert), gewaehlt wird nach dem Dateinamen
-    jobs = {"Fig2": lambda: pr.fig2_margin_distribution(data), "Fig3": lambda: pr.fig3_class_profiles(data),
+    jobs = {"Fig2": lambda: pr.fig2_margin_distribution(data), "Fig2N": lambda: pr.fig2_margin_and_noise(data), "Fig3": lambda: pr.fig3_class_profiles(data),
             "Fig4": lambda: pr.fig5_ws_reference_coherence(data), "Fig5": lambda: pr.fig4_perturbation_flip(data), "Fig6": pr.fig6_efa_loadings,
             "FigA2": lambda: pr.figA2_extended_tem(data), "FigA3": pr.figA3_scree, "FigA4": pr.figA4_factor_correlations,
             "FigA5": lambda: [pr.figA5_indicator_correlations(i) for i in pr.FENSTER], "FigA6": lambda: pr.figA6_dimension_heatmap(data),
@@ -635,12 +693,15 @@ def figM_manuskript_ueber_felder(fenster: list, out_dir: Path = None, nur=HAUPTT
             "FigA10": pr.figA10_topic_quality, "FigA11": pr.figA11_perturbation_by_class}
     unbekannt = [n for n in nur if n not in jobs]
     assert not unbekannt, f"ueber Felder hinweg gibt es nur {', '.join(jobs)}; verlangt: {', '.join(unbekannt)}"
+    ergebnis = {}
     bisher = list(rp._MANIFEST)                              # das Manifest des Ordners nennt nur die Abbildungen dieser Gruppe
     rp._MANIFEST[:] = []
     try:
         for n in nur:
-            jobs[n]()
-        gezeichnet = [n for n in nur if any(re.match(re.escape(n) + r"[a-c]?_", z["file"]) for z in rp._MANIFEST)]
+            ergebnis[n] = jobs[n]()
+        eigene = set(DATEI.values())
+        gezeichnet = [n for n in nur if any(z["file"] == DATEI[n] if n in DATEI else z["file"] not in eigene and re.match(re.escape(n) + r"[a-c]?_", z["file"])
+                                            for z in rp._MANIFEST)]
         for zeile in rp._MANIFEST:
             zeile["note"] = (zeile.get("note") + "; " if zeile.get("note") else "") + "Fenster: " + ", ".join(pr.phase_label(i) for i in pr.FENSTER)
         rp.write_manifest(ziel)
@@ -648,6 +709,8 @@ def figM_manuskript_ueber_felder(fenster: list, out_dir: Path = None, nur=HAUPTT
         rp._MANIFEST[:] = bisher
     werte = {"gruppe": [f"{f['feld']}:{f['nr']}" for f in fenster], "ordner": ziel.name, "abbildungen": gezeichnet,
              "entfallen": [n for n in nur if n not in gezeichnet], "fenster": {}}
+    if ergebnis.get("Fig2N"):
+        werte["margin_und_rauschen"] = ergebnis["Fig2N"]
     for i, f in zip(pr.FENSTER, fenster):
         df = data[i]["classified"]
         m, n = df["margin"], len(df)
@@ -1039,7 +1102,34 @@ def figB1_membership_bands(bel: dict, tabelle: Path = PHASENTABELLE, daten: Path
             "hauptlauf_ausserhalb_des_bands": int(sum(not (z["band"][k][0] - 1e-9 <= z["lauf"][k] <= z["band"][k][2] + 1e-9) for z in zeilen for k in z["lauf"]))}
 
 
-def figA8_robust_weak_signals(bel: dict, tabelle: Path = PHASENTABELLE, daten: Path = BASE_DIR, out_dir: Path = None, begriffe: bool = False) -> dict:
+def lade_namen(pfad: Path) -> dict:
+    """Von Hand vergebene Namen der Topics aus einer Tabelle mit den Spalten feld, phase, topic, name -> {(feld, phase, topic): Name}.
+
+    Die Tabelle gehoert zu einer Auswertung, nicht zum Code: Die Namen vergeben die Autoren, nachdem sie die Begriffe eines Topics gelesen
+    haben. Sie stehen woertlich in der Abbildung, deshalb sind Formelzeichen und Umbrueche ausgeschlossen."""
+    t = pd.read_csv(pfad, dtype={"feld": str, "name": str}, keep_default_na=False)
+    fehlt = {"feld", "phase", "topic", "name"} - set(t.columns)
+    assert not fehlt, f"{Path(pfad).name}: Spalten fehlen: {sorted(fehlt)}"
+    aus = {}
+    for z in t.itertuples():
+        k, name = (z.feld.strip(), int(z.phase), int(z.topic)), z.name.strip()
+        assert k not in aus, f"{Path(pfad).name}: zwei Namen fuer {k[0]}, Phase {k[1]}, Topic {k[2]}"
+        assert name and len(name) <= 60 and not re.search(r"[$\\\n\r\t]", name), f"{Path(pfad).name}: Name fuer {k} ist leer, laenger als 60 Zeichen oder enthaelt ein Formelzeichen"
+        aus[k] = name
+    assert len({(f, p_, n) for (f, p_, _), n in aus.items()}) == len(aus), f"{Path(pfad).name}: derselbe Name fuer zwei Topics eines Fensters"
+    return aus
+
+
+def _textbreite_mm(texte, groesse: float) -> float:
+    """Breite des laengsten Texts in Millimetern, in der Schrift der Abbildungen."""
+    fig = rp.plt.figure(figsize=(8, 1), dpi=300)
+    r = fig.canvas.get_renderer()
+    b = max(fig.text(0, 0.5, t, fontsize=groesse).get_window_extent(r).width for t in texte) / 300.0 * 25.4
+    rp.plt.close(fig)
+    return b
+
+
+def figA8_robust_weak_signals(bel: dict, tabelle: Path = PHASENTABELLE, daten: Path = BASE_DIR, out_dir: Path = None, begriffe: bool = False, namen: dict = None) -> dict:
     """Profile der belastbaren Weak Signals aller Fenster als Tabelle mit Farbe: je Topic eine Zeile mit den fuenf
     Dimensionsscores (Wert in der Zelle, Farbe wie in FigA6), der Zugehoerigkeit und der Margin; ueber den Topics jedes Fensters
     steht als Bezug der Median aller Weak Signals desselben Fensters.
@@ -1048,7 +1138,11 @@ def figA8_robust_weak_signals(bel: dict, tabelle: Path = PHASENTABELLE, daten: P
     in den zwei grossen Fenstern von QC ist keines jener Topics belastbar. Eine Tabelle statt Radaren, weil die Werte der
     belastbaren Topics bis auf eines eng beieinander liegen: auf einer gemeinsamen Radarskala, die das eine Topic fasst, waeren
     die uebrigen kaum zu unterscheiden; in der Tabelle steht jeder Wert. Begriffe der Topics stehen nur mit begriffe=True
-    neben der Nummer (sie stammen aus lizenzierten Texten; ob sie veroeffentlicht werden duerfen, ist offen)."""
+    neben der Nummer (sie stammen aus lizenzierten Texten; ob sie veroeffentlicht werden duerfen, ist offen).
+
+    Mit namen (aus lade_namen) steht statt der Nummer der von Hand vergebene Name des Topics. Diese Fassung zeigt das Paper (Datei
+    FigA8_robust_weak_signals_named); das Zeichen der Zugehoerigkeit steht dort wie in Abschnitt 3.4, mit ws als Hochzahl."""
+    assert not (begriffe and namen), "FigA8: entweder Begriffe oder Namen"
     import paper_figures_rp as pr
     reihenfolge = []
     for x in bel["topics"]:
@@ -1088,11 +1182,23 @@ def figA8_robust_weak_signals(bel: dict, tabelle: Path = PHASENTABELLE, daten: P
     hoehe_einheiten = y - 0.5
     lim = 2.0
     breite = "mid" if not begriffe else "double"
+    links_mm, zelle_mm = (46.0 if not begriffe else 96.0), 12.5
+    x_m, x_margin = 4.5 + 0.85, 4.5 + 1.95                    # Mitte der zwei Spalten rechts, in Zellbreiten
+    if namen:
+        ohne = [z for z in zeilen if (z["feld"], z["phase"], z["topic"]) not in namen]
+        assert not ohne, "FigA8 mit Namen: ohne Namen sind " + ", ".join(f"{z['feld']} Phase {z['phase']} T{z['topic']}" for z in ohne)
+        for z in zeilen:
+            z["bezeichnung"] = namen[(z["feld"], z["phase"], z["topic"])]
+        x_m, x_margin = 4.5 + 0.80, 4.5 + 1.75
+        # links: der laengste Name, 0.25 Zellen bis zu den Zellen und 1.5 mm Rand
+        links_mm = max(46.0, round(_textbreite_mm([z["bezeichnung"] for z in zeilen], rp.FS["small"]) + 0.25 * zelle_mm + 1.5, 1))
+        if links_mm > 50.0:                                   # laengere Namen haben neben den zwei Spalten rechts nur auf dem breiten Blatt Platz
+            breite = "double"
+        assert links_mm <= 100.0, "FigA8 mit Namen: ein Name ist zu lang fuer das Blatt"
     B, zeile_mm = rp.WIDTH_MM[breite], 6.2
     kopf_mm, fuss_mm = 9.0, 31.0
     H = kopf_mm + zeile_mm * hoehe_einheiten + fuss_mm
     fig, ax = rp.figure(breite, height_mm=H)
-    links_mm, zelle_mm = (46.0 if not begriffe else 96.0), 12.5
     fig.subplots_adjust(left=links_mm / B, right=(links_mm + 5 * zelle_mm) / B, top=1.0 - kopf_mm / H, bottom=fuss_mm / H)
     ax.set_xlim(-0.5, 4.5); ax.set_ylim(hoehe_einheiten - 0.5, -0.5)
     norm = mcolors.Normalize(-lim, lim)
@@ -1112,13 +1218,13 @@ def figA8_robust_weak_signals(bel: dict, tabelle: Path = PHASENTABELLE, daten: P
             ax.text(-0.75, yy, f"median of {d['n_ws']} Weak Signal topics", ha="right", va="center", fontsize=rp.FS["small"], color=rp.TEXT_MUTED, fontstyle="italic", clip_on=False)
             ax.plot([-0.5, 4.5], [yy + 0.5, yy + 0.5], color=rp.TEXT, lw=0.5, zorder=4)
         else:
-            ax.text(-0.75, yy, f"T{was['topic']}" + (f": {was['begriffe']}" if was["begriffe"] else ""), ha="right", va="center", fontsize=rp.FS["small"], color=rp.TEXT, clip_on=False)
-            ax.text(4.5 + 0.85, yy, f"{was['m_ws']:.2f}", ha="center", va="center", fontsize=rp.FS["small"], color=rp.TEXT, clip_on=False)
-            ax.text(4.5 + 1.95, yy, f"{was['margin']:.2f}", ha="center", va="center", fontsize=rp.FS["small"], color=rp.TEXT, clip_on=False)
+            ax.text(-0.75, yy, was["bezeichnung"] if namen else f"T{was['topic']}" + (f": {was['begriffe']}" if was["begriffe"] else ""), ha="right", va="center", fontsize=rp.FS["small"], color=rp.TEXT, clip_on=False)
+            ax.text(x_m, yy, f"{was['m_ws']:.2f}", ha="center", va="center", fontsize=rp.FS["small"], color=rp.TEXT, clip_on=False)
+            ax.text(x_margin, yy, f"{was['margin']:.2f}", ha="center", va="center", fontsize=rp.FS["small"], color=rp.TEXT, clip_on=False)
     for j, c in enumerate(rp.DIM_EN_CODES):
         ax.text(j, -0.85, c, ha="center", va="bottom", fontsize=rp.FS["label"], fontweight="bold", color=rp.TEXT, clip_on=False)
-    ax.text(4.5 + 0.85, -0.85, "$m_{\\mathrm{ws}}$", ha="center", va="bottom", fontsize=rp.FS["label"], color=rp.TEXT, clip_on=False)
-    ax.text(4.5 + 1.95, -0.85, "margin", ha="center", va="bottom", fontsize=rp.FS["label"], color=rp.TEXT, clip_on=False)
+    ax.text(x_m, -0.85, "$m^{\\mathrm{ws}}$" if namen else "$m_{\\mathrm{ws}}$", ha="center", va="bottom", fontsize=rp.FS["label"], color=rp.TEXT, clip_on=False)
+    ax.text(x_margin, -0.85, "margin", ha="center", va="bottom", fontsize=rp.FS["label"], color=rp.TEXT, clip_on=False)
     ax.axis("off")
     cax = fig.add_axes([links_mm / B, 20.5 / H, 5 * zelle_mm / B, 2.6 / H])
     # Ohne Spitzen: Die Farben enden bei -2 und 2, Werte jenseits davon tragen die Endfarbe (ihre Zahl steht in der Zelle). Das sagen
@@ -1127,14 +1233,15 @@ def figA8_robust_weak_signals(bel: dict, tabelle: Path = PHASENTABELLE, daten: P
     cb = fig.colorbar(rp.plt.cm.ScalarMappable(norm=norm, cmap=rp.CMAP_DIV), cax=cax, orientation="horizontal")
     cb.set_label("Dimension score (mean of z-standardised indicators)"); cb.ax.tick_params(labelsize=rp.FS["tick"], width=0.5); cb.outline.set_linewidth(0.5)
     cb.set_ticks([-2, -1, 0, 1, 2]); cb.set_ticklabels(["$\\leq$ " + minus("-2"), minus("-1"), "0", "1", "$\\geq$ 2"])
-    namen = [f"{k}: {n[0].lower() + n[1:]}" for k, n in zip(rp.DIM_EN_CODES, rp.DIM_EN_NAMES)]
-    fig.text(0.5, 1.2 / H, "      ".join(namen[:3]) + "\n" + "      ".join(namen[3:]), ha="center", va="bottom", fontsize=rp.FS["annot"], color=rp.TEXT, linespacing=1.25)
+    kuerzel = [f"{k}: {n[0].lower() + n[1:]}" for k, n in zip(rp.DIM_EN_CODES, rp.DIM_EN_NAMES)]
+    fig.text(0.5, 1.2 / H, "      ".join(kuerzel[:3]) + "\n" + "      ".join(kuerzel[3:]), ha="center", va="bottom", fontsize=rp.FS["annot"], color=rp.TEXT, linespacing=1.25)
     rp.pruefe_layout(fig, "FigA8")
     n = len(zeilen)
-    rp.save(fig, "FigA8_robust_weak_signal_profiles", breite, out_dir or OUT_DIR,
-            note=f"{n} belastbare Weak Signals" + (" (auch bei verschobener Grenze)" if bel.get("mit_grenze") else "") + (", mit Begriffen" if begriffe else ", ohne Begriffe"))
+    rp.save(fig, "FigA8_robust_weak_signals_named" if namen else "FigA8_robust_weak_signal_profiles", breite, out_dir or OUT_DIR,
+            note=f"{n} belastbare Weak Signals" + (" (auch bei verschobener Grenze)" if bel.get("mit_grenze") else "")
+                 + (", mit Namen" if namen else ", mit Begriffen" if begriffe else ", ohne Begriffe"))
     # Profile fuer werte.json als Listen in der Reihenfolge der Ergebnisdateien (config.DIM_NAMES), wie bisher
-    return {"topics": [{k: (list(z[k].values()) if k in ("profil", "median") else z[k]) for k in ("feld", "phase", "topic", "name", "m_ws", "margin", "profil", "median")}
+    return {"topics": [{k: (list(z[k].values()) if k in ("profil", "median") else z[k]) for k in ("feld", "phase", "topic", "name", "m_ws", "margin", "profil", "median") + (("bezeichnung",) if namen else ())}
                        for z in zeilen], "farbskala": [-lim, lim],
             "belastbar_gesamt": bel["belastbar_gesamt"], "belastbar_konfiguration": bel["belastbar"], "gezeigt": n, "mit_grenze": bool(bel.get("mit_grenze")),
             "weak_signals_je_fenster": {f"{f}-{p_}": d["n_ws"] for (f, p_), d in je_fenster.items()},
@@ -1145,6 +1252,8 @@ def figA8_robust_weak_signals(bel: dict, tabelle: Path = PHASENTABELLE, daten: P
 def main() -> None:
     ap = argparse.ArgumentParser(description="Abbildungen ueber Felder, Fenster und Clusterungen (Research Policy)")
     ap.add_argument("--uebergaenge", default=None, help="uebergaenge_clusterungen_<feld>.csv aus uebergaenge_clusterungen.py")
+    ap.add_argument("--matrizen", default=None, help="uebergaenge_clusterungen_<feld>.json zum selben Lauf wie --uebergaenge: FigT1 zusaetzlich mit der Erwartung bei "
+                                                     "zufaelliger Paarung in Teil B")
     ap.add_argument("--phasenwahl", default=None, help="Ordner mit <feld>/phasenwahl_<feld>.json")
     ap.add_argument("--wiederkehr", default=None, help="wiederkehr_zusammenfassung.json (Spannen ueber die Clusterungen je Fenster)")
     ap.add_argument("--gruppe", default=None, help="Fenster fuer FigM, etwa quantum:3,quantum:4,pic:1 (ein bis drei)")
@@ -1154,8 +1263,9 @@ def main() -> None:
     ap.add_argument("--nullmodell", action="store_true", help="FigN1 und FigN2 zeichnen: liest je Feld aus --felder nullmodel_summary_both_phases.csv und "
                                                               "klassenanteile_null.csv im Ergebnisordner des Felds (unter --daten)")
     ap.add_argument("--begriffe", action="store_true", help="FigA8 mit den fuehrenden Begriffen der Topics im Kopf (liest topic_keywords.csv; nur lokal)")
+    ap.add_argument("--namen", default=None, help="Tabelle mit feld, phase, topic, name: FigA8 zusaetzlich mit diesen Namen statt der Nummern")
     ap.add_argument("--satz", default="haupttext", choices=("haupttext", "anhang", "alle"),
-                    help="welche Abbildungen FigM zeichnet: Fig2 bis Fig6, die des Anhangs (FigA2 bis FigA11 ohne FigA1 und FigA8) oder beide")
+                    help="welche Abbildungen FigM zeichnet: Fig2, Fig2N und Fig3 bis Fig6, die des Anhangs (FigA2 bis FigA11 ohne FigA1 und FigA8) oder beide")
     ap.add_argument("--daten", default=None, help="Ordner, in dem die Ergebnisordner der Felder liegen (Standard: Pipeline-Ordner)")
     ap.add_argument("--felder", default="quantum,pic", help="Felder der Phasentabelle, kommagetrennt")
     ap.add_argument("--phasentabelle", default=None, help="Phasentabelle (Standard phasenschalter/phasen.json)")
@@ -1191,6 +1301,8 @@ def main() -> None:
     if will("FigT1"):
         assert a.uebergaenge, "FigT1 braucht --uebergaenge"
         zeichne("FigT1", lambda: figT1_transitions(lade_uebergaenge(Path(a.uebergaenge)), out, tabelle))
+        if a.matrizen:
+            zeichne("FigT1_zufall", lambda: figT1_transitions(lade_zufall(lade_uebergaenge(Path(a.uebergaenge)), Path(a.uebergaenge), Path(a.matrizen)), out, tabelle, zufall=True))
     if will("FigW1") or will("FigW2"):
         assert a.phasenwahl, "FigW1 und FigW2 brauchen --phasenwahl"
         if will("FigW1"):
@@ -1215,6 +1327,9 @@ def main() -> None:
         assert a.belastbar, "FigA8 braucht --belastbar"
         zeichne("FigA8", lambda: figA8_robust_weak_signals(lade_belastbare(Path(a.belastbar), Path(a.grenze) if a.grenze else None), tabelle,
                                                            Path(a.daten) if a.daten else BASE_DIR, out, begriffe=a.begriffe))
+        if a.namen:
+            zeichne("FigA8_namen", lambda: figA8_robust_weak_signals(lade_belastbare(Path(a.belastbar), Path(a.grenze) if a.grenze else None), tabelle,
+                                                                     Path(a.daten) if a.daten else BASE_DIR, out, namen=lade_namen(Path(a.namen))))
     if will("FigB1") and not a.belastbar and nur is None:
         print("  FigB1 nicht gezeichnet: --belastbar nicht angegeben")
     elif will("FigB1"):

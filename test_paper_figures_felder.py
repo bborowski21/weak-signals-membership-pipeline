@@ -31,6 +31,13 @@
       grau gezeichnet.
   F16 FigA8: Die Spalten folgen der Reihenfolge der Dimensionen in den Tabellen des Papers (PE, DI, DS, EO, IP), und jeder Wert steht
       unter seinem Kuerzel.
+  F17 Fig2N (Margin und Rauschen in einem Bild): je Fenster Verteilung der Margin und Kippwahrscheinlichkeit, Mittel je Zone wie aus den
+      Dateien nachgerechnet, beide Zeilen mit derselben x-Achse; ein einzelnes Fenster und eine Zone ohne Topic; passt die Tabelle des
+      Rauschens nicht zu den Zugehoerigkeiten, wird nicht gezeichnet.
+  F18 FigT1 mit der Erwartung bei zufaelliger Paarung in (B): Erwartung und Spanne je Konfiguration gleichen einer unabhaengigen
+      Nachrechnung mit Binomialkoeffizienten, beide Teile haben dieselbe Skala; Matrizen, die der Tabelle widersprechen, werden abgelehnt.
+  F19 FigA8 mit Namen: jeder Name steht in der Zeile seines Topics, lange Namen bekommen ein breiteres Blatt; fehlende, doppelte und
+      unzulaessige Namen werden abgelehnt.
   F15 Worte: In keiner gezeichneten Abbildung steht ein Ausdruck, den das Paper nicht verwendet (UMAP, re-emerge, Weak Signals als
       Name der Konfiguration, flip, corpus, main run, das Zeichen fuer die Margin); Prozentzeichen ohne Abstand.
 
@@ -84,6 +91,33 @@ def erfundene_tabelle(pfad: Path, rng) -> list:
         w.writeheader()
         w.writerows(zeilen)
     return zeilen
+
+
+def erfundene_matrizen(pfad: Path, zeilen: list, rng) -> dict:
+    """uebergaenge_clusterungen_<feld>.json zur erfundenen Tabelle: je Clusterung eine Matrix, deren Zeile der Weak Signals, Summe und Spur
+    zur Tabelle passen."""
+    K = ("WS", "Emergent", "Trend", "Complement")
+    paare = {}
+    for z in zeilen:
+        reihe = [z["ws_to_ws"], z["ws_to_emergent"], z["ws_to_trend"], z["ws_to_complement"]]
+        rest_diag, rest = z["n_same"] - reihe[0], z["n_pairs"] - z["n_ws_pairs"]
+        m = np.zeros((4, 4), int)
+        m[0] = reihe
+        diag = rng.multinomial(max(0, min(rest_diag, rest)), [1 / 3] * 3)
+        for i in range(3):
+            m[i + 1, i + 1] = diag[i]
+        neben = [(i, j) for i in range(1, 4) for j in range(4) if i != j]
+        for (i, j), n in zip(neben, rng.multinomial(max(0, rest - int(diag.sum())), [1 / 9] * 9)):
+            m[i, j] = n
+        paare.setdefault(z["pair"], {"run": None, "clusterings": []})
+        eintrag = {"matrix": {a: {b: int(m[i, j]) for j, b in enumerate(K)} for i, a in enumerate(K)}}
+        if z["clustering"] == "run":
+            paare[z["pair"]]["run"] = eintrag
+        else:
+            paare[z["pair"]]["clusterings"].append({"seed": int(z["clustering"]), **eintrag})
+    d = {"field": "demo", "pairs": [{"from": int(p_[0]), "to": int(p_[2]), **v} for p_, v in sorted(paare.items())]}
+    pfad.write_text(json.dumps(d), encoding="utf-8")
+    return d
 
 
 def erfundene_phasenwahl(ordner: Path, feld: str, bruch: list, raten: list, erstes_jahr: int = 1980, mit_eichung: bool = True) -> dict:
@@ -326,9 +360,9 @@ def main() -> int:
             m_text = (ziel / "manifest.csv").read_text(encoding="utf-8")
             ok(all((ziel / f"{n}{e}").is_file() for n in ("Fig2_margin_distribution", "Fig3_class_profiles", "Fig4_ws_reference_coherence", "Fig5_perturbation_flip_vs_margin",
                                                            "Fig6_efa_pattern_loadings") for e in (".pdf", ".png", ".tif", "_greyscale.png"))
-               and m_text.count("\n") == 6 and m_text.count("Fenster: QC, 2008 to 2017, QC, 2018 to 2026, zwei, 2001 to 2026") == 5 and "FigT1" not in m_text
+               and m_text.count("\n") == 7 and m_text.count("Fenster: QC, 2008 to 2017, QC, 2018 to 2026, zwei, 2001 to 2026") == 6 and "FigT1" not in m_text
                and rp._MANIFEST == vorher_manifest,
-               "F8 FigM: fuenf Abbildungen des Haupttexts im Ordner der Gruppe, eigenes Manifest mit den Fenstern, das Manifest der uebrigen Abbildungen bleibt")
+               "F8 FigM: sechs Abbildungen des Haupttexts im Ordner der Gruppe, eigenes Manifest mit den Fenstern, das Manifest der uebrigen Abbildungen bleibt")
             ok(texte["Fig4_ws_reference_coherence"].count("baseline of 1") == 1 and sum(t.startswith("median ") for t in texte["Fig4_ws_reference_coherence"]) == 3
                and sum("at least once,\nup to a margin of 0." in t for t in texte["Fig5_perturbation_flip_vs_margin"]) == 3 and "zwei, 2001 to 2026" in texte["Fig5_perturbation_flip_vs_margin"],
                "F8 FigM: Fig4 mit einer Zeile je Fenster, Fig5 mit einem Panel je Fenster und dem Namen als Kopf")
@@ -357,11 +391,11 @@ def main() -> int:
             (tmp / "abb_o" / "gruppe_qc1").mkdir(parents=True)
             (tmp / "abb_o" / "gruppe_qc1" / "Fig6_efa_pattern_loadings.pdf").write_text("alt", encoding="utf-8")
             wo = pf.figM_manuskript_ueber_felder(eins, tmp / "abb_o")
-            ok(wo["abbildungen"] == ["Fig2", "Fig3", "Fig4", "Fig5"] and wo["entfallen"] == ["Fig6"] and wo["fenster"]["demo-1"]["faktoren"] is None
+            ok(wo["abbildungen"] == ["Fig2", "Fig2N", "Fig3", "Fig4", "Fig5"] and wo["entfallen"] == ["Fig6"] and wo["fenster"]["demo-1"]["faktoren"] is None
                and wo["fenster"]["demo-1"]["ladungen"] is None and wo["fenster"]["demo-1"]["topics"] == 18
                and not (tmp / "abb_o" / "gruppe_qc1" / "Fig6_efa_pattern_loadings.pdf").exists()
                and (tmp / "abb_o" / "gruppe_qc1" / "Fig3_class_profiles.pdf").is_file()
-               and wm["abbildungen"] == ["Fig2", "Fig3", "Fig4", "Fig5", "Fig6"] and wm["entfallen"] == [],
+               and wm["abbildungen"] == ["Fig2", "Fig2N", "Fig3", "Fig4", "Fig5", "Fig6"] and wm["entfallen"] == [],
                "F8 FigM ohne Faktoren: Fig6 steht unter entfallen statt unter abbildungen, eine fruehere Fassung im Ordner ist weg")
             # der ganze Satz fuer ein einzelnes Fenster (ein Feld mit nur einem Fenster) und fuer drei Fenster
             from test_paper_figures_rp_layout import erfundenes_fenster as volles_fenster
@@ -378,14 +412,134 @@ def main() -> int:
             finally:
                 rp.LAYOUT, rp.save = "aus", fang
             dateien_e = sorted(p_.name for p_ in (tmp / "abb_e" / "gruppe_zwei1").glob("*.pdf"))
-            ok(we["abbildungen"] == list(pf.HAUPTTEXT + pf.ANHANG) and we["entfallen"] == [] and len(dateien_e) == 14
+            ok(we["abbildungen"] == list(pf.HAUPTTEXT + pf.ANHANG) and we["entfallen"] == [] and len(dateien_e) == 15
                and "FigA5a_indicator_correlations_phase1.pdf" in dateien_e,
-               f"F8 FigM mit einem Fenster und dem ganzen Satz: 14 Abbildungen, nichts entfaellt ({len(dateien_e)})")
+               f"F8 FigM mit einem Fenster und dem ganzen Satz: 15 Abbildungen, nichts entfaellt ({len(dateien_e)})")
             dateien_d = sorted(p_.name for p_ in (tmp / "abb_d" / "gruppe_qc3_qc4_zwei1").glob("*.pdf"))
-            ok(wd["entfallen"] == ["FigA9"] and len(dateien_d) == 15 and {"FigA5a_indicator_correlations_phase3.pdf", "FigA5b_indicator_correlations_phase4.pdf",
+            ok(wd["entfallen"] == ["FigA9"] and len(dateien_d) == 16 and {"FigA5a_indicator_correlations_phase3.pdf", "FigA5b_indicator_correlations_phase4.pdf",
                                                                           "FigA5c_indicator_correlations_phase1.pdf"} <= set(dateien_d),
-               f"F8 FigM mit drei Fenstern und dem ganzen Satz: 15 Abbildungen, FigA9 entfaellt ({len(dateien_d)})")
+               f"F8 FigM mit drei Fenstern und dem ganzen Satz: 16 Abbildungen, FigA9 entfaellt ({len(dateien_d)})")
             ok(not befunde, "F8 der ganze Satz fuer ein und fuer drei Fenster ohne Befund im Layout" + (f": {befunde}" if befunde else ""))
+
+            # ---- F17: Margin und Rauschen in einem Bild
+            gruppe = pf.lade_gruppe("demo:3,demo:4,zwei:1", tabelle, tmp / "daten")
+            achsen17 = {}
+            fang_ = rp.save
+
+            def fang17(fig, name, *a, **k):
+                if name == "Fig2_margin_and_noise":
+                    achsen17[len(achsen17)] = [(ax.get_xlim(), ax.get_ylim()) for ax in fig.axes]
+                return fang_(fig, name, *a, **k)
+            rp.save = fang17
+            rp.LAYOUT = "melden"
+            rp.LAYOUT_BEFUNDE.clear()
+            with contextlib.redirect_stdout(io.StringIO()):
+                w17 = pf.figM_manuskript_ueber_felder(gruppe, tmp / "abb17", nur=("Fig2N",))
+            t17 = texte["Fig2_margin_and_noise"]
+            def zonen(feld_, nr_):
+                o_ = tmp / "daten" / f"lauf_{feld_}" / "prior" / f"output_phase{nr_}"
+                m_ = pd.read_csv(o_ / "signal_memberships.csv").set_index("topic")["margin"]
+                y_ = pd.read_csv(o_ / "perturbation_topics.csv").set_index("topic")["flip_prob_s0.1"]
+                je_ = [[y_[t_] for t_ in m_.index if u_ <= m_[t_] < o2_] for u_, o2_ in ((0, .05), (.05, .1), (.1, 9))]
+                return m_, [100.0 * sum(x_) / len(x_) if x_ else None for x_ in je_]
+            gut = w17["abbildungen"] == ["Fig2N"] and list(w17["margin_und_rauschen"]) == ["QC, 2008 to 2017", "QC, 2018 to 2026", "zwei, 2001 to 2026"]
+            for (feld_, nr_), w_ in zip((("demo", 3), ("demo", 4), ("zwei", 1)), w17["margin_und_rauschen"].values()):
+                m_, mittel_ = zonen(feld_, nr_)
+                gut &= w_["topics"] == len(m_) and abs(w_["median"] - statistics.median(m_)) < 1e-12 and w_["unter_005"] == sum(x_ < .05 for x_ in m_) and w_["unter_010"] == sum(x_ < .1 for x_ in m_)
+                gut &= all((a_ is None and b_ is None) or abs(a_ - b_) < 1e-9 for a_, b_ in zip(w_["rauschen"], mittel_))
+                gut &= any(t_.startswith("mean share of replicates\nbelow 0.05: ") and (mittel_[0] is None or f"below 0.05: {mittel_[0]:.1f}%" in t_ or mittel_[0] < 0.1) for t_ in t17)
+            ok(gut and (tmp / "abb17" / "gruppe_qc3_qc4_zwei1" / "Fig2_margin_and_noise.pdf").is_file(),
+               "F17 Fig2N: Topics, Median, hybride Zone und Mittel der Kippwahrscheinlichkeit je Zone wie aus den Dateien nachgerechnet")
+            ok(len(achsen17[0]) == 6 and len({x_ for x_, _ in achsen17[0]}) == 1 and len({y_ for _, y_ in achsen17[0][3:]}) == 1,
+               "F17 Fig2N: alle sechs Achsen haben dieselbe x-Achse, die untere Zeile dieselbe y-Achse")
+            with contextlib.redirect_stdout(io.StringIO()):
+                w17e = pf.figM_manuskript_ueber_felder(pf.lade_gruppe("zwei:1", tabelle, tmp / "daten"), tmp / "abb17e", nur=("Fig2N",))
+            befunde17 = {k_: v_ for k_, v_ in rp.LAYOUT_BEFUNDE.items() if v_}
+            rp.LAYOUT = "aus"
+            man17 = [z_ for z_ in csv.DictReader(open(tmp / "abb17e" / "gruppe_zwei1" / "manifest.csv", encoding="utf-8"))]
+            ok(len(achsen17[1]) == 2 and list(w17e["margin_und_rauschen"]) == ["zwei, 2001 to 2026"] and man17[0]["width_class"] == "single" and not befunde17,
+               "F17 Fig2N mit einem Fenster: zwei Achsen, einspaltig, kein Befund im Layout" + (f": {befunde17}" if befunde17 else ""))
+            pt17 = tmp / "daten" / "lauf_zwei" / "prior" / "output_phase1" / "perturbation_topics.csv"
+            roh17 = pt17.read_text(encoding="utf-8")
+            ms17 = tmp / "daten" / "lauf_zwei" / "prior" / "output_phase1" / "signal_memberships.csv"
+            rohm17 = ms17.read_text(encoding="utf-8")
+            d17, dm17 = pd.read_csv(pt17), pd.read_csv(ms17)                       # eine Zone ohne Topic: alle Margins ab 0.10
+            dm17["margin"] = dm17["margin"] + 0.10
+            d17["baseline_margin"] = d17["baseline_margin"] + 0.10
+            dm17.to_csv(ms17, index=False); d17.to_csv(pt17, index=False)
+            with contextlib.redirect_stdout(io.StringIO()):
+                w17l = pf.figM_manuskript_ueber_felder(pf.lade_gruppe("zwei:1", tabelle, tmp / "daten"), tmp / "abb17l", nur=("Fig2N",))
+            ok(w17l["margin_und_rauschen"]["zwei, 2001 to 2026"]["rauschen"][:2] == [None, None] and any("below 0.05: no topic\n0.05 to below 0.10: no topic" in t_ for t_ in texte["Fig2_margin_and_noise"]),
+               "F17 Fig2N: eine Zone ohne Topic traegt statt eines Mittels den Vermerk no topic")
+            ms17.write_text(rohm17, encoding="utf-8")
+            for was_, neu17 in (("mit einer anderen Margin", d17.to_csv(index=False)), ("ohne eines der Topics", pd.read_csv(io.StringIO(roh17)).iloc[1:].to_csv(index=False))):
+                pt17.write_text(neu17, encoding="utf-8")
+                try:
+                    with contextlib.redirect_stdout(io.StringIO()):
+                        pf.figM_manuskript_ueber_felder(pf.lade_gruppe("zwei:1", tabelle, tmp / "daten"), tmp / "abb17x", nur=("Fig2N",))
+                    ok(False, f"F17 eine Tabelle des Rauschens {was_} wird abgelehnt")
+                except AssertionError as e_:
+                    ok("passen nicht zu signal_memberships.csv" in str(e_), f"F17 eine Tabelle des Rauschens {was_} wird abgelehnt")
+            pt17.write_text(roh17, encoding="utf-8")
+            rp.save = fang_
+
+            # ---- F18: FigT1 mit der Erwartung bei zufaelliger Paarung
+            from math import comb
+            mat = erfundene_matrizen(tmp / "uebergaenge.json", zeilen, rng)
+            uz = pf.lade_zufall(ueb, tmp / "uebergaenge.csv", tmp / "uebergaenge.json")
+            cl18 = next(z_ for z_ in mat["pairs"] if (z_["from"], z_["to"]) == (3, 4))["clusterings"]
+            soll18 = {}
+            for k_, spalte in (("ws_to_ws", "WS"), ("ws_to_emergent", "Emergent"), ("ws_to_trend", "Trend"), ("ws_to_complement", "Complement")):
+                je_ = []
+                for z_ in cl18:
+                    m_ = z_["matrix"]
+                    N_, n_, C_ = sum(sum(r_.values()) for r_ in m_.values()), sum(m_["WS"].values()), sum(r_[spalte] for r_ in m_.values())
+                    p_ = [comb(C_, x_) * comb(N_ - C_, n_ - x_) / comb(N_, n_) if n_ - x_ <= N_ - C_ else 0.0 for x_ in range(min(C_, n_) + 1)]
+                    kum = np.cumsum(p_)
+                    je_.append((100 * C_ / N_, 100 * int(np.argmax(kum >= 0.025)) / n_, 100 * int(np.argmax(kum >= 0.975)) / n_))
+                soll18[k_] = [statistics.median(x_) for x_ in zip(*je_)]
+            ok("ws_zufall" not in uz["1-2"] and "ws_zufall" not in ueb["3-4"] and all(np.allclose([uz["3-4"]["ws_zufall"][k_][x_] for x_ in ("erwartet", "unten", "oben")], v_, atol=1e-9)
+                                                                                      for k_, v_ in soll18.items()),
+               "F18 lade_zufall: Erwartung und Spanne je Konfiguration wie mit Binomialkoeffizienten nachgerechnet, nur fuer das Paar mit Urteil")
+            grenzen18 = {}
+
+            def fang18(fig, name, *a, **k):
+                grenzen18[name] = [ax.get_ylim() for ax in fig.axes]
+                return fang_(fig, name, *a, **k)
+            rp.save = fang18
+            rp.LAYOUT = "melden"
+            rp.LAYOUT_BEFUNDE.clear()
+            with contextlib.redirect_stdout(io.StringIO()):
+                w18 = pf.figT1_transitions(uz, tmp / "abb18", tabelle, zufall=True)
+                w18o = pf.figT1_transitions(uz, tmp / "abb18", tabelle)
+            befunde18 = {k_: v_ for k_, v_ in rp.LAYOUT_BEFUNDE.items() if v_}
+            rp.LAYOUT = "aus"
+            rp.save = fang_
+            t18 = texte["FigT1_transitions_and_expectation"]
+            ok(all(f"median {w18['B'][k_]['median']:.0f}%\nexpected {soll18[k_][0]:.0f}%" in t18 for k_ in soll18) and "Random pairing: expectation and 95% range" in t18
+               and w18["B"]["ws_to_ws"]["zufall"] == uz["3-4"]["ws_zufall"]["ws_to_ws"] and w18["A"] == w18o["A"] and "zufall" not in w18o["B"]["ws_to_ws"],
+               "F18 FigT1 mit Erwartung: Median und Erwartung stehen ueber jeder Konfiguration, die uebrigen Zahlen gleichen der Fassung ohne")
+            ok(len(set(grenzen18["FigT1_transitions_and_expectation"])) == 1 and not befunde18
+               and all((tmp / "abb18" / f"{n_}.pdf").is_file() for n_ in ("FigT1_transitions_and_expectation", "FigT1_transitions_across_clusterings"))
+               and "Random pairing: expectation and 95% range (A)" in texte["FigT1_transitions_across_clusterings"],
+               "F18 FigT1 mit Erwartung: beide Teile haben dieselbe Skala, kein Befund im Layout, die Fassung ohne Erwartung bleibt daneben" + (f": {befunde18}" if befunde18 else ""))
+            falsch18 = json.loads(json.dumps(mat))
+            falsch18["pairs"][2]["clusterings"][4]["matrix"]["WS"]["Trend"] += 1
+            kurz18 = json.loads(json.dumps(mat))
+            kurz18["pairs"][2]["clusterings"].pop()
+            for was_, d_, grund in (("mit einer anderen Zeile der Weak Signals", falsch18, "passen nicht zusammen"), ("mit einer Clusterung weniger", kurz18, "19 Matrizen"),
+                                    ("ohne das Paar", {"pairs": mat["pairs"][:2]}, "Paar 3-4 fehlt")):
+                (tmp / "falsch18.json").write_text(json.dumps(d_), encoding="utf-8")
+                try:
+                    pf.lade_zufall(ueb, tmp / "uebergaenge.csv", tmp / "falsch18.json")
+                    ok(False, f"F18 Matrizen {was_} werden abgelehnt")
+                except AssertionError as e_:
+                    ok(grund in str(e_), f"F18 Matrizen {was_} werden abgelehnt")
+            try:
+                pf.figT1_transitions(ueb, tmp / "abb18x", tabelle, zufall=True)
+                ok(False, "F18 FigT1 mit Erwartung ohne Matrizen wird abgelehnt")
+            except AssertionError as e_:
+                ok("lade_zufall" in str(e_), "F18 FigT1 mit Erwartung ohne Matrizen wird abgelehnt")
 
             # ---- F9: belastbare Weak Signals
             import config as _cfg
@@ -442,6 +596,57 @@ def main() -> int:
             ok(gut8, "F16 FigA8: Spalten in der Reihenfolge der Tabellen des Papers, unter jedem Kuerzel steht der Wert dieser Dimension")
             ok(spitzen["FigA8_robust_weak_signal_profiles"] == ["neither"] and "$\\leq$ \u22122" in tx and "$\\geq$ 2" in tx and "\u22121" in tx,
                "F13 FigA8: Farbbalken ohne Spitzen, die Enden der Skala als kleiner oder gleich -2 und groesser oder gleich 2")
+            # ---- F19: Namen statt Nummern
+            namen19 = {("demo", 3, a3): "erster Name", ("demo", 4, a4): "zweiter Name", ("demo", 4, b4): "ein dritter und etwas laengerer Name", ("zwei", 1, z1): "vierter Name"}
+            schreibe19 = lambda d_: (tmp / "namen.csv").write_text("feld,phase,topic,name\n" + "".join(f"{f_},{p_},{t_},{n_}\n" for (f_, p_, t_), n_ in d_), encoding="utf-8")  # noqa: E731
+            schreibe19(namen19.items())
+            rp.LAYOUT = "melden"
+            rp.LAYOUT_BEFUNDE.clear()
+            with contextlib.redirect_stdout(io.StringIO()):
+                w19 = pf.figA8_robust_weak_signals(ohne, tabelle, tmp / "daten", tmp / "abb19", namen=pf.lade_namen(tmp / "namen.csv"))
+            tx19, felder19 = texte["FigA8_robust_weak_signals_named"], orte["FigA8_robust_weak_signals_named"]
+            kopf19 = {x_: t_ for x_, y_, t_ in felder19 if t_ in code_ and y_ < 0}
+            zeile19 = {t_: y_ for _, y_, t_ in felder19 if t_ in namen19.values()}
+            gut19 = pf.lade_namen(tmp / "namen.csv") == namen19 and len(zeile19) == 4 and [t_["bezeichnung"] for t_ in w19["topics"]] == [namen19[(t_["feld"], t_["phase"], t_["topic"])] for t_ in w19["topics"]]
+            for t_ in w19["topics"]:
+                dim_ = pd.read_csv(tmp / "daten" / f"lauf_{t_['feld']}" / "prior" / f"output_phase{t_['phase']}" / "dimension_scores.csv").set_index("topic")
+                for x_, c_ in kopf19.items():
+                    wert_ = next(z_ for a_, b_, z_ in felder19 if a_ == x_ and b_ == zeile19[t_["bezeichnung"]])
+                    gut19 &= abs(zahl_(wert_) - float(dim_.loc[t_["topic"], code_[c_]])) <= 0.00501
+            ok(gut19 and not any(re.fullmatch(r"T\d+", t_) for t_ in tx19) and "$m^{\\mathrm{ws}}$" in tx19 and (tmp / "abb19" / "FigA8_robust_weak_signals_named.pdf").is_file()
+               and "bezeichnung" not in w8["topics"][0] and [{k_: v_ for k_, v_ in t_.items() if k_ != "bezeichnung"} for t_ in w19["topics"]] == w8["topics"],
+               "F19 FigA8 mit Namen: jeder Name steht in der Zeile seines Topics, keine Nummer, dieselben Zahlen wie in der Fassung ohne Namen")
+            lang19 = dict(namen19)
+            lang19[("zwei", 1, z1)] = "ein sehr langer Name fuer ein Topic, der nicht mehr passt"
+            schreibe19([(k_, n_.replace(",", "")) for k_, n_ in lang19.items()])
+            with contextlib.redirect_stdout(io.StringIO()):
+                pf.figA8_robust_weak_signals(ohne, tabelle, tmp / "daten", tmp / "abb19l", namen=pf.lade_namen(tmp / "namen.csv"))
+            man19 = [z_ for z_ in rp._MANIFEST if z_["file"] == "FigA8_robust_weak_signals_named"]
+            befunde19 = {k_: v_ for k_, v_ in rp.LAYOUT_BEFUNDE.items() if v_}
+            rp.LAYOUT = "aus"
+            ok([z_["width_class"] for z_ in man19[-2:]] == ["mid", "double"] and not befunde19 and "mit Namen" in man19[-1]["note"],
+               "F19 FigA8 mit einem langen Namen: breites Blatt, kein Befund im Layout" + (f": {befunde19}" if befunde19 else ""))
+            schreibe19(list(namen19.items())[1:])
+            try:
+                pf.figA8_robust_weak_signals(ohne, tabelle, tmp / "daten", tmp / "abb19x", namen=pf.lade_namen(tmp / "namen.csv"))
+                ok(False, "F19 ein Topic ohne Namen wird gemeldet")
+            except AssertionError as e_:
+                ok(f"demo Phase 3 T{a3}" in str(e_), "F19 ein Topic ohne Namen wird gemeldet")
+            for was_, liste, grund in (("zwei Namen fuer ein Topic", list(namen19.items()) + [(("demo", 3, a3), "noch einer")], "zwei Namen"),
+                                       ("derselbe Name fuer zwei Topics eines Fensters", [(k_, "gleich" if k_[:2] == ("demo", 4) else n_) for k_, n_ in namen19.items()], "derselbe Name"),
+                                       ("ein leerer Name", [(k_, "" if k_[0] == "zwei" else n_) for k_, n_ in namen19.items()], "ist leer"),
+                                       ("ein Name mit Formelzeichen", [(k_, "a $x$" if k_[0] == "zwei" else n_) for k_, n_ in namen19.items()], "Formelzeichen")):
+                schreibe19(liste)
+                try:
+                    pf.lade_namen(tmp / "namen.csv")
+                    ok(False, f"F19 {was_} wird abgelehnt")
+                except AssertionError as e_:
+                    ok(grund in str(e_), f"F19 {was_} wird abgelehnt")
+            try:
+                pf.figA8_robust_weak_signals(ohne, tabelle, tmp / "daten", tmp / "abb19x", begriffe=True, namen=namen19)
+                ok(False, "F19 Begriffe und Namen zugleich werden abgelehnt")
+            except AssertionError as e_:
+                ok("entweder" in str(e_), "F19 Begriffe und Namen zugleich werden abgelehnt")
             # mit Begriffen (nur lokal): doppelte Breite, Begriffe neben der Nummer, nicht in den zurueckgegebenen Zahlen
             for feld_, nr_ in (("demo", 3), ("demo", 4), ("zwei", 1)):
                 o_ = tmp / "daten" / f"lauf_{feld_}" / "prior" / f"output_phase{nr_}"
@@ -649,13 +854,14 @@ def main() -> int:
             fenster_farbe = pf.lade_gruppe("demo:3,demo:4,zwei:1", tabelle, tmp / "daten")
             with contextlib.redirect_stdout(io.StringIO()):
                 pf.figT1_transitions(ueb, tmp / "abb_farbe", tabelle)
+                pf.figT1_transitions(uz, tmp / "abb_farbe", tabelle, zufall=True)
                 pf.figW1_corpora_windows(pw, pf.lade_fenster(["demo", "zwei"], tabelle), tmp / "abb_farbe")
                 pf.figW2_phase_selection(pw, tmp / "abb_farbe")
                 pf.figC1_stability(wk, tmp / "abb_farbe")
                 pf.figG1_boundary_shift(gv, tmp / "abb_farbe")
                 pf.figN1_null_model(nm, tmp / "abb_farbe")
                 pf.figN2_configuration_shares_null(nm, tmp / "abb_farbe")
-                pf.figM_manuskript_ueber_felder(fenster_farbe, tmp / "abb_farbe", nur=("Fig2", "Fig3", "Fig5", "FigA3", "FigA10", "FigA11"))
+                pf.figM_manuskript_ueber_felder(fenster_farbe, tmp / "abb_farbe", nur=("Fig2", "Fig2N", "Fig3", "Fig5", "FigA3", "FigA10", "FigA11"))
                 farben_felder = dict(farben)
                 rp.FIELD_COLOR.clear(); rp.FIELD_COLOR.update(eigene_farben)
                 farben.clear()
@@ -674,15 +880,16 @@ def main() -> int:
         ohne_felder = lambda menge: not menge & toene  # noqa: E731
         t1_, w1_, w2_, c1_, g1_, n1_ = ("FigT1_transitions_across_clusterings", "FigW1_corpora_and_windows", "FigW2_phase_selection", "FigC1_stability_across_clusterings",
                                         "FigG1_boundary_shift", "FigN1_null_model_structure")
+        t2_, n2_ = "FigT1_transitions_and_expectation", "Fig2_margin_and_noise"
         a3_, a10_, a11_ = "FigA3_scree_parallel_analysis", "FigA10_topic_quality_boxplots", "FigA11_perturbation_flip_by_margin_class"
-        erwartet = {(t1_, 0): {T("QC"), rp.TEXT}, (t1_, -1): {T("QC"), rp.TEXT}, (w1_, 0): {T("QC")}, (w1_, 1): {T("PIC")}, (w2_, 0): {T("QC"), rp.TEXT}, (w2_, 1): {T("PIC"), rp.TEXT},
+        erwartet = {(t1_, 0): {T("QC"), rp.TEXT}, (t1_, -1): {T("QC"), rp.TEXT}, (t2_, 0): {T("QC"), rp.TEXT}, (t2_, -1): {T("QC"), rp.TEXT}, (w1_, 0): {T("QC")}, (w1_, 1): {T("PIC")}, (w2_, 0): {T("QC"), rp.TEXT}, (w2_, 1): {T("PIC"), rp.TEXT},
                     (w2_, 2): {T("QC", "spanne"), rp.TEXT}, (w2_, 3): {T("PIC", "spanne"), rp.TEXT}, (w2_, -1): beide("marke", "spanne") | {rp.TEXT},
                     (c1_, 0): beide("marke", "spanne", "hell"), (c1_, -1): beide("marke", "spanne", "hell") | {rp.TEXT},
                     (g1_, 0): beide("marke", "spanne") | {rp.TEXT}, (g1_, 1): beide("marke", "spanne") | {rp.TEXT}, (g1_, -1): beide("marke", "spanne") | {rp.TEXT},
                     **{(n1_, i_): beide("marke") for i_ in (0, 1, 2, -1)}, (a10_, 0): beide("marke", "hell"), (a10_, 1): beide("marke", "hell"),
                     (a3_, -1): beide("marke", "hell"), (a11_, -1): set(S("QC")) | set(S("PIC"))}
         for i_, k_ in enumerate(("QC", "QC", "PIC")):
-            erwartet.update({("Fig2_margin_distribution", i_): {T(k_, "flaeche")}, ("Fig5_perturbation_flip_vs_margin", i_): {T(k_)}, (a3_, i_): {T(k_), T(k_, "hell")}, (a11_, i_): set(S(k_))})
+            erwartet.update({("Fig2_margin_distribution", i_): {T(k_, "flaeche")}, ("Fig5_perturbation_flip_vs_margin", i_): {T(k_)}, (n2_, i_): {T(k_, "flaeche")}, (n2_, i_ + 3): {T(k_)}, (a3_, i_): {T(k_), T(k_, "hell")}, (a11_, i_): set(S(k_))})
         falsch, achsen_ohne = [], 0
         for name_, achsen_ in farben_felder.items():
             for i_, menge_ in enumerate(achsen_):
@@ -691,7 +898,7 @@ def main() -> int:
                 achsen_ohne += not soll_
                 if not soll_ <= menge_ or (menge_ & toene) - soll_ or ((name_, j_) in ((c1_, 0), (g1_, 0), (g1_, 1)) and pf.SPANNE_GRAU in menge_):
                     falsch.append((name_.split("_")[0], j_))
-        ok(set(n_ for n_, _ in erwartet) <= set(farben_felder) and len(farben_felder) == 13 and achsen_ohne >= 14 and not falsch,
+        ok(set(n_ for n_, _ in erwartet) <= set(farben_felder) and len(farben_felder) == 15 and achsen_ohne >= 16 and not falsch,
            f"F14 in {len(farben_felder)} Abbildungen traegt jedes Feld seine Farbe ({len(erwartet)} Achsen und Legenden), {achsen_ohne} uebrige sind ohne Feldfarbe; der Hauptlauf bleibt schwarz"
            + (f": {falsch}" if falsch else ""))
         ok(all(ohne_felder(m_) for m_ in farben_ohne["FigW1_corpora_and_windows"]) and rp.NEUTRAL_MARK in farben_ohne["FigW1_corpora_and_windows"][0]
@@ -752,6 +959,14 @@ def main() -> int:
            and r6.stdout.rstrip().endswith("NICHT GEZEICHNET: FigC1") and (tmp / "abb7" / "FigW2_phase_selection.pdf").is_file()
            and not (tmp / "abb7" / "FigC1_stability_across_clusterings.pdf").exists() and "FigC1" not in (tmp / "abb7" / "manifest.csv").read_text(),
            "F6 eine gescheiterte Abbildung haelt die uebrigen nicht auf, steht in der Meldung und der Aufruf endet mit 1" + ("" if r6.returncode == 1 else " | " + r6.stderr[-300:]))
+        # mit Matrizen und Namen kommen zwei Fassungen dazu, die ohne bleiben daneben
+        schreibe19(namen19.items())
+        r8 = subprocess.run(aufruf[:-1] + [str(tmp / "abb9c"), "--only", "FigT1,FigA8", "--matrizen", str(tmp / "uebergaenge.json"), "--belastbar", str(tmp / "je_topic.csv"),
+                                           "--namen", str(tmp / "namen.csv")], capture_output=True, text=True, cwd=str(HIER))
+        w8_ = json.loads((tmp / "abb9c" / "werte.json").read_text()) if (tmp / "abb9c" / "werte.json").is_file() else {}
+        ok(r8.returncode == 0 and sorted(w8_) == ["FigA8", "FigA8_namen", "FigT1", "FigT1_zufall"] and sorted(p_.stem for p_ in (tmp / "abb9c").glob("*.pdf"))
+           == ["FigA8_robust_weak_signal_profiles", "FigA8_robust_weak_signals_named", "FigT1_transitions_across_clusterings", "FigT1_transitions_and_expectation"],
+           "F6 mit --matrizen und --namen: FigT1 und FigA8 je in zwei Fassungen" + ("" if r8.returncode == 0 else " | " + r8.stderr[-300:] + r8.stdout[-300:]))
         # --only mit einem Namen, den das Skript nicht kennt (etwa Fig3 statt FigM): klare Meldung, Rueckgabe 1, kein Ordner
         r7 = subprocess.run(aufruf[:-1] + [str(tmp / "abb8"), "--only", "Fig3"], capture_output=True, text=True, cwd=str(HIER))
         ok(r7.returncode == 1 and "Keine Abbildung gewaehlt" in r7.stdout and "FigM zeichnet die Abbildungen des Manuskripts" in r7.stdout and not (tmp / "abb8").exists()
