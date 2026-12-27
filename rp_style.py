@@ -41,6 +41,9 @@ import matplotlib.pyplot as plt
 from matplotlib import font_manager
 import matplotlib.text as _mtext
 import matplotlib.collections as _mcoll
+import matplotlib.colors as _mcolors
+from matplotlib.legend_handler import HandlerPatch as _HandlerPatch
+from matplotlib.patches import Patch as _Patch
 from matplotlib.colors import LinearSegmentedColormap
 import numpy as np
 
@@ -150,6 +153,10 @@ TEXT = "#111111"
 TEXT_MUTED = "#555555"
 GRID = "#d9d9d9"
 REF_LINE = "#7a7a7a"
+# Hybride Zone in Fig2 und Fig5: Margin unter 0.05 (Kern) und von 0.05 bis unter 0.10 (Rand). Bis zum 27.12.2026 lagen die Toene mit
+# #e8e8e8 und #f1f1f1 so dicht beieinander, dass man sie weder in der Achse noch in der Legende unterschied.
+HYBRID_KERN = "#cdcdcd"
+HYBRID_RAND = "#ebebeb"
 
 # --------------------------------------------------------------- Klassen
 # Namen der vier Konfigurationen, zugleich Schluessel. Ben schreibt sie durchgehend gross (Entscheidung 06.09.).
@@ -175,7 +182,9 @@ PHASE_LS = {1: "-", 2: "--"}
 PHASE_LABEL = {1: "Phase 1 (2000 to 2015)", 2: "Phase 2 (2016 to 2025)"}
 
 # --------------------------------------------------------------- Dimensionen (EN provisorisch)
-DIM_DE = ["Epistemische Offenheit", "Wahrnehmbarkeit", "Entwicklungsphase", "Diffusion", "Wirkungspotenzial"]
+# Reihenfolge in allen Abbildungen, dieselbe wie in den Tabellen 1 und 3 des Papers (Entscheidung von Ben, 27.12.2026). Bis dahin stand
+# die Offenheit vorn, wie in config.DIM_NAMES; so sind die Ergebnisdateien weiter sortiert.
+DIM_DE = ["Wahrnehmbarkeit", "Diffusion", "Entwicklungsphase", "Epistemische Offenheit", "Wirkungspotenzial"]
 # WICHTIG (04.09., beim Konsistenzaudit geprueft): Alle fuenf Dimensionen sind in der
 # WEAK-SIGNAL-RICHTUNG gebaut, ein hoher Score heisst also nicht immer "viel davon":
 #   Wahrnehmbarkeit  = relative_proportion_inv + noise_ratio + journal_specificity
@@ -431,43 +440,160 @@ LEGENDE_WEISS = dict(frameon=True, facecolor="white", edgecolor="none", framealp
 
 
 def legende(ziel, eintraege, **kw):
-    """Legende aus Paaren (Griff, Name) an einer Abbildung oder einer Achse; ein Griff darf ein Tupel aus je_feld sein."""
+    """Legende aus Paaren (Griff, Name) an einer Abbildung oder einer Achse; ein Griff darf ein Tupel aus je_feld sein. Kaestchen
+    mit Schraffur zeichnet MusterZeichner."""
     from matplotlib.legend_handler import HandlerTuple
     griffe, namen = zip(*eintraege)
-    return ziel.legend(handles=list(griffe), labels=list(namen), handler_map={tuple: HandlerTuple(ndivide=None, pad=0.35)}, **kw)
+    return ziel.legend(handles=list(griffe), labels=list(namen), handler_map={tuple: HandlerTuple(ndivide=None, pad=0.35), _Patch: MusterZeichner()}, **kw)
+
+
+# --------------------------------------------------------------- Schraffur
+# matplotlib legt eine Schraffur als Raster ueber die ganze Seite, mit sechs Linien je 72 pt und Zeichen ("//" also alle 6 pt, "x" alle
+# 12 pt). Ein kleines Kaestchen der Legende faellt dann manchmal zwischen zwei Linien und zeigt kein Muster: In FigA11 hatte die mittlere
+# Stufe in Gruen keine Linie, in Violett eine (Ben am 27.12.2026). Kaestchen bekommen ihre Linien deshalb gezeichnet, durch ihre Mitte
+# und im Abstand der Schraffur. Die Farbe der Linien steht hier ausdruecklich: Ohne Angabe nimmt matplotlib 3.10 die Farbe des Rahmens,
+# 3.11 die Vorgabe hatch.color.
+MUSTER_DICHTE = 6
+
+
+def muster_linien(muster: str, breite: float, hoehe: float) -> list:
+    """Linien einer Schraffur in einem Kaestchen (Masse in Punkt), als Strecken (x0, y0, x1, y1) von seiner Ecke unten links gemessen."""
+    strecken = []
+    for zeichen, steigung in (("/", 1.0), ("\\", -1.0)):
+        n = muster.count(zeichen) + muster.count("x")
+        if not n:
+            continue
+        abstand = 72.0 / (MUSTER_DICHTE * n)
+        k_max = int((breite + hoehe) / (2.0 * abstand))
+        for k in range(-k_max, k_max + 1):
+            mitte = breite / 2.0 + k * abstand
+            xa, xb = max(0.0, mitte - hoehe / 2.0), min(breite, mitte + hoehe / 2.0)
+            if xb - xa >= 1.0:                                  # kuerzere Stuecke in den Ecken saehen aus wie Punkte
+                strecken.append((xa, hoehe / 2.0 + steigung * (xa - mitte), xb, hoehe / 2.0 + steigung * (xb - mitte)))
+    return strecken
+
+
+class MusterZeichner(_HandlerPatch):
+    """Zeichnet ein Kaestchen der Legende; eine Schraffur bekommt es als Linien durch seine Mitte (Zeichen: /, \\, x und der Punkt)."""
+
+    def create_artists(self, legend, orig_handle, xdescent, ydescent, width, height, fontsize, trans):
+        from matplotlib.lines import Line2D
+        teile = super().create_artists(legend, orig_handle, xdescent, ydescent, width, height, fontsize, trans)
+        muster = orig_handle.get_hatch() or ""
+        if not muster:
+            return teile
+        assert set(muster) <= set("/\\x."), f"Schraffur {muster!r} in einer Legende: nur /, \\, x und der Punkt sind vorgesehen"
+        teile[0].set_hatch(None)
+        farbe = getattr(orig_handle, "rp_linien", None) or orig_handle.get_edgecolor()
+        for xa, ya, xb, yb in muster_linien(muster, width, height):
+            teile.append(Line2D([xa - xdescent, xb - xdescent], [ya - ydescent, yb - ydescent], color=farbe, lw=plt.rcParams["hatch.linewidth"],
+                                solid_capstyle="butt", transform=trans))
+        if "." in muster:                                       # drei versetzte Punkte im halben Abstand des Musters
+            ab = 36.0 / (MUSTER_DICHTE * muster.count("."))
+            teile.append(Line2D([width / 2.0 + k * ab - xdescent for k in (-1, 0, 1)], [height * (0.5 + 0.22 * (-1) ** k) - ydescent for k in (-1, 0, 1)],
+                                color="none", marker="o", markersize=1.2, markerfacecolor=farbe, markeredgecolor="none", transform=trans))
+        rahmen = super().create_artists(legend, orig_handle, xdescent, ydescent, width, height, fontsize, trans)[0]
+        rahmen.set_hatch(None)
+        rahmen.set_facecolor("none")                            # der Rahmen liegt ueber den Linien, wie bei den Balken
+        return teile + [rahmen]
+
+
+def muster_griff(flaeche_, muster: str = "", rand=TEXT, linien=None, breite: float = 0.4, **kw):
+    """Kaestchen einer Legende zu schraffierte_balken: Farbe der Flaeche, Muster, Rahmen in Schriftfarbe. linien: Farbe der Schraffur,
+    ohne Angabe Weiss auf dunklen und Schriftfarbe auf hellen Flaechen (ink)."""
+    p = _Patch(facecolor=flaeche_, edgecolor=rand, linewidth=breite, hatch=muster or None, **kw)
+    p.rp_linien = linien or ink(flaeche_)
+    return p
+
+
+def schraffierte_balken(ax, x, hoehen, breite, farbe, muster: str = ""):
+    """Balken mit Rahmen in Schriftfarbe und einer Schraffur, die sich von der Flaeche abhebt. matplotlib zeichnet die Schraffur in der
+    Farbe des Rahmens (3.10) oder der Vorgabe (3.11); der Rahmen kommt deshalb als zweiter Balken ohne Fuellung darueber."""
+    balken = ax.bar(x, hoehen, width=breite, color=farbe, edgecolor=ink(farbe), linewidth=0.0, hatch=muster or None)
+    for b in balken:
+        if hasattr(b, "set_hatchcolor"):
+            b.set_hatchcolor(ink(farbe))
+    ax.bar(x, hoehen, width=breite, color="none", edgecolor=TEXT, linewidth=0.4)
+    return balken
+
+
+def muster_befunde(fig) -> list:
+    """Kaestchen einer Legende, deren Schraffur aus dem Raster der Seite kaeme und die deshalb ohne Linie bleiben koennen.
+    Jeder Eintrag ist ("muster", Text)."""
+    legenden = list(fig.legends) + [ax.get_legend() for ax in fig.axes if ax.get_legend() is not None]
+    return [("muster", f"Legende: Kaestchen mit der Schraffur {p.get_hatch()!r} aus dem Raster der Seite; mit MusterZeichner zeichnen")
+            for leg in legenden for p in leg.findobj(_Patch) if p.get_hatch()]
+
+
+UEBERSTAND_PT = 1.0              # so weit reicht die Zelle einer Matrix unter ihre Nachbarn rechts und unten
+
+
+def _zellen(nz: int, ns: int, leer, u_x: float = 0.0, u_y: float = 0.0) -> list:
+    """Ecken der Zellen einer Matrix, zeilenweise von oben links. Mit u_x und u_y (Anteile der Zelle) reicht jede Zelle unter die
+    naechste rechts und unten; am Rand der Matrix und neben einer leeren Zelle endet sie an ihrer Grenze."""
+    ecken = []
+    for i in range(nz):
+        for j in range(ns):
+            rechts = j + 0.5 + (u_x if j + 1 < ns and not leer[i, j + 1] else 0.0)
+            unten = i + 0.5 + (u_y if i + 1 < nz and not leer[i + 1, j] else 0.0)
+            ecken.append([(j - 0.5, i - 0.5), (rechts, i - 0.5), (rechts, i + 0.5), (j + 0.5, i + 0.5), (j + 0.5, unten), (j - 0.5, unten)])
+    return ecken
 
 
 def flaeche(ax, werte, cmap, vmin: float, vmax: float, aspect="equal"):
     """Farbflaeche einer Matrix als Vektorgrafik: eine Flaeche je Wert. Lage und Achsen wie bei ax.imshow (Mitte der Zellen auf
     ganzen Zahlen, erste Zeile oben, Ebene 0), damit Beschriftungen und Linien an ihren Stellen bleiben. Ein Bild aus imshow steht
     im PDF als Rasterbild in der Aufloesung der Abbildung; am 26.12.2026 lagen solche Bilder bis 0,67 pt neben ihrem Rahmen.
-    Zellen ohne Wert (maskiert oder NaN) tragen die Farbe, die die Farbkarte fuer fehlende Werte nennt (sonst bleiben sie leer)."""
+    Zellen ohne Wert (maskiert oder NaN) tragen die Farbe, die die Farbkarte fuer fehlende Werte nennt (sonst bleiben sie leer).
+    Vor dem Speichern laesst als_vektor() jede Zelle um UEBERSTAND_PT unter die naechste rechts und unten reichen, die darueber liegt:
+    So bleibt keine Fuge, durch die manche Betrachter von PDF das Weiss der Seite zeigen."""
     w = np.ma.masked_invalid(np.ma.asarray(werte, dtype=float))
     nz, ns = w.shape
-    netz = ax.pcolormesh(np.arange(ns + 1) - 0.5, np.arange(nz + 1) - 0.5, w, cmap=cmap, vmin=vmin, vmax=vmax, shading="flat",
-                         edgecolors="face", linewidth=FUGE_PT, rasterized=False, zorder=0)
+    leer = np.ma.getmaskarray(w) & (cmap.get_bad()[3] == 0)
+    netz = _mcoll.PolyCollection(_zellen(nz, ns, leer), cmap=cmap, norm=_mcolors.Normalize(vmin, vmax), edgecolors="none", linewidths=0, zorder=0)
+    netz.set_array(w.ravel())
+    netz.rp_matrix = (nz, ns, leer)
+    ax.add_collection(netz, autolim=False)
     ax.set_xlim(-0.5, ns - 0.5)
     ax.set_ylim(nz - 0.5, -0.5)
     ax.set_aspect(aspect)
     return netz
 
 
-# Rand in der Farbe der Flaeche: Benachbarte Flaechen ueberdecken sich um die halbe Breite, sonst zeigen manche Betrachter von PDF
-# zwischen ihnen feine helle Linien.
-FUGE_PT = 0.2
+def stufen_ueberlappend(ax, netz) -> "_mcoll.PolyCollection":
+    """Zeichnet den Verlauf eines Farbbalkens aus Stufen, die sich ueberlappen: Jede reicht von ihrem Anfang bis zum Ende des Balkens,
+    die naechste liegt darueber. So gibt es zwischen zwei Stufen keine Fuge. Mit Flaechen nebeneinander und einem Rand von 0,2 pt
+    zeigten poppler (bis zu 32) und mupdf (bis zu 86) bei manchen Massstaeben feine helle Linien im Balken (Messung vom 26.12.2026)."""
+    netz.update_scalarmappable()
+    k = np.asarray(netz.get_coordinates(), dtype=float)       # (Zeilen + 1, Spalten + 1, 2)
+    farben = np.asarray(netz.get_facecolor())
+    if k.shape[1] == 2:                                       # senkrecht: eine Spalte, viele Stufen
+        unten, oben = k[:, 0], k[:, 1]
+    else:                                                     # waagrecht: eine Zeile
+        assert k.shape[0] == 2, f"kein Farbbalken: {k.shape}"
+        unten, oben = k[0], k[1]
+    n = len(unten) - 1
+    assert len(farben) == n, f"Farbbalken: {n} Stufen, {len(farben)} Farben"
+    stufen = _mcoll.PolyCollection([[unten[i], unten[-1], oben[-1], oben[i]] for i in range(n)], facecolors=farben, edgecolors="none",
+                                   linewidths=0, zorder=netz.get_zorder())
+    netz.remove()
+    ax.add_collection(stufen, autolim=False)
+    return stufen
 
 
 def als_vektor(fig) -> None:
     """Haelt Farbbalken und Farbflaechen im PDF als Vektorgrafik. matplotlib rastert den Verlauf eines Farbbalkens ab 50 Stufen in
     der Aufloesung der Abbildung; als Bild mit 100 dpi lag er bis 0,67 pt neben seinem Rahmen (Befund vom 26.12.2026). save() ruft
-    dies vor dem Speichern auf."""
+    dies vor dem Speichern auf, wenn die Groesse der Zellen feststeht."""
     for ax in fig.axes:
-        for c in ax.collections:
-            if isinstance(c, _mcoll.QuadMesh):
-                c.set_rasterized(False)
-                if len(c.get_edgecolor()) == 0:
-                    c.set_edgecolor("face")
-                    c.set_linewidth(FUGE_PT)
+        for c in list(ax.collections):
+            if isinstance(c, _mcoll.QuadMesh):                # Farbbalken; Matrizen zeichnet flaeche() ohne QuadMesh
+                stufen_ueberlappend(ax, c)
+            elif hasattr(c, "rp_matrix"):
+                ax.apply_aspect()
+                (x0, y0), (x1, y1) = ax.transData.transform([(0.0, 0.0), (1.0, 1.0)])
+                pt = 72.0 / fig.dpi
+                c.set_verts(_zellen(*c.rp_matrix, min(0.5, UEBERSTAND_PT / (abs(x1 - x0) * pt)), min(0.5, UEBERSTAND_PT / (abs(y1 - y0) * pt))))
 
 
 def raster_befunde(fig) -> list:
@@ -505,7 +631,6 @@ def grid(ax, axis: str = "y") -> None:
 def class_handles(classes=None, kind: str = "line", counts: dict | None = None):
     """Legendeneintraege mit Farbe UND Marker/Linientyp (Zweitkodierung)."""
     from matplotlib.lines import Line2D
-    from matplotlib.patches import Patch
     classes = classes or CLASS_ORDER
     hs = []
     for c in classes:
@@ -518,8 +643,7 @@ def class_handles(classes=None, kind: str = "line", counts: dict | None = None):
             hs.append(Line2D([0], [0], color="none", marker=CLASS_MARKER[c], markerfacecolor=CLASS_COLOR[c],
                              markeredgecolor=CLASS_EDGE[c], markeredgewidth=0.5, markersize=4.5, label=lab))
         else:
-            hs.append(Patch(facecolor=CLASS_COLOR[c], edgecolor=CLASS_EDGE[c], hatch=CLASS_HATCH[c],
-                            linewidth=0.5, label=lab))
+            hs.append(muster_griff(CLASS_COLOR[c], CLASS_HATCH[c], rand=CLASS_EDGE[c], linien="white", breite=0.5, label=lab))   # Linien weiss wie in den Flaechen
     return hs
 
 
@@ -545,16 +669,17 @@ def save(fig, name: str, width: str, out_dir: Path | str = "figures_rp", tiff_dp
     befunde = abstand = ueber = None
     if LAYOUT in ("melden", "streng"):
         mess = _textkaesten(fig)                                 # einmal messen: Befunde, Abstand vom Rand und Ueberdeckung aus denselben Kaesten
-        befunde = layout_befunde(fig, kaesten=mess) + raster_befunde(fig)
+        befunde = layout_befunde(fig, kaesten=mess) + raster_befunde(fig) + muster_befunde(fig)
         abstand = rand_abstand(fig, kaesten=mess)[0]
         ueber = text_ueberdeckung(fig, kaesten=mess)[0]
         LAYOUT_BEFUNDE[name] = befunde
         if befunde:
             arten = [b[0] for b in befunde]
             print(f"  LAYOUT {name}: {len(befunde)} Befunde ({arten.count('rand')} Rand, {arten.count('ueberdeckung')} Ueberdeckung, "
-                  f"{arten.count('daten')} Daten" + (f", {arten.count('raster')} Raster" if "raster" in arten else "") + ")")
-            ohne = name.startswith(LAYOUT_OHNE_TEXTE)           # dort nur die Befunde zu den Daten und zum Raster: sie nennen nur Zahlen
-            for art, text in [b for b in befunde if b[0] in ("daten", "raster") or not ohne][:12]:
+                  f"{arten.count('daten')} Daten" + (f", {arten.count('raster')} Raster" if "raster" in arten else "")
+                  + (f", {arten.count('muster')} Muster" if "muster" in arten else "") + ")")
+            ohne = name.startswith(LAYOUT_OHNE_TEXTE)           # dort nur die Befunde zu Daten, Raster und Muster: sie nennen keine Texte der Abbildung
+            for art, text in [b for b in befunde if b[0] in ("daten", "raster", "muster") or not ohne][:12]:
                 print(f"    LAYOUT-Text {name}: {text}")
             if LAYOUT == "streng":
                 plt.close(fig)

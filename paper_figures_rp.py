@@ -51,7 +51,7 @@ warnings.filterwarnings("ignore")
 
 import rp_style as rp
 import config
-from config import BASE_DIR, DIM_NAMES, INDICATOR_DIMENSIONS, SIGNAL_NAMES
+from config import BASE_DIR, INDICATOR_DIMENSIONS, SIGNAL_NAMES
 import indikatoren
 
 P1_DIR = BASE_DIR / "output_phase1"
@@ -140,13 +140,16 @@ MEMB_LABEL = dict(SIGNAL_NAMES)                    # Namen der Konfigurationen a
 CLS = rp.CLASS_ORDER
 NOISE = [0.05, 0.10, 0.20]
 NOISE_MARKER = {0.05: "o", 0.10: "s", 0.20: "^"}
-NOISE_HATCH = {0.05: "", 0.10: "//", 0.20: "x"}
+NOISE_HATCH = {0.05: "", 0.10: "///", 0.20: "xx"}     # dicht genug fuer schmale Balken; bis zum 27.12.2026 "//" und "x"
 
+# Reihenfolge der Dimensionen in den Abbildungen: rp.DIM_DE, wie in den Tabellen des Papers. Gelesen wird immer nach dem Namen, die
+# Reihenfolge der Spalten in den Ergebnisdateien (config.DIM_NAMES) spielt keine Rolle.
+DIM_NAMES = list(rp.DIM_DE)
+assert sorted(DIM_NAMES) == sorted(config.DIM_NAMES), "rp_style und config nennen verschiedene Dimensionen"
 # Radarachsen: identische Beschriftung in Fig1, Fig3 und FigA9 (Richtung im Namen, s. rp_style)
-RADAR_LABELS = ["Epistemic\nopenness", "Low\nperceptibility", "Early developmental\nstage",
-                "Low\ndiffusion", "Impact\npotential"]                      # Zweispalter
-RADAR_LABELS_NARROW = ["Epistemic\nopenness", "Low\nperceptibility", "Early\ndevelopmental\nstage",
-                       "Low\ndiffusion", "Impact\npotential"]               # Einspalter
+RADAR_NAME = {"PE": "Low\nperceptibility", "DI": "Low\ndiffusion", "DS": "Early developmental\nstage", "EO": "Epistemic\nopenness", "IP": "Impact\npotential"}
+RADAR_LABELS = [RADAR_NAME[c] for c in rp.DIM_EN_CODES]                                                     # Zweispalter
+RADAR_LABELS_NARROW = [RADAR_NAME[c].replace("Early developmental", "Early\ndevelopmental") for c in rp.DIM_EN_CODES]   # Einspalter
 RADAR_A8_RANGE = (3.0, -1.5)   # (rmax, rmin) fuer FigA8a UND FigA8b, damit das Paar vergleichbar ist
 
 
@@ -268,11 +271,11 @@ def closed(vals):
 
 
 # ================================================================ HAUPTTEXT
-FIG1_PROFILE = {  # ordinal 1 bis 5, stilisiert nach Thesis Kap. 3 (Framework-Schema)
-    MEMB_LABEL["m_ws"]:    [5.0, 4.7, 4.6, 4.2, 5.0],
-    MEMB_LABEL["m_ec"]:    [3.2, 3.2, 3.1, 2.7, 4.0],
-    MEMB_LABEL["m_trend"]: [1.2, 1.3, 1.3, 1.8, 3.5],   # IP 27.09.: ueber der Mitte, unter EC (Formel und Abb. 3)
-}
+FIG1_PROFILE = {k: [v[c] for c in rp.DIM_EN_CODES] for k, v in {  # ordinal 1 bis 5, stilisiert nach Thesis Kap. 3 (Framework-Schema)
+    MEMB_LABEL["m_ws"]:    dict(EO=5.0, PE=4.7, DS=4.6, DI=4.2, IP=5.0),
+    MEMB_LABEL["m_ec"]:    dict(EO=3.2, PE=3.2, DS=3.1, DI=2.7, IP=4.0),
+    MEMB_LABEL["m_trend"]: dict(EO=1.2, PE=1.3, DS=1.3, DI=1.8, IP=3.5),   # IP 27.09.: ueber der Mitte, unter EC (Formel und Abb. 3)
+}.items()}
 
 
 def fig1_configuration_profiles() -> None:
@@ -428,6 +431,18 @@ def figS1_model_interface() -> None:
             note="Konzeptabbildung, keine Daten")
 
 
+def hybride_zone(ax) -> None:
+    """Die hybride Zone als zwei graue Flaechen: Margin unter 0.05 und von 0.05 bis unter 0.10."""
+    ax.axvspan(0, 0.05, color=rp.HYBRID_KERN, lw=0, zorder=0)
+    ax.axvspan(0.05, 0.10, color=rp.HYBRID_RAND, lw=0, zorder=0)
+
+
+def hybride_griffe() -> list:
+    """Eintraege der hybriden Zone fuer die Legende, in den Worten des Papers (Abschnitt 3.4: below 0.05, below 0.10)."""
+    return [mpatches.Patch(facecolor=rp.HYBRID_KERN, edgecolor="none", label="Hybrid zone, margin below 0.05"),
+            mpatches.Patch(facecolor=rp.HYBRID_RAND, edgecolor=rp.HYBRID_KERN, linewidth=0.4, label="Hybrid zone, margin 0.05 to below 0.10")]
+
+
 def fig2_margin_distribution(data: dict) -> None:
     fen = list(FENSTER)
     eng = len(fen) != 2                                       # schmale Panels (ein Fenster einspaltig, drei nebeneinander): knappere Beschriftung
@@ -441,31 +456,30 @@ def fig2_margin_distribution(data: dict) -> None:
         m = data[ph]["classified"]["margin"]
         n = len(m); n05 = int((m < 0.05).sum()); n10 = int((m < 0.10).sum())
         assert int(np.histogram(m, bins=bins)[0].sum()) == n, "Fig2: Topics ausserhalb der Achse"
-        ax.axvspan(0, 0.05, color="#d9d9d9", alpha=0.6, lw=0, zorder=0)
-        ax.axvspan(0.05, 0.10, color="#efefef", alpha=0.9, lw=0, zorder=0)
+        hybride_zone(ax)
         ax.hist(m, bins=bins, color=rp.feld_farbe(phase_feld(ph), "flaeche"), edgecolor="white", linewidth=0.3, zorder=2)
         ax.axvline(m.median(), color=rp.TEXT, ls="--", lw=0.8, zorder=3)
         import matplotlib.transforms as mtransforms
         blend = mtransforms.blended_transform_factory(ax.transData, ax.transAxes)
         if eng:                                               # Name des Fensters ueber der Achse, Anteile ohne Zaehlwerte, Zonen in der Legende
-            ax.text(0.98, 0.97, f"$n$ = {n} topics\nmedian $\\Delta$ = {m.median():.3f}\n"
-                    f"$\\Delta$ < 0.05: {100 * n05 / n:.0f} %\n"
-                    f"0.05 $\\leq$ $\\Delta$ < 0.10: {100 * (n10 - n05) / n:.0f} %\n"
-                    f"$\\Delta$ $\\geq$ 0.10: {100 * (n - n10) / n:.0f} %",
+            ax.text(0.98, 0.97, f"$n$ = {n} topics\nmedian {m.median():.3f}\n"
+                    f"below 0.05: {100 * n05 / n:.0f}%\n"
+                    f"0.05 to below 0.10: {100 * (n10 - n05) / n:.0f}%\n"
+                    f"at least 0.10: {100 * (n - n10) / n:.0f}%",
                     transform=ax.transAxes, ha="right", va="top", fontsize=rp.FS["annot"], color=rp.TEXT, linespacing=1.3)
             ax.annotate(phase_label(ph), xy=(0.0, 1.0), xycoords="axes fraction", xytext=(0, 5.0), textcoords="offset points",
                         fontsize=rp.FS["label"], fontweight="bold", ha="left", va="bottom", color=rp.TEXT, annotation_clip=False)
         else:
-            hyb = ax.text(0.115, 0.985, "$\\leftarrow$ hybrid zone $\\Delta$ < 0.10", transform=blend, ha="left", va="top",
+            hyb = ax.text(0.115, 0.985, "$\\leftarrow$ hybrid zone (below 0.10)", transform=blend, ha="left", va="top",
                           fontsize=rp.FS["small"], color=rp.TEXT_MUTED)
             hinweise.append(hyb)
-            ax.text(0.98, 0.97, f"{phase_label(ph)}\n$n$ = {n} topics, median $\\Delta$ = {m.median():.3f}\n"
-                    f"$\\Delta$ < 0.05: {n05} topics ({100 * n05 / n:.0f} %)\n"
-                    f"0.05 $\\leq$ $\\Delta$ < 0.10: {n10 - n05} topics ({100 * (n10 - n05) / n:.0f} %)\n"
-                    f"$\\Delta$ $\\geq$ 0.10: {n - n10} topics ({100 * (n - n10) / n:.0f} %)",
+            ax.text(0.98, 0.97, f"{phase_label(ph)}\n$n$ = {n} topics, median {m.median():.3f}\n"
+                    f"below 0.05: {n05} topics ({100 * n05 / n:.0f}%)\n"
+                    f"0.05 to below 0.10: {n10 - n05} topics ({100 * (n10 - n05) / n:.0f}%)\n"
+                    f"at least 0.10: {n - n10} topics ({100 * (n - n10) / n:.0f}%)",
                     transform=ax.transAxes, ha="right", va="top", fontsize=rp.FS["annot"], color=rp.TEXT, linespacing=1.3)
         ax.set_xlim(0, upper)
-        ax.set_xlabel("Margin $\\Delta$ = $m_{(1)}$ $-$ $m_{(2)}$")
+        ax.set_xlabel("Margin")
         if not eng or ax is axes[0]:
             ax.set_ylabel("Number of topics")   # zwei Panels: beide beschriftet, die y-Skalen sind verschieden (n unterschiedlich)
         ax.xaxis.set_major_locator(MultipleLocator(0.1) if eng else MaxNLocator(6))   # schmale Panels: Teilstriche an den Grenzen der Zonen
@@ -486,9 +500,7 @@ def fig2_margin_distribution(data: dict) -> None:
         else:
             fig.subplots_adjust(left=0.056, right=0.985, top=0.835, bottom=0.175, wspace=0.20)
         from matplotlib.lines import Line2D
-        fig.legend(handles=[mpatches.Patch(facecolor="#d9d9d9", alpha=0.6, edgecolor="none", label="Hybrid zone, $\\Delta$ < 0.05"),
-                            mpatches.Patch(facecolor="#efefef", alpha=0.9, edgecolor="#d0d0d0", linewidth=0.4, label="Hybrid zone, 0.05 $\\leq$ $\\Delta$ < 0.10"),
-                            Line2D([0], [0], color=rp.TEXT, ls="--", lw=0.8, label="Median $\\Delta$")],
+        fig.legend(handles=hybride_griffe() + [Line2D([0], [0], color=rp.TEXT, ls="--", lw=0.8, label="Median")],
                    loc="upper center", ncol=3 if len(fen) > 1 else 2, bbox_to_anchor=(0.52, 1.0), columnspacing=1.8)
     print(f"  Fig2: Achse bis {upper:.2f}, groesste Margin {max(float(data[p]['classified']['margin'].max()) for p in fen):.3f}")
     if len(fen) != 2:
@@ -524,9 +536,10 @@ def fig3_class_profiles(data: dict) -> None:
     fig, axes = rp.figure(breite, height_mm={1: 104, 2: 92}.get(len(fen), 84), ncols=len(fen), polar=True)
     axes = np.atleast_1d(axes)
     rmin, rmax, ticks = _radar_grenzen(data, fen)
-    tick_text = [f"{t:.1f}".replace("-", "$-$") for t in ticks]
-    if eng and len(ticks) > 5:                                # weite Achse im kleinen Radar: nur die ganzen Werte beschriften
-        tick_text = [x if abs(t - round(t)) < 1e-9 else "" for t, x in zip(ticks, tick_text)]
+    # Beschriftet sind nur die ganzen Werte, als -1, 0 und 1 (27.12.2026): Die Profile liegen dicht um null, bei fuenf Ringwerten kreuzten
+    # sie in jedem Radar zwei davon. Die Ringe dazwischen bleiben, sie stehen auf den halben Werten.
+    tick_text = [f"{t:.0f}".replace("-", "$-$") if abs(t - round(t)) < 1e-9 else "" for t in ticks]
+    tick_text = [x.replace("$-$0", "0") for x in tick_text]
     for ax, ph, letter in zip(axes, fen, "ABC"):
         df = data[ph]["classified"]
         ang = radar_axes(ax, labels, rmin=rmin, rmax=rmax, label_pad=4 if not eng else 2, codes=eng)
@@ -577,6 +590,13 @@ def fig3_class_profiles(data: dict) -> None:
     rp.save(fig, "Fig3_class_profiles", breite, OUT_DIR, note="Mittelwert der z-standardisierten Dimensionsscores je Konfiguration")
 
 
+def wechsel_text(anzahl: int, margins, trenner: str = ", ") -> str:
+    """Wie viele Topics unter Rauschen mindestens einmal die Konfiguration wechseln und bis zu welcher Margin."""
+    if not anzahl:
+        return "no topic changes"
+    return f"{anzahl} {'changes' if anzahl == 1 else 'change'} at least once{trenner}up to a margin of {float(np.max(margins)):.3f}"
+
+
 def fig4_perturbation_flip(data: dict) -> None:
     """Kippwahrscheinlichkeit gegen Baseline-Margin, nur die Berichtsstufe 10 % SD.
 
@@ -614,34 +634,29 @@ def fig4_perturbation_flip(data: dict) -> None:
         pt = tabs[ph]
         y = pt[f"flip_prob_s{S}"].values
         x = pt["baseline_margin"].values
-        ax.axvspan(0, 0.05, color="#d9d9d9", alpha=0.6, lw=0, zorder=0)
-        ax.axvspan(0.05, 0.10, color="#efefef", alpha=0.9, lw=0, zorder=0)
+        hybride_zone(ax)
         ax.scatter(x, y, s=11, marker="o", facecolor=rp.feld_farbe(phase_feld(ph)), edgecolor="white",
                    linewidths=0.4, alpha=0.9, zorder=3)
         blend = mtransforms.blended_transform_factory(ax.transData, ax.transAxes)
         n = len(pt); n_flip = int((y > 0).sum())
         if eng:                                               # Name des Fensters ueber der Achse, Zonen in der Legende, Text in kurzen Zeilen
-            kipp = f"\nhighest margin with a flip:\n$\\Delta$ = {float(x[y > 0].max()):.3f}" if n_flip else ""
-            ax.text(0.98, 0.97, f"$n$ = {n} topics\n{n_flip} with flip probability > 0{kipp}", transform=ax.transAxes, ha="right", va="top",
+            ax.text(0.98, 0.97, f"$n$ = {n} topics\n" + wechsel_text(n_flip, x[y > 0], ",\n"), transform=ax.transAxes, ha="right", va="top",
                     fontsize=rp.FS["annot"], color=rp.TEXT, linespacing=1.3)
             ax.annotate(phase_label(ph), xy=(0.0, 1.0), xycoords="axes fraction", xytext=(0, 5.0), textcoords="offset points",
                         fontsize=rp.FS["label"], fontweight="bold", ha="left", va="bottom", color=rp.TEXT, annotation_clip=False)
         else:
-            ax.text(0.115, 0.97, "$\\leftarrow$ hybrid zone $\\Delta$ < 0.10", transform=blend, ha="left", va="top",
+            ax.text(0.115, 0.97, "$\\leftarrow$ hybrid zone (below 0.10)", transform=blend, ha="left", va="top",
                     fontsize=rp.FS["small"], color=rp.TEXT_MUTED)
-            # Ohne ein Topic mit Kipprisiko (etwa in einer sehr kleinen Phase) entfaellt die letzte Zeile.
-            kipp = f"\nhighest margin with a flip: $\\Delta$ = {float(x[y > 0].max()):.3f}" if n_flip else ""
             # 25.12.: 0.90 -> 0.885. Mit der kleineren Achse (top und bottom unten) kam der Block dem Hinweis auf die Hybridzone
             # 0,2 pt naeher (Ueberdeckung der Kaesten 0,26 pt bei einer Schwelle von 0,6); jetzt liegen sie knapp 2 pt auseinander.
-            ax.text(0.985, 0.885, f"{phase_label(ph)}\n$n$ = {n} topics\n"
-                                 f"{n_flip} topics with flip probability > 0{kipp}",
+            ax.text(0.985, 0.885, f"{phase_label(ph)}\n$n$ = {n} topics\n" + wechsel_text(n_flip, x[y > 0], ",\n"),
                     transform=ax.transAxes, ha="right", va="top", fontsize=rp.FS["annot"],
                     color=rp.TEXT, linespacing=1.35)
         ax.set_xlim(-0.006, upper); ax.set_ylim(-0.02, oben)
         assert float(x.max()) <= upper and float(y.max()) <= oben, "Fig5: Topics ausserhalb der Achse"
         ax.xaxis.set_major_locator(FixedLocator(ticks))
         ax.yaxis.set_major_locator(FixedLocator([round(0.2 * k, 1) for k in range(int(round(oben / 0.2)) + 1)]))
-        ax.set_xlabel("Baseline margin $\\Delta$")
+        ax.set_xlabel("Margin in the main run")
         rp.grid(ax)
         if len(fen) == 2:
             rp.panel(ax, letter)
@@ -650,7 +665,7 @@ def fig4_perturbation_flip(data: dict) -> None:
     if not ok:
         plt.close(fig)
         raise FileNotFoundError("Fig5: perturbation_topics.csv nicht gefunden (--perturbation-dir setzen)")
-    axes[0].set_ylabel("Flip probability of the dominant\nconfiguration (noise = 10 % of SD)")
+    axes[0].set_ylabel("Share of noise replicates in which\nthe dominant configuration changes")
     # 07.09.: top 0.93 liess die Panel-Kennung um 0,5 pt aus der Figur ragen.
     # 30.09.: right 0.995 -> 0.982, die Beschriftung des letzten Teilstrichs (0.60) ragte sonst ueber den Rand.
     # 25.12.: top 0.92 -> 0.915 und bottom 0.155 -> 0.165, die Panel-Kennung lag 1,3 pt vom oberen und die Beschriftung der
@@ -662,8 +677,7 @@ def fig4_perturbation_flip(data: dict) -> None:
             fig.subplots_adjust(left=0.175, right=0.965, top=0.80, bottom=0.155)
         else:
             fig.subplots_adjust(left=0.085, right=0.985, top=0.835, bottom=0.165, wspace=0.07)
-        fig.legend(handles=[mpatches.Patch(facecolor="#d9d9d9", alpha=0.6, edgecolor="none", label="Hybrid zone, $\\Delta$ < 0.05"),
-                            mpatches.Patch(facecolor="#efefef", alpha=0.9, edgecolor="#d0d0d0", linewidth=0.4, label="Hybrid zone, 0.05 $\\leq$ $\\Delta$ < 0.10")],
+        fig.legend(handles=hybride_griffe(),
                    loc="upper center", ncol=2 if len(fen) > 1 else 1, bbox_to_anchor=(0.52, 1.0), columnspacing=1.8)
         rp.pruefe_layout(fig, "Fig5")
     rp.save(fig, "Fig5_perturbation_flip_vs_margin", breite, OUT_DIR)
@@ -737,12 +751,12 @@ def fig5_ws_reference_coherence(data: dict) -> None:
         # Bis zum 24.12.2026 nur in der unteren Zeile (im berichteten Lauf lag nur dort ein Topic unter der Basislinie).
         # Im Lauf H-20261222 liegt in beiden grossen Fenstern von QC eines darunter; beschriftet wird es in jeder Zeile.
         punkte.append(np.column_stack([xv, yv]))
-        if raw[j] < 1.0:                                      # untere Zeile: ueber dem Punkt wie bisher; darueber: unter dem Punkt (oben steht die Basislinie)
-            etiketten.append((f"T{ids[j]} ($\\rho_t$ = {raw[j]:.2f})", (xv[j], yv[j]), ph == fen[-1] and len(fen) > 1))
-    ax.axvline(1.0, color=rp.REF_LINE, ls="--", lw=0.8, zorder=1)
-    ax.text(0.93, len(fen) - 1 + 0.52, "corpus baseline $\\rho_t$ = 1", ha="right", va="center",
+        if raw[j] < 1.0:                                      # der Wert steht links vom Punkt, in der grauen Flaeche (bis 27.12.2026: Kennung und Zeichen, die das Paper nicht nennt)
+            etiketten.append((f"{raw[j]:.2f}", (xv[j], yv[j])))
+    ax.plot([1.0, 1.0], [-0.26, len(fen) - 1 + 0.72], color=rp.REF_LINE, ls="--", lw=0.8, zorder=1)   # endet ueber dem Hinweis am unteren Rand
+    ax.text(0.93, len(fen) - 1 + 0.52, "baseline of 1", ha="right", va="center",
             fontsize=rp.FS["small"], color=rp.TEXT_MUTED)
-    ax.text(FLOOR * 0.875, -0.40, "$\\leftarrow$ references more heterogeneous than the corpus", ha="left", va="center",
+    ax.text(FLOOR * 0.875, -0.40, "$\\leftarrow$ fewer shared references than the phase average", ha="left", va="center",
             fontsize=rp.FS["small"], color=rp.TEXT_MUTED)
     ax.set_xscale("log")
     hoch = max(z["max"] for z in info.values())
@@ -758,7 +772,7 @@ def fig5_ws_reference_coherence(data: dict) -> None:
     ax.set_yticklabels([phase_label_n(ph, info[ph]['n']) for ph in fen],
                        fontsize=rp.FS["tick"], multialignment="left", linespacing=1.3)
     ax.tick_params(axis="y", length=0)
-    ax.set_xlabel("Reference coherence $\\rho_t$ (log scale)")
+    ax.set_xlabel("Reference coherence (log scale)")
     ax.grid(True, axis="x", color=rp.GRID, linewidth=0.4)
     ax.set_axisbelow(True)
     ax.spines["left"].set_visible(False)
@@ -766,26 +780,28 @@ def fig5_ws_reference_coherence(data: dict) -> None:
         fig.subplots_adjust(left=0.26, right=0.985, top=0.97, bottom=0.20)
     else:                                                     # Raender in mm wie bei zwei Zeilen (58 mm hoch: 0.97 und 0.20)
         fig.subplots_adjust(left=0.26, right=0.985, top=1.0 - 1.74 / hoehe, bottom=11.6 / hoehe)
-    # Beschriftung des kleinsten Werts unter der Basislinie: an der gewohnten Stelle, solange sie dort keinen Punkt und keinen
-    # anderen Text beruehrt; sonst auf der anderen Seite des Punkts. Gemessen wird am fertigen Layout.
+    # Beschriftung des kleinsten Werts unter der Basislinie: links vom Punkt, solange sie dort keinen Punkt, keinen anderen Text, nicht
+    # die Basislinie und nicht den Rand der Achse beruehrt; sonst darunter, darueber oder rechts. Gemessen wird am fertigen Layout.
     if etiketten:
         fig.canvas.draw()
         rend = fig.canvas.get_renderer()
         px = ax.transData.transform(np.vstack(punkte))
         radius = (np.sqrt(12.0) / 2.0 + 0.9) * fig.dpi / 72.0
-        for text, (x0, y0), unten in etiketten:
+        linie, rand = ax.transData.transform([(1.0, 0.0)])[0][0], ax.get_window_extent(rend)
+        for text, (x0, y0) in etiketten:
             eigen = ax.transData.transform([(x0, y0)])[0]
             beste = None
-            for dy, va in ([(9, "bottom"), (-9, "top")] if unten else [(-9, "top"), (9, "bottom")]):
-                an = ax.annotate(text, (x0, y0), textcoords="offset points", xytext=(-3, dy), ha="left", va=va, fontsize=rp.FS["small"], color=rp.TEXT, zorder=5)
+            for dx, dy, ha, va in ((-4.5, 0, "right", "center"), (-3, -5, "right", "top"), (-3, 5, "right", "bottom"), (4.5, 0, "left", "center")):
+                an = ax.annotate(text, (x0, y0), textcoords="offset points", xytext=(dx, dy), ha=ha, va=va, fontsize=rp.FS["small"], color=rp.TEXT, zorder=5)
                 bb = an.get_window_extent(rend)
                 treffer = int(sum(1 for qx, qy in px if (abs(qx - eigen[0]) > 0.5 or abs(qy - eigen[1]) > 0.5)
                                   and bb.x0 - radius <= qx <= bb.x1 + radius and bb.y0 - radius <= qy <= bb.y1 + radius))
                 treffer += sum(1 for t in ax.texts if t is not an and t.get_text().strip() and t.get_window_extent(rend).overlaps(bb))
+                treffer += int(bb.x0 < linie < bb.x1) + int(bb.x0 < rand.x0 or bb.x1 > rand.x1)
                 an.remove()
                 if beste is None or treffer < beste[0]:
-                    beste = (treffer, dy, va)
-            ax.annotate(text, (x0, y0), textcoords="offset points", xytext=(-3, beste[1]), ha="left", va=beste[2], fontsize=rp.FS["small"], color=rp.TEXT, zorder=5)
+                    beste = (treffer, dx, dy, ha, va)
+            ax.annotate(text, (x0, y0), textcoords="offset points", xytext=beste[1:3], ha=beste[3], va=beste[4], fontsize=rp.FS["small"], color=rp.TEXT, zorder=5)
     rp.save(fig, "Fig4_ws_reference_coherence", "single", OUT_DIR)
     print("    Fig4: unterhalb der Basislinie " + ", ".join(f"{phase_label(ph)} {info[ph]['below']}" for ph in fen))
 
@@ -947,7 +963,7 @@ def figA1_temporal_evolution(data: dict) -> None:
                     fontsize=rp.FS["annot"], color=rp.TEXT, zorder=6,
                     bbox=dict(facecolor="white", edgecolor="none", alpha=0.85, pad=1.5))
             rp.panel(ax, next(letters))
-    fig.legend(handles=rp.class_handles(order, kind="patch"), loc="lower center", ncol=4, bbox_to_anchor=(0.5, 0.0))
+    fig.legend(handles=rp.class_handles(order, kind="patch"), loc="lower center", ncol=4, bbox_to_anchor=(0.5, 0.0), handler_map={mpatches.Patch: rp.MusterZeichner()})
     fig.subplots_adjust(left=0.08, right=0.99, top=0.95, bottom=0.15, hspace=0.35, wspace=0.22)
     rp.save(fig, "FigA1_temporal_evolution", "double", OUT_DIR, note="nutzt topic_assignments.csv (nur lokal)")
 
@@ -997,9 +1013,9 @@ def figA2_extended_tem(data: dict) -> None:
     axes[0].set_ylabel("Annualised growth rate $g$")
     from matplotlib.lines import Line2D
     extra = [Line2D([0], [0], marker="o", color="none", markerfacecolor="#555555", markeredgecolor="#555555", markersize=5,
-                    label="filled: $\\Delta$ $\\geq$ 0.10"),
+                    label="filled: margin at least 0.10"),
              Line2D([0], [0], marker="o", color="none", markerfacecolor="white", markeredgecolor="#555555", markersize=5,
-                    label="open: $\\Delta$ < 0.10")]
+                    label="open: margin below 0.10")]
     fig.legend(handles=rp.class_handles(kind="marker") + extra, loc="lower center", ncol=6 if len(fen) > 1 else 3, bbox_to_anchor=(0.5, 0.0),
                columnspacing=0.9, handletextpad=0.35)
     if len(fen) > 1:
@@ -1249,7 +1265,7 @@ def figA7_membership_heatmap(data: dict) -> None:
         ax.set_yticks(range(4)); ax.set_yticklabels([rp.CLASS_EN[MEMB_LABEL[c]] for c in cols] if ph == fen[0] else ["", "", "", ""])
         n = len(df); n05 = int((df["margin"] < 0.05).sum()); n10 = int((df["margin"] < 0.10).sum())
         marken = []
-        for k, lab in ((n - n10, "$\\Delta$ = 0.10"), (n - n05, "$\\Delta$ = 0.05")):
+        for k, lab in ((n - n10, "0.10"), (n - n05, "0.05")):    # Schwellen der Margin, nach der die Topics geordnet sind
             ax.axvline(k - 0.5, color=rp.TEXT, lw=0.7, ls="--")
             marken.append(ax.text(k - 0.5, -0.7, lab, ha="center", va="bottom", fontsize=rp.FS["small"], color=rp.TEXT))
         schwellen.append(marken)
@@ -1331,9 +1347,9 @@ def figA8_ws_detail_radars(data: dict, ph: int, n_top: int = 6) -> None:
         rp.radial_ticks(ax, ringe, ringnamen, angle_deg=36)
         kws = lead_terms([w for w, _ in kw.get(idx, [])])
         other = max(row["m_trend"], row["m_ec"], row["m_latent"])
-        # pad 6 war zu wenig: die EO-Beschriftung am oberen Rand des Radars lag auf der
+        # pad 6 war zu wenig: die Beschriftung der Achse am oberen Rand des Radars lag auf der
         # zweiten Titelzeile und hat den m_ws-Wert ueberdeckt.
-        ax.set_title(f"T{idx}: {kws}\n$m_{{\\mathrm{{ws}}}}$ = {row['m_ws']:.2f}, $\\Delta$ = {row['m_ws'] - other:.2f}",
+        ax.set_title(f"T{idx}: {kws}\n$m_{{\\mathrm{{ws}}}}$ = {row['m_ws']:.2f}, margin {row['m_ws'] - other:.2f}",
                      fontsize=rp.FS["annot"], pad=17, color=rp.TEXT, linespacing=1.3)
         rp.panel(ax, "ABCDEF"[i], polar=True)
     for ax in axes[len(top):]:                 # weniger Weak-Signal-Topics als Felder: die uebrigen bleiben leer
@@ -1438,14 +1454,14 @@ def figA10_topic_quality() -> None:
 
 
 def figA11_perturbation_by_class() -> None:
-    from matplotlib.patches import Patch
     fen = list(FENSTER)
     breite = "double" if len(fen) > 1 else "single"
-    fig, axes = rp.figure(breite, height_mm=58 if len(fen) > 1 else 66, ncols=len(fen), sharey=True)
+    hoehe = 62.0 if len(fen) > 1 else 70.0                    # 4 mm mehr als bis zum 27.12.2026: die Achse nennt jetzt die Margin
+    fig, axes = rp.figure(breite, height_mm=hoehe, ncols=len(fen), sharey=True)
     axes = np.atleast_1d(axes)
-    classes = ["<0.05", "0.05-0.10", ">=0.10"]; labs = ["$\\Delta$ < 0.05", "0.05 $\\leq$ $\\Delta$ < 0.10", "$\\Delta$ $\\geq$ 0.10"]
+    classes = ["<0.05", "0.05-0.10", ">=0.10"]; labs = ["below 0.05", "0.05 to below 0.10", "at least 0.10"]
     if len(fen) != 2:                                         # schmale Panels: die mittlere Klasse in zwei Zeilen
-        labs = ["$\\Delta$ < 0.05", "0.05 $\\leq$ $\\Delta$\n< 0.10", "$\\Delta$ $\\geq$ 0.10"]
+        labs = ["below 0.05", "0.05 to\nbelow 0.10", "at least 0.10"]
     tabellen = {}
     for ph in fen:
         _, sp = pert_paths(ph)
@@ -1463,27 +1479,29 @@ def figA11_perturbation_by_class() -> None:
         for i, (s, stufe) in enumerate(zip(NOISE, rp.feld_stufen(phase_feld(ph)))):
             row = summ[np.isclose(summ.noise_sd_share, s)].iloc[0]
             vals = [100 * row[f"flip_rate_{c}"] for c in classes]
-            bars = ax.bar(x + (i - 1) * w, vals, width=w - 0.03, color=stufe, edgecolor=rp.TEXT, linewidth=0.4,
-                          hatch=NOISE_HATCH[s])
+            bars = rp.schraffierte_balken(ax, x + (i - 1) * w, vals, w - 0.03, stufe, NOISE_HATCH[s])
             for b, v in zip(bars, vals):
                 ax.text(b.get_x() + b.get_width() / 2, v + 0.6, "0" if v == 0 else ("<1" if v < 1 else f"{v:.0f}"),
                         ha="center", va="bottom", fontsize=rp.FS["small"], color=rp.TEXT)
         ax.set_xticks(x); ax.set_xticklabels([f"{l}\n($n$ = {int(summ.iloc[0][f'n_{c}'])})" for c, l in zip(classes, labs)])
+        ax.set_xlabel("Margin")
         ax.set_ylim(0, oben)
         ax.text(0.98, 0.97, phase_label(ph), transform=ax.transAxes, ha="right", va="top", fontsize=rp.FS["annot"])
         rp.grid(ax)
         if len(fen) > 1:
             rp.panel(ax, letter)
-    axes[0].set_ylabel("Flip rate of the dominant\nconfiguration (%)")
+    axes[0].set_ylabel("Replicates with a changed\nconfiguration (%)")
     felder = [phase_feld(ph) for ph in fen]
-    rp.legende(axes[0], [(rp.je_feld(felder, lambda f, i=i, s=s: Patch(facecolor=rp.feld_stufen(f)[i], edgecolor=rp.TEXT, linewidth=0.4, hatch=NOISE_HATCH[s])),
-                          f"Noise = {int(s * 100)} % of SD") for i, s in enumerate(NOISE)], loc="upper right", bbox_to_anchor=(0.98, 0.88), **rp.LEGENDE_WEISS)
+    zwei_farben = len({rp.feld_farbe(f) for f in felder}) > 1           # zwei Kaestchen je Zeile: jedes breit genug fuer sein Muster
+    rp.legende(axes[0], [(rp.je_feld(felder, lambda f, i=i, s=s: rp.muster_griff(rp.feld_stufen(f)[i], NOISE_HATCH[s])),
+                          f"Noise of {int(s * 100)}% of SD") for i, s in enumerate(NOISE)], loc="upper right", bbox_to_anchor=(0.98, 0.88),
+               handlelength=3.4 if zwei_farben else 1.7, **rp.LEGENDE_WEISS)
     if len(fen) == 2:
-        fig.subplots_adjust(left=0.08, right=0.99, top=0.90, bottom=0.24, wspace=0.08)
+        fig.subplots_adjust(left=0.08, right=0.99, top=1.0 - 5.8 / hoehe, bottom=17.9 / hoehe, wspace=0.08)
     elif len(fen) == 1:
-        fig.subplots_adjust(left=0.165, right=0.975, top=0.97, bottom=0.25)
+        fig.subplots_adjust(left=0.165, right=0.975, top=1.0 - 2.0 / hoehe, bottom=20.5 / hoehe)
     else:
-        fig.subplots_adjust(left=0.08, right=0.99, top=0.90, bottom=0.27, wspace=0.08)
+        fig.subplots_adjust(left=0.08, right=0.99, top=1.0 - 5.8 / hoehe, bottom=19.7 / hoehe, wspace=0.08)
     rp.save(fig, "FigA11_perturbation_flip_by_margin_class", breite, OUT_DIR)
 
 
@@ -1659,7 +1677,7 @@ def figP2_membership_shift(cross: dict) -> None:
     from matplotlib.patches import Patch
     ax.legend(handles=[Patch(facecolor="white", edgecolor="#999999", hatch="///", linewidth=0.5,
                              label="fewer than three matched pairs")],
-              loc="upper center", bbox_to_anchor=(0.5, -0.16), frameon=False)
+              loc="upper center", bbox_to_anchor=(0.5, -0.16), frameon=False, handler_map={Patch: rp.MusterZeichner()})
     # 25.12.: right 0.845 -> 0.82. Mit den Jahren im Namen der Fenster lag die Beschriftung der Farbskala 0,5 pt vom rechten Rand
     # und ragte mit Arial darueber hinaus.
     fig.subplots_adjust(left=0.24, right=0.82, top=0.97, bottom=0.28)

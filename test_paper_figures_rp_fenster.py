@@ -16,6 +16,7 @@ liest keine Daten des Projekts.
 Aufruf (im Pipelineordner, braucht numpy, pandas, matplotlib, Pillow):  python3 -I -B test_paper_figures_rp_fenster.py
 """
 import json
+import re
 import sys
 import tempfile
 from pathlib import Path
@@ -65,7 +66,8 @@ def main() -> int:
     import rp_style as rp
 
     rng = np.random.default_rng(5)
-    alle = [i for inds in config.INDICATOR_DIMENSIONS.values() for i in inds]
+    # die 18 Indikatoren in der Reihenfolge von Table 3 des Papers (Dimensionen PE, DI, DS, EO, IP); so stehen sie in Fig6
+    alle = [i for c_ in ("PE", "DI", "DS", "EO", "IP") for i in sorted(x for inds in config.INDICATOR_DIMENSIONS.values() for x in inds) if i.startswith(c_)]
     gefangen, echt = {}, rp.save
 
     def fang(fig, name, *a, **k):
@@ -104,8 +106,8 @@ def main() -> int:
             pr.fig2_margin_distribution(data); pr.fig3_class_profiles(data); pr.fig6_efa_loadings()
             g2, g3, g6 = gefangen["Fig2_margin_distribution"], gefangen["Fig3_class_profiles"], gefangen["Fig6_efa_pattern_loadings"]
             n05 = int((a["mem"]["margin"] < 0.05).sum())
-            ok(any(t.startswith("Phase 3 (2008 to 2017)\n$n$ = 60 topics") and f"$\\Delta$ < 0.05: {n05} topics" in t for t in g2["texte"])
-               and "$\\leftarrow$ hybrid zone $\\Delta$ < 0.10" in g2["texte"] and g2["breite"] == "double" and abs(g2["links"] - 0.06) < 1e-12,
+            ok(any(t.startswith("Phase 3 (2008 to 2017)\n$n$ = 60 topics") and f"below 0.05: {n05} topics" in t for t in g2["texte"])
+               and "$\\leftarrow$ hybrid zone (below 0.10)" in g2["texte"] and g2["breite"] == "double" and abs(g2["links"] - 0.06) < 1e-12,
                "W2 Fig2 mit zwei Fenstern: bisherige Beschriftung mit Zaehlwerten, bisheriger Rand")
             ok("Epistemic\nopenness" in g3["texte"] and any(t.startswith("Phase 4 (2018 to 2026), $n$ = 90 topics\nWeak Signal ") for t in g3["texte"])
                and abs(g3["links"] - 0.11) < 1e-12 and all(abs(r[0] + 1.2) < 1e-12 and abs(r[1] - 1.0) < 1e-12 for r in g3["rlim"]),
@@ -119,12 +121,12 @@ def main() -> int:
             data = setze(drei, tmp / "w3")
             pr.fig2_margin_distribution(data); pr.fig3_class_profiles(data); pr.fig6_efa_loadings()
             g2, g3, g6 = gefangen["Fig2_margin_distribution"], gefangen["Fig3_class_profiles"], gefangen["Fig6_efa_pattern_loadings"]
-            ok(all(x in g2["texte"] for x in ("QC, 2008 to 2017", "QC, 2018 to 2026", "PIC, 2001 to 2026", "Hybrid zone, $\\Delta$ < 0.05", "Median $\\Delta$"))
-               and any(t.startswith("$n$ = 40 topics\nmedian") and f"$\\Delta$ < 0.05: {100 * (c['mem']['margin'] < 0.05).mean():.0f} %" in t for t in g2["texte"])
+            ok(all(x in g2["texte"] for x in ("QC, 2008 to 2017", "QC, 2018 to 2026", "PIC, 2001 to 2026", "Hybrid zone, margin below 0.05", "Hybrid zone, margin 0.05 to below 0.10", "Median", "Margin"))
+               and any(t.startswith("$n$ = 40 topics\nmedian") and f"below 0.05: {100 * (c['mem']['margin'] < 0.05).mean():.0f}%" in t for t in g2["texte"])
                and not any("topics (" in t for t in g2["texte"]) and g2["texte"].count("Number of topics") == 1,
                "W3 Fig2 mit drei Fenstern: Namen als Kopf, Anteile ohne Zaehlwerte, Zonen in der Legende, eine Achsenbeschriftung")
             ok(all(g3["texte"].count(k) == 3 for k in ("EO", "PE", "DS", "DI", "IP")) and "Epistemic\nopenness" not in g3["texte"]
-               and any("EO: epistemic openness" in t and "IP: impact potential" in t for t in g3["texte"]) and "PIC, 2001 to 2026" in g3["texte"],
+               and any(re.fullmatch(r"PE: low perceptibility +DI: low diffusion +DS: early developmental stage +EO: epistemic openness +IP: impact potential", t) for t in g3["texte"]) and "PIC, 2001 to 2026" in g3["texte"],
                "W3 Fig3 mit drei Fenstern: Kuerzel an den Achsen, Namen der Dimensionen in einer Zeile, Namen der Fenster als Kopf")
             ok("QC, 2008 to 2017\nthree factors" in g6["texte"] and "PIC, 2001 to 2026\nthree factors" in g6["texte"] and g6["links"] < 0.2,
                "W3 Fig6 mit drei Fenstern: zweizeilige Achsennamen, Rand nach der Laenge der Zeilennamen")
@@ -140,6 +142,8 @@ def main() -> int:
                "W4 Fig6: alle Fenster auf der festen Liste der Indikatoren, die fehlende Zeile mit Vermerk, jede Ladung in ihrer Zeile")
             zellen_a = {(x, y): t for x, y, t in g6["zellen"][0] if t not in ("EO", "PE", "DS", "DI", "IP")}
             ok(all(zellen_a[(j, i)] == pr.fmt2(soll_a.values[i, j]) for i in range(len(alle)) for j in range(3)), "W4 Fig6: das vollstaendige Fenster bleibt unveraendert")
+            gruppen = [t for _, t in sorted((y, t) for _, y, t in g6["zellen"][0] if t in ("EO", "PE", "DS", "DI", "IP"))]
+            ok(len(alle) == 18 and gruppen == ["PE", "DI", "DS", "EO", "IP"], "W4 Fig6: Dimensionen in der Reihenfolge der Tabellen des Papers")
             data = setze([dict(drei[2], feld=None), dict(drei[1], feld=None)], tmp / "w4")        # das Fenster mit der Luecke zuerst, ohne Kurznamen
             pr.fig6_efa_loadings()
             g = gefangen["Fig6_efa_pattern_loadings"]

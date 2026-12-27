@@ -7,7 +7,7 @@ Projekts und schreibt nur in einen temporaeren Ordner.
   R3  step02b_run_with_kati nach den neuen Rechenregeln: Topics ohne Referenzen ohne Wert, leere UID_ref ohne Wirkung,
       Zahl der Paare, Abdeckung je Jahr, auffaellige Jahre
   R4  ohne config.REF_BASISPAARE rechnet weiter der Weg des berichteten Laufs
-  R5  Abbildung zur Referenzkohaerenz (Fig4): Beschriftung mit dem Wert, fehlende Werte, Phase ohne Werte, Werte
+  R5  Abbildung zur Referenzkohaerenz (Fig4): Beschriftung mit dem Wert an seinem Punkt, fehlende Werte, Phase ohne Werte, Werte
       jenseits der bisherigen Achse
   R6  Streudiagramm in step04b: Topics ohne Referenzen ohne Punkt, Zahl in der Legende
 
@@ -17,6 +17,7 @@ import contextlib
 import io
 import itertools
 import json
+import re
 import sys
 import tempfile
 from pathlib import Path
@@ -139,7 +140,9 @@ def bild(p, w, werte):
     finally:
         p.rp.save = alt
     ax = bilder[0].axes[0]
-    return ax, [t.get_text() for t in ax.texts], [t.get_text() for t in ax.get_yticklabels()], text
+    # Beschriftungen mit einem Wert: Text, Zeile (1 oben, 0 unten) und Lage des Punkts auf der Achse, zu dem sie gehoeren
+    marken = sorted((t.get_text(), int(round(t.xy[1])), round(float(t.xy[0]), 6)) for t in ax.texts if hasattr(t, "xy") and re.fullmatch(r"\d+\.\d\d", t.get_text()))
+    return ax, marken, [t.get_text() for t in ax.texts], [t.get_text() for t in ax.get_yticklabels()], text
 
 
 def teil_r5(w):
@@ -148,28 +151,28 @@ def teil_r5(w):
     import matplotlib.pyplot as plt
     import paper_figures_rp as p
     voll = [0.4, 3.0, 5.0, 8.0, 12.0]
-    ax, texte, y, _ = bild(p, w, {1: voll, 2: [7.7, 0.0, 9.0, 20.0]})
+    ax, marken, texte, y, _ = bild(p, w, {1: voll, 2: [7.7, 0.0, 9.0, 20.0]})
     # Seit dem 24.12.2026 traegt in jeder Zeile das Topic mit dem kleinsten Wert unter der Basislinie eine Beschriftung (vorher nur
-    # in der unteren Zeile), der Wert steht mit zwei Nachkommastellen.
-    marken = sorted(t for t in texte if t.startswith("T"))
-    ok(marken == ["T0 ($\\rho_t$ = 0.40)", "T1 ($\\rho_t$ = 0.00)"] and ax.get_xlim()[1] == 140 and y[0].endswith("$n$ = 5") and y[1].endswith("$n$ = 4")
+    # in der unteren Zeile), der Wert steht mit zwei Nachkommastellen. Seit dem 27.12.2026 steht nur der Wert da, ohne Zeichen und
+    # Kennung des Topics; geprueft wird deshalb, ob er an seinem Punkt steht (ein Wert von 0 liegt am linken Rand der Achse bei 0,2).
+    ok(marken == [("0.00", 0, 0.2), ("0.40", 1, 0.4)] and ax.get_xlim()[1] == 140 and y[0].endswith("$n$ = 5") and y[1].endswith("$n$ = 4")
        and [t.get_text() for t in ax.get_xticklabels()] == ["0.2", "0.5", "1", "2", "5", "10", "20", "50", "100"],
        "R5 Topic mit rho 0: Beschriftung in beiden Zeilen mit dem Wert, Achse wie bisher")
-    ax, texte, y, _ = bild(p, w, {1: voll, 2: [7.7, 0.432, 9.0, 20.0]})
-    ok("T1 ($\\rho_t$ = 0.43)" in texte, "R5 kleinster Wert 0,432: Die Beschriftung nennt ihn")
-    ax, texte, y, _ = bild(p, w, {1: voll, 2: [7.7, 8.9, 9.0, 20.0]})
-    ok([t for t in texte if t.startswith("T")] == ["T0 ($\\rho_t$ = 0.40)"], "R5 untere Zeile mit allen Werten ueber der Basislinie: dort keine Beschriftung")
-    ax, texte, y, _ = bild(p, w, {1: [1.4, 3.0, 5.0], 2: [7.7, 8.9, 9.0, 20.0]})
-    ok(not any(t.startswith("T") for t in texte), "R5 alle Werte beider Zeilen ueber der Basislinie: keine Beschriftung")
-    ax, texte, y, text = bild(p, w, {1: voll, 2: [np.nan, 0.5, 9.0, np.nan]})
+    ax, marken, texte, y, _ = bild(p, w, {1: voll, 2: [7.7, 0.432, 9.0, 20.0]})
+    ok(marken == [("0.40", 1, 0.4), ("0.43", 0, 0.432)], "R5 kleinster Wert 0,432: Die Beschriftung nennt ihn und steht an seinem Punkt")
+    ax, marken, texte, y, _ = bild(p, w, {1: voll, 2: [7.7, 8.9, 9.0, 20.0]})
+    ok(marken == [("0.40", 1, 0.4)], "R5 untere Zeile mit allen Werten ueber der Basislinie: dort keine Beschriftung")
+    ax, marken, texte, y, _ = bild(p, w, {1: [1.4, 3.0, 5.0], 2: [7.7, 8.9, 9.0, 20.0]})
+    ok(marken == [], "R5 alle Werte beider Zeilen ueber der Basislinie: keine Beschriftung")
+    ax, marken, texte, y, text = bild(p, w, {1: voll, 2: [np.nan, 0.5, 9.0, np.nan]})
     punkte = [len(c.get_offsets()) for c in ax.collections if len(c.get_offsets()) > 1]
-    ok("T1 ($\\rho_t$ = 0.50)" in texte and y[1].endswith("$n$ = 2 of 4") and punkte == [5, 2] and f"{p.phase_label(2)} [1]" in text
+    ok(marken == [("0.40", 1, 0.4), ("0.50", 0, 0.5)] and y[1].endswith("$n$ = 2 of 4") and punkte == [5, 2] and f"{p.phase_label(2)} [1]" in text
        and f"{p.phase_label(1)} [0]" in text,
-       f"R5 fehlende Werte: kein Punkt, Zahl der Topics mit Wert an der Achse, richtige Nummer ({y[1].splitlines()[-1]}, {punkte})")
-    ax, texte, y, text = bild(p, w, {1: voll, 2: [np.nan] * 3})
+       f"R5 fehlende Werte: kein Punkt, Zahl der Topics mit Wert an der Achse, Beschriftung am richtigen Punkt ({y[1].splitlines()[-1]}, {punkte})")
+    ax, marken, texte, y, text = bild(p, w, {1: voll, 2: [np.nan] * 3})
     ok(y[1].endswith("$n$ = 0 of 3") and sum(t.startswith("median") for t in texte) == 1 and "Zeile bleibt leer" in text,
        "R5 Phase ohne Referenzen: leere Zeile mit Hinweis, kein Abbruch")
-    ax, texte, y, _ = bild(p, w, {1: voll, 2: [2.0, 400.0]})
+    ax, marken, texte, y, _ = bild(p, w, {1: voll, 2: [2.0, 400.0]})
     ok(ax.get_xlim()[1] == 520 and "200" in [t.get_text() for t in ax.get_xticklabels()], "R5 Wert ueber 140: Die Achse reicht weiter")
     plt.close("all")
 

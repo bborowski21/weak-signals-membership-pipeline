@@ -302,7 +302,7 @@ def figT1_transitions(ueb: dict, out_dir: Path = None, tabelle: Path = None) -> 
         axb.tick_params(axis="x", length=0, pad=3)
         f1, f2 = fenster[pu] if fenster[pu] else ((0, 0), (0, 0))
         axb.set_xlabel(f"Configuration of the partner topic in {jahre_text(*f2)}", labelpad=5)
-        axb.set_ylabel(f"Weak Signals of {jahre_text(*f1)}\nwith a partner topic (%)", linespacing=1.2)
+        axb.set_ylabel(f"Weak Signal topics of {jahre_text(*f1)}\nwith a partner topic (%)", linespacing=1.2)
         axb.yaxis.set_major_locator(FixedLocator(np.arange(0, ymaxb + 1, 10)))
         rp.grid(axb, "y")
         rp.panel(axb, "B")
@@ -313,12 +313,13 @@ def figT1_transitions(ueb: dict, out_dir: Path = None, tabelle: Path = None) -> 
     ncl = ueb[paare[0]]["n_clusterungen"]
     griffe = [Line2D([0], [0], color="none", marker="D", markerfacecolor=rp.TEXT, markeredgecolor="white", markeredgewidth=0.5, markersize=punkt * 1.25, label="Main run"),
               Line2D([0], [0], color="none", marker="o", markerfacecolor=farbe, markeredgecolor="white", markeredgewidth=0.4, markersize=punkt,
-                     label=f"Clusterings with other UMAP seeds ($n$ = {ncl})")]
+                     label=f"Clusterings with other random seeds ($n$ = {ncl})")]
     if pu:
         griffe += [Line2D([0], [0], color=rp.TEXT, lw=1.0, label="Median of the clusterings (B)"), _BandGriff(label="Random pairing: expectation and 95% range (A)")]
     else:
         griffe += [_BandGriff(label="Random pairing: expectation and 95% range")]
-    fig.legend(handles=griffe, loc="upper center", ncol=len(griffe), bbox_to_anchor=(0.53, 1.0), columnspacing=1.6, handler_map={_BandGriff: _BandZeichner()})
+    fig.legend(handles=griffe, loc="upper center", ncol=len(griffe), bbox_to_anchor=(0.53 if pu else 0.50, 1.0), columnspacing=1.6,   # ohne (B) fuellt sie die Breite
+               handler_map={_BandGriff: _BandZeichner()})
     pruefe_layout(fig, "FigT1")
     rp.save(fig, "FigT1_transitions_across_clusterings", breite, out_dir or OUT_DIR,
             note=f"Paare {', '.join(paare)}; " + (f"Verbleib der Weak Signals fuer Paar {pu}" if pu else "kein Paar mit zwei grossen Fenstern, ohne (B)"))
@@ -530,7 +531,7 @@ def figC1_stability(wk: list, out_dir: Path = None) -> dict:
     axa.set_xlabel("Share (%)")
     rp.grid(axa, "x")
     rp.panel(axa, "A", x=-0.015)
-    feldname(axa, "Re-emerging topics")
+    feldname(axa, "Recurring topics")
 
     # ---- (B)
     oben = max(max(a["spanne"][2], a["lauf"]) for e in wk for a in e["anteile"].values())
@@ -567,12 +568,12 @@ def figC1_stability(wk: list, out_dir: Path = None) -> dict:
              style="italic", linespacing=1.2)
     kurz = [FELD_KURZ.get(e["feld"], e["feld"]) for e in wk]
     eintraege = [(rp.je_feld(kurz, lambda k: Line2D([0], [0], color=rp.feld_farbe(k, "spanne"), lw=breite, marker="o", markerfacecolor=rp.feld_farbe(k), markeredgecolor="white",
-                                                    markeredgewidth=0.4, markersize=punkt)), "Topics of the main run that re-emerge (A)"),
+                                                    markeredgewidth=0.4, markersize=punkt)), "Topics of the main run that recur (A)"),
                  (rp.je_feld(kurz, lambda k: Line2D([0], [0], color=rp.feld_farbe(k, "hell"), lw=breite, marker="s", markerfacecolor="white", markeredgecolor=rp.feld_farbe(k),
-                                                    markeredgewidth=0.9, markersize=punkt * 0.86)), "Re-emerged topics with the same dominant configuration (A)"),
+                                                    markeredgewidth=0.9, markersize=punkt * 0.86)), "Recurring topics with the same dominant configuration (A)"),
                  (Line2D([0], [0], color="none", marker="D", markerfacecolor=rp.TEXT, markeredgecolor="white", markeredgewidth=0.5, markersize=punkt * 1.2), "Main run (B)"),
                  (Line2D([0], [0], color=SPANNE_GRAU, lw=breite, marker="o", markerfacecolor="#8f8f8f", markeredgecolor="#4d4d4d", markeredgewidth=0.4, markersize=punkt),
-                  f"Clusterings with other UMAP seeds ($n$ = {ncl}) (B)")]
+                  f"Clusterings with other random seeds ($n$ = {ncl}) (B)")]
     rp.legende(fig, eintraege, loc="upper center", ncol=2, bbox_to_anchor=(0.53, 1.0), columnspacing=2.0, handlelength=2.8)
     pruefe_layout(fig, "FigC1")
     rp.save(fig, "FigC1_stability_across_clusterings", "double", out_dir or OUT_DIR, note=f"{n} Fenster, {ncl} Clusterungen je Fenster; Spannen aus der Zusammenfassung")
@@ -658,7 +659,7 @@ def figM_manuskript_ueber_felder(fenster: list, out_dir: Path = None, nur=HAUPTT
             "name": pr.phase_label(i), "topics": n, "median_margin": float(m.median()),
             "unter_005": int((m < 0.05).sum()), "unter_010": int((m < 0.10).sum()),
             "konfigurationen": {rp.CLASS_EN[c]: int((df["signal_type"] == c).sum()) for c in rp.CLASS_ORDER},
-            "profile": {rp.CLASS_EN[c]: [round(float(x), 6) for x in df[df["signal_type"] == c][pr.DIM_NAMES].mean()] for c in rp.CLASS_ORDER
+            "profile": {rp.CLASS_EN[c]: [round(float(x), 6) for x in df[df["signal_type"] == c][pr.config.DIM_NAMES].mean()] for c in rp.CLASS_ORDER   # Reihenfolge der Ergebnisdateien
                         if (df["signal_type"] == c).any()},
             "faktoren": k, "kmo": efa.get("kmo"),
             "ladungen": {str(z): [round(float(x), 6) for x in lad.loc[z]] for z in lad.index} if mit else None}
@@ -710,7 +711,7 @@ def figG1_boundary_shift(gv: list, out_dir: Path = None) -> dict:
     punkt, breite = 4.2, 2.6
     wechsel = [i for i in range(1, n) if gv[i]["feld"] != gv[i - 1]["feld"]]
     werte = {"clusterungen": ncl, "fenster": {}}
-    for ax, reihe, titel, buchstabe in zip(axes, ("wieder", "gleich"), ("Topics of the main run that re-emerge", "Re-emerged topics with the same dominant configuration"), "AB"):
+    for ax, reihe, titel, buchstabe in zip(axes, ("wieder", "gleich"), ("Topics of the main run that recur", "Recurring topics with the same dominant configuration"), "AB"):
         ax.set_xlim(0, 100); ax.set_ylim(n - 0.5, -0.5)
         for i, e in enumerate(gv):
             lo, med, hi = e[reihe]["spanne"]
@@ -733,7 +734,7 @@ def figG1_boundary_shift(gv: list, out_dir: Path = None) -> dict:
                             linespacing=1.2)
     kurz = [e.get("kurz") or FELD_KURZ.get(e["feld"], e["feld"]) for e in gv]
     eintraege = [(rp.je_feld(kurz, lambda k: Line2D([0], [0], color=rp.feld_farbe(k, "spanne"), lw=breite + 2.4, solid_capstyle="butt", marker="|", markeredgecolor=rp.feld_farbe(k),
-                                                    markeredgewidth=1.2, markersize=6.5)), f"Clusterings with other UMAP seeds ($n$ = {ncl}): range and median"),
+                                                    markeredgewidth=1.2, markersize=6.5)), f"Clusterings with other random seeds ($n$ = {ncl}): range and median"),
                  (Line2D([0], [0], color="none", marker="<", markerfacecolor=rp.TEXT, markeredgecolor="white", markeredgewidth=0.5, markersize=punkt * 1.25), "Boundaries one year earlier"),
                  (Line2D([0], [0], color="none", marker=">", markerfacecolor="white", markeredgecolor=rp.TEXT, markeredgewidth=0.8, markersize=punkt * 1.25), "Boundaries one year later")]
     rp.legende(fig, eintraege, loc="upper center", ncol=3, bbox_to_anchor=(0.53, 1.0), columnspacing=2.0, handlelength=2.8, handletextpad=0.9)
@@ -811,7 +812,7 @@ def _null_legende(fig, nm: list, beobachtet, x: float = 0.53) -> None:
     reps = {e["replikate"] for e in nm}
     assert len(reps) == 1, f"Fenster mit verschieden vielen Replikaten: {sorted(reps)}"
     eintraege = [(Line2D([0], [0], color=NULL_GRAU[m], lw=3.4, marker="|", markeredgecolor=rp.TEXT, markeredgewidth=0.8, markersize=6.0), NULL_NAME[m]) for m in NULLMODELLE]
-    eintraege += [(beobachtet, "Observed"), (Line2D([0], [0], color="none", marker="none"), f"Bars: central 95 % of {tsd(reps.pop())} replicates, tick: mean")]
+    eintraege += [(beobachtet, "Observed"), (Line2D([0], [0], color="none", marker="none"), f"Bars: central 95% of {tsd(reps.pop())} replicates, tick: mean")]
     rp.legende(fig, eintraege, loc="upper center", ncol=2, bbox_to_anchor=(x, 1.0), columnspacing=2.4, handlelength=2.2)
 
 
@@ -842,7 +843,7 @@ def figN1_null_model(nm: list, out_dir: Path = None) -> dict:
     unten_c = min(-0.4, -round(0.2 * float(np.ceil((-min(c_werte) + 0.04) / 0.2 - 1e-9)), 1))
     oben_c = max(0.8, round(0.2 * float(np.ceil((max(c_werte) + 0.04) / 0.2 - 1e-9)), 1))
     assert unten_c >= -1.0 and oben_c <= 1.0
-    felder_ = (("share_clear", NULLMODELLE, 100.0, (0, 100), [0, 25, 50, 75, 100], "Topics outside the hybrid zone", "Share with margin $\\Delta \\geq 0.10$ (%)"),
+    felder_ = (("share_clear", NULLMODELLE, 100.0, (0, 100), [0, 25, 50, 75, 100], "Topics outside the hybrid zone", "Share with a margin of at least 0.10 (%)"),
                ("mean_within_dim_r", ("independent",), 1.0, (0, oben_b), [round(0.1 * k, 1) for k in range(int(round(oben_b / 0.1)) + 1)], "Indicators of the same dimension",
                 "Mean absolute correlation"),
                ("r_ws_ec", NULLMODELLE, 1.0, (unten_c, oben_c), [round(unten_c + 0.4 * k, 1) for k in range(int(round((oben_c - unten_c) / 0.4)) + 1)],
@@ -1064,7 +1065,7 @@ def figA8_robust_weak_signals(bel: dict, tabelle: Path = PHASENTABELLE, daten: P
         kw = {}
         if begriffe:                                          # wie load_phase in paper_figures_rp.py: Begriffe im Wortlaut, Reihenfolge der Datei
             kw = {int(t): gr["keyword"].tolist() for t, gr in pr.indikatoren.begriffe(f["ordner"]).groupby("topic")}
-        je_fenster[(feld, phase)] = {"f": f, "median": [float(v) for v in dim.loc[ws, pr.DIM_NAMES].median()], "n_ws": int(len(ws)),
+        je_fenster[(feld, phase)] = {"f": f, "median": {d_: float(dim.loc[ws, d_].median()) for d_ in pr.config.DIM_NAMES}, "n_ws": int(len(ws)),
                                      "name": f"{f['kurz']}, {jahre_text(*f['jahre'])}"}
         eigene = []
         for _, _, topic in [x for x in bel["topics"] if x[:2] == (feld, phase)]:
@@ -1073,7 +1074,7 @@ def figA8_robust_weak_signals(bel: dict, tabelle: Path = PHASENTABELLE, daten: P
             andere = max(float(m["m_trend"]), float(m["m_ec"]), float(m["m_latent"]))
             assert float(m["m_ws"]) > andere, f"{feld}, Phase {phase}, Topic {topic}: im Hauptlauf kein Weak Signal"
             eigene.append({"feld": feld, "phase": phase, "topic": int(topic), "name": je_fenster[(feld, phase)]["name"], "m_ws": float(m["m_ws"]),
-                           "margin": float(m["m_ws"]) - andere, "profil": [float(v) for v in dim.loc[topic, pr.DIM_NAMES]],
+                           "margin": float(m["m_ws"]) - andere, "profil": {d_: float(dim.loc[topic, d_]) for d_ in pr.config.DIM_NAMES},
                            "median": je_fenster[(feld, phase)]["median"], "begriffe": pr.lead_terms(kw.get(int(topic), [])) if kw else ""})
         zeilen += sorted(eigene, key=lambda z: -z["m_ws"])
     # Zeilen der Tabelle: je Fenster erst der Median, dann die Topics; zwischen den Fenstern eine halbe Zeile Abstand
@@ -1101,14 +1102,14 @@ def figA8_robust_weak_signals(bel: dict, tabelle: Path = PHASENTABELLE, daten: P
             ax.text(x_text, yy + 0.05, je_fenster[was]["name"], ha="left", va="center", fontsize=rp.FS["label"], fontweight="bold", color=rp.TEXT, clip_on=False)
             continue
         werte = je_fenster[was]["median"] if art == "median" else was["profil"]
-        for j, v in enumerate(werte):
+        for j, v in enumerate(werte[d_] for d_ in pr.DIM_NAMES):   # Spalten in der Reihenfolge der Abbildungen
             farbe = rp.CMAP_DIV(norm(max(-lim, min(lim, v))))
             ax.add_patch(mpatches.Rectangle((j - 0.5, yy - 0.5), 1.0, 1.0, facecolor=farbe if art == "topic" else "white", edgecolor="white", linewidth=0.8, zorder=1))
             ax.text(j, yy, minus(f"{v:.2f}"), ha="center", va="center", fontsize=rp.FS["small"],
                     color=rp.ink(farbe) if art == "topic" else rp.TEXT_MUTED, fontstyle="normal" if art == "topic" else "italic", zorder=3)
         if art == "median":
             d = je_fenster[was]
-            ax.text(-0.75, yy, f"median of {d['n_ws']} Weak Signals", ha="right", va="center", fontsize=rp.FS["small"], color=rp.TEXT_MUTED, fontstyle="italic", clip_on=False)
+            ax.text(-0.75, yy, f"median of {d['n_ws']} Weak Signal topics", ha="right", va="center", fontsize=rp.FS["small"], color=rp.TEXT_MUTED, fontstyle="italic", clip_on=False)
             ax.plot([-0.5, 4.5], [yy + 0.5, yy + 0.5], color=rp.TEXT, lw=0.5, zorder=4)
         else:
             ax.text(-0.75, yy, f"T{was['topic']}" + (f": {was['begriffe']}" if was["begriffe"] else ""), ha="right", va="center", fontsize=rp.FS["small"], color=rp.TEXT, clip_on=False)
@@ -1117,7 +1118,7 @@ def figA8_robust_weak_signals(bel: dict, tabelle: Path = PHASENTABELLE, daten: P
     for j, c in enumerate(rp.DIM_EN_CODES):
         ax.text(j, -0.85, c, ha="center", va="bottom", fontsize=rp.FS["label"], fontweight="bold", color=rp.TEXT, clip_on=False)
     ax.text(4.5 + 0.85, -0.85, "$m_{\\mathrm{ws}}$", ha="center", va="bottom", fontsize=rp.FS["label"], color=rp.TEXT, clip_on=False)
-    ax.text(4.5 + 1.95, -0.85, "$\\Delta$", ha="center", va="bottom", fontsize=rp.FS["label"], color=rp.TEXT, clip_on=False)
+    ax.text(4.5 + 1.95, -0.85, "margin", ha="center", va="bottom", fontsize=rp.FS["label"], color=rp.TEXT, clip_on=False)
     ax.axis("off")
     cax = fig.add_axes([links_mm / B, 20.5 / H, 5 * zelle_mm / B, 2.6 / H])
     # Ohne Spitzen: Die Farben enden bei -2 und 2, Werte jenseits davon tragen die Endfarbe (ihre Zahl steht in der Zelle). Das sagen
@@ -1132,10 +1133,12 @@ def figA8_robust_weak_signals(bel: dict, tabelle: Path = PHASENTABELLE, daten: P
     n = len(zeilen)
     rp.save(fig, "FigA8_robust_weak_signal_profiles", breite, out_dir or OUT_DIR,
             note=f"{n} belastbare Weak Signals" + (" (auch bei verschobener Grenze)" if bel.get("mit_grenze") else "") + (", mit Begriffen" if begriffe else ", ohne Begriffe"))
-    return {"topics": [{k: z[k] for k in ("feld", "phase", "topic", "name", "m_ws", "margin", "profil", "median")} for z in zeilen], "farbskala": [-lim, lim],
+    # Profile fuer werte.json als Listen in der Reihenfolge der Ergebnisdateien (config.DIM_NAMES), wie bisher
+    return {"topics": [{k: (list(z[k].values()) if k in ("profil", "median") else z[k]) for k in ("feld", "phase", "topic", "name", "m_ws", "margin", "profil", "median")}
+                       for z in zeilen], "farbskala": [-lim, lim],
             "belastbar_gesamt": bel["belastbar_gesamt"], "belastbar_konfiguration": bel["belastbar"], "gezeigt": n, "mit_grenze": bool(bel.get("mit_grenze")),
             "weak_signals_je_fenster": {f"{f}-{p_}": d["n_ws"] for (f, p_), d in je_fenster.items()},
-            "ausserhalb_der_farbskala": int(sum(abs(v) > lim for z in zeilen for v in z["profil"]))}
+            "ausserhalb_der_farbskala": int(sum(abs(v) > lim for z in zeilen for v in z["profil"].values()))}
 
 
 # ------------------------------------------------------------------ Aufruf

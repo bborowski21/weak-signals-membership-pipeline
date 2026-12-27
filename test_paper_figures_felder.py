@@ -29,6 +29,10 @@
   F14 Farben der Felder: In jeder Abbildung mit Reihen ohne Konfiguration traegt jedes Feld seine Farbe und keine Achse die Farbe
       eines Felds, das sie nicht zeigt; der Hauptlauf und die verschobenen Grenzen bleiben schwarz; ein Feld ohne eigene Farbe wird
       grau gezeichnet.
+  F16 FigA8: Die Spalten folgen der Reihenfolge der Dimensionen in den Tabellen des Papers (PE, DI, DS, EO, IP), und jeder Wert steht
+      unter seinem Kuerzel.
+  F15 Worte: In keiner gezeichneten Abbildung steht ein Ausdruck, den das Paper nicht verwendet (UMAP, re-emerge, Weak Signals als
+      Name der Konfiguration, flip, corpus, das Zeichen fuer die Margin); Prozentzeichen ohne Abstand.
 
 Aufruf (im Pipelineordner, braucht numpy, pandas, matplotlib, Pillow):  python3 -I -B test_paper_figures_felder.py
 """
@@ -36,6 +40,7 @@ import csv
 import contextlib
 import io
 import json
+import re
 import statistics
 import subprocess
 import sys
@@ -48,6 +53,9 @@ import pandas as pd
 HIER = Path(__file__).resolve().parent
 sys.path.insert(0, str(HIER))
 ERGEBNIS = []
+# Ausdruecke, die das Paper nicht verwendet: je Abbildung wuerden sie einen Begriff einfuehren, den der Leser nirgends erklaert findet
+FREMD = re.compile(r"UMAP|(?<![a-z])re-emerg|Weak Signals|flip|corpus|T0 |Baseline margin|\$\\Delta(?! m)|\d %", re.I)
+alle_texte = {}
 
 
 def ok(bed, text):
@@ -195,9 +203,13 @@ def main() -> int:
             legenden = list(fig.legends) + [ax.get_legend() for ax in fig.axes if ax.get_legend() is not None]
             return je + [aus([t for l_ in legenden for t in l_.findobj(lambda o: isinstance(o, arten))])]
 
+        orte = {}
+
         def fang(fig, name, *a, **k):
             farben[name] = farben_je_achse(fig)
+            orte[name] = [(round(float(t.get_position()[0]), 3), round(float(t.get_position()[1]), 3), t.get_text()) for t in fig.axes[0].texts]
             texte[name] = [t.get_text() for t in fig.findobj(matplotlib.text.Text) if t.get_text().strip()]
+            alle_texte.setdefault(name, set()).update(texte[name])
             spitzen[name] = [ax._colorbar.extend for ax in fig.axes if getattr(ax, "_colorbar", None) is not None]
             return echt(fig, name, *a, **k)
         rp.save = fang
@@ -214,11 +226,19 @@ def main() -> int:
             ok(all((tmp / "abb" / f"FigT1_transitions_across_clusterings{e}").is_file() for e in (".pdf", ".png", ".tif", "_greyscale.png")),
                "F3 FigT1: PDF, PNG, TIFF und Graustufenprobe geschrieben")
             klein = {p: dict(u, urteil=False) for p, u in ueb.items()}
-            wk_ = pf.figT1_transitions(klein, tmp / "abb_klein", tabelle)
+            rp.LAYOUT = "melden"
+            rp.LAYOUT_BEFUNDE.clear()
+            try:
+                with contextlib.redirect_stdout(io.StringIO()):
+                    wk_ = pf.figT1_transitions(klein, tmp / "abb_klein", tabelle)
+                befunde_klein = rp.LAYOUT_BEFUNDE.get("FigT1_transitions_across_clusterings")
+            finally:
+                rp.LAYOUT = "aus"
             ok(wk_["B"] is None and set(wk_["A"]) == set(ueb) and "Median of the clusterings (B)" not in texte["FigT1_transitions_across_clusterings"]
                and "Random pairing: expectation and 95% range" in texte["FigT1_transitions_across_clusterings"]
                and (tmp / "abb_klein" / "FigT1_transitions_across_clusterings.pdf").is_file(),
                "F3 FigT1 ohne ein Paar mit zwei grossen Fenstern: nur (A), mittlere Breite")
+            ok(befunde_klein == [], "F3 FigT1 ohne (B): die Legende passt in die mittlere Breite, kein Befund im Layout" + (f": {befunde_klein}" if befunde_klein else ""))
             # ---- F4
             da = erfundene_phasenwahl(tmp / "pw", "demo", [2002, 2007, 2017], [40.0, 15.0, 6.0, 13.0])
             db = erfundene_phasenwahl(tmp / "pw", "zwei", [2000], [-5.3, 15.0], erstes_jahr=1975)
@@ -309,8 +329,8 @@ def main() -> int:
                and m_text.count("\n") == 6 and m_text.count("Fenster: QC, 2008 to 2017, QC, 2018 to 2026, zwei, 2001 to 2026") == 5 and "FigT1" not in m_text
                and rp._MANIFEST == vorher_manifest,
                "F8 FigM: fuenf Abbildungen des Haupttexts im Ordner der Gruppe, eigenes Manifest mit den Fenstern, das Manifest der uebrigen Abbildungen bleibt")
-            ok(texte["Fig4_ws_reference_coherence"].count("corpus baseline $\\rho_t$ = 1") == 1 and sum(t.startswith("median ") for t in texte["Fig4_ws_reference_coherence"]) == 3
-               and sum("with flip probability > 0" in t for t in texte["Fig5_perturbation_flip_vs_margin"]) == 3 and "zwei, 2001 to 2026" in texte["Fig5_perturbation_flip_vs_margin"],
+            ok(texte["Fig4_ws_reference_coherence"].count("baseline of 1") == 1 and sum(t.startswith("median ") for t in texte["Fig4_ws_reference_coherence"]) == 3
+               and sum("at least once,\nup to a margin of 0." in t for t in texte["Fig5_perturbation_flip_vs_margin"]) == 3 and "zwei, 2001 to 2026" in texte["Fig5_perturbation_flip_vs_margin"],
                "F8 FigM: Fig4 mit einer Zeile je Fenster, Fig5 mit einem Panel je Fenster und dem Namen als Kopf")
             (tmp / "daten" / "lauf_demo" / "prior" / "output_phase3" / "reference_overlap_p3.csv").rename(tmp / "daten" / "weg3.csv")
             try:
@@ -403,9 +423,23 @@ def main() -> int:
             tx = texte["FigA8_robust_weak_signal_profiles"]
             ok(gut and m4 == sorted(m4, reverse=True) and w8["weak_signals_je_fenster"] == {f"{f_}-{n_}": len(v) for (f_, n_), v in ws_je.items()},
                "F9 FigA8 gibt je Topic Zugehoerigkeit, Margin, Profil und den Median der Weak Signals des Fensters zurueck, wie aus den Dateien nachgerechnet")
-            ok("QC, 2008 to 2017" in tx and "zwei, 2001 to 2026" in tx and f"T{a3}" in tx and f"median of {len(ws_je[('demo', 3)])} Weak Signals" in tx
+            ok("QC, 2008 to 2017" in tx and "zwei, 2001 to 2026" in tx and f"T{a3}" in tx and f"median of {len(ws_je[('demo', 3)])} Weak Signal topics" in tx and "margin" in tx
                and (tmp / "abb9" / "FigA8_robust_weak_signal_profiles.pdf").is_file() and not any("term" in t for t in tx),
                "F9 FigA8: Fenster als Koepfe, Zeilen mit Nummer des Topics und Median, ohne Begriffe")
+            # F16: Kopf der Spalten in der Reihenfolge der Tabellen des Papers, unter jedem Kuerzel der Wert dieser Dimension
+            code_ = {"PE": "Wahrnehmbarkeit", "DI": "Diffusion", "DS": "Entwicklungsphase", "EO": "Epistemische Offenheit", "IP": "Wirkungspotenzial"}
+            felder8 = orte["FigA8_robust_weak_signal_profiles"]
+            kopf8 = {x_: t_ for x_, y_, t_ in felder8 if t_ in code_ and y_ < 0}
+            zeilen8 = {y_: t_ for x_, y_, t_ in felder8 if re.fullmatch(r"T\d+", t_)}
+            zahl_ = lambda t_: float(t_.replace("\u2212", "-").replace("$-$", "-"))  # noqa: E731
+            gut8 = [kopf8[x_] for x_ in sorted(kopf8)] == ["PE", "DI", "DS", "EO", "IP"] and len(zeilen8) == 4
+            for y_, topic_ in zip(sorted(zeilen8), w8["topics"]):
+                dim_ = pd.read_csv(tmp / "daten" / f"lauf_{topic_['feld']}" / "prior" / f"output_phase{topic_['phase']}" / "dimension_scores.csv").set_index("topic")
+                gut8 &= zeilen8[y_] == f"T{topic_['topic']}"
+                for x_, c_ in kopf8.items():
+                    wert_ = next(t_ for a_, b_, t_ in felder8 if a_ == x_ and b_ == y_)
+                    gut8 &= abs(zahl_(wert_) - float(dim_.loc[topic_["topic"], code_[c_]])) <= 0.00501
+            ok(gut8, "F16 FigA8: Spalten in der Reihenfolge der Tabellen des Papers, unter jedem Kuerzel steht der Wert dieser Dimension")
             ok(spitzen["FigA8_robust_weak_signal_profiles"] == ["neither"] and "$\\leq$ \u22122" in tx and "$\\geq$ 2" in tx and "\u22121" in tx,
                "F13 FigA8: Farbbalken ohne Spitzen, die Enden der Skala als kleiner oder gleich -2 und groesser oder gleich 2")
             # mit Begriffen (nur lokal): doppelte Breite, Begriffe neben der Nummer, nicht in den zurueckgegebenen Zahlen
@@ -579,7 +613,7 @@ def main() -> int:
             ok(wn["replikate"] == 1000 and wn["fenster"]["demo-3"]["independent"]["r_ws_ec"]["ueber_der_spanne"] and not wn["fenster"]["demo-4"]["independent"]["r_ws_ec"]["ueber_der_spanne"]
                and wn["fenster"]["demo-1"]["block"]["share_clear"]["unter_der_spanne"] and wn["fenster"]["demo-4"]["block"]["share_clear"]["ueber_der_spanne"]
                and not wn["fenster"]["zwei-1"]["independent"]["share_clear"]["unter_der_spanne"] and wn["fenster"]["zwei-1"]["independent"]["mean_within_dim_r"]["ueber_der_spanne"]
-               and "QC, 1991 to 2002\n18 topics" in tn and "zwei, 2001 to 2026\n40 topics" in tn and "Bars: central 95 % of 1,000 replicates, tick: mean" in tn
+               and "QC, 1991 to 2002\n18 topics" in tn and "zwei, 2001 to 2026\n40 topics" in tn and "Bars: central 95% of 1,000 replicates, tick: mean" in tn
                and (tmp / "abb12" / "FigN1_null_model_structure.pdf").is_file(),
                "F12 FigN1: Werte je Fenster und Nullmodell, Lage zur Spanne, Zeilen mit Jahren und Topics, Zahl der Replikate in der Legende")
             wn2 = pf.figN2_configuration_shares_null(nm, tmp / "abb12")
@@ -722,6 +756,12 @@ def main() -> int:
         r7 = subprocess.run(aufruf[:-1] + [str(tmp / "abb8"), "--only", "Fig3"], capture_output=True, text=True, cwd=str(HIER))
         ok(r7.returncode == 1 and "Keine Abbildung gewaehlt" in r7.stdout and "FigM zeichnet die Abbildungen des Manuskripts" in r7.stdout and not (tmp / "abb8").exists()
            and "Traceback" not in r7.stderr, "F6 --only ohne eine bekannte Abbildung: Meldung statt Abbruch beim Schreiben, Rueckgabe 1")
+
+    # ---- F15: Worte des Papers in allen Abbildungen, die hier gezeichnet worden sind
+    fremd = [(n_, t_) for n_, ts_ in sorted(alle_texte.items()) for t_ in sorted(ts_) if FREMD.search(t_)]
+    ok(len(alle_texte) >= 12 and not fremd, f"F15 {len(alle_texte)} Abbildungen ohne Ausdruck, den das Paper nicht verwendet" + (f": {fremd[:4]}" if fremd else ""))
+    ok(all(FREMD.search(x_) for x_ in ("Clusterings with other UMAP seeds", "Re-emerging topics", "topics that re-emerge", "43 Weak Signals", "Flip rate", "corpus baseline", "margin $\\Delta$", "95 % of"))
+       and not any(FREMD.search(x_) for x_ in ("pre-emergence", "Weak Signal topics", "Mean $\\Delta m_{\\mathrm{ws}}$", "95% range", "Share (%)")), "F15 der Suchausdruck trifft die alten Worte und laesst die neuen stehen")
 
     fehler = [t for b_, t in ERGEBNIS if not b_]
     print(f"\n{len(ERGEBNIS)} Pruefungen, {len(fehler)} Fehler")

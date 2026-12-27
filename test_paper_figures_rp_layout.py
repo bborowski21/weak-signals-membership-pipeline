@@ -17,7 +17,7 @@
   L11 Alle hier gezeichneten Abbildungen sind nach den Korrekturen ohne Befund im Layout.
   L12 Ringwerte der Radare: sie liegen unter den Daten (kein Profil ist verdeckt); ringwerte_freistellen setzt sie an den
       Winkel mit den wenigsten gekreuzten, dann den wenigsten beruehrten Ringwerten, bei Gleichstand bleibt der bisherige;
-      alle Panels einer Abbildung bekommen denselben Winkel; in Fig1 wird kein Ringwert gekreuzt.
+      alle Panels einer Abbildung bekommen denselben Winkel; in Fig1 wird kein Ringwert gekreuzt. Fig3 beschriftet nur die ganzen Werte.
   L13 Daten ausserhalb der Achse: eine Radarlinie ueber der Radialachse und Punkte ausserhalb der Grenzen fallen als Befund der
       Art daten auf. Die Achsen von FigA9, Fig5 und FigA11 wachsen mit den Werten (Pruefbericht Nr. 31) und behalten sonst
       die bisherigen Grenzen.
@@ -27,8 +27,8 @@
       Kurznamen des Felds bleibt es bei den bisherigen Spalten (Pruefbericht Nr. 32).
   L16 FigA3 nennt die Zahl der Parallelanalyse und die der Referenzloesung, sobald sie sich unterscheiden (Pruefbericht Nr. 24);
       Fig4: liegt ein positiver Wert unter 0,2, waechst die Achse nach links, ein Wert von 0 aendert sie nicht.
-  L17 Fig4: Die Beschriftung des kleinsten Werts unter der Basislinie steht an der gewohnten Stelle, solange dort kein Punkt
-      liegt; liegen Punkte darunter und keiner darueber, wechselt sie auf die andere Seite.
+  L17 Fig4: Der kleinste Wert unter der Basislinie steht links von seinem Punkt; liegt der Punkt dicht am linken Rand der Achse,
+      steht der Wert rechts davon. Die Basislinie endet ueber dem Hinweis am unteren Rand.
   L18 Reserve am Rand: Mit einer Ersatzschrift zaehlt ein Text als Befund, der naeher als RESERVE_ERSATZ_PT am Rand liegt; mit
       der Zielschrift (Arial) erst einer, der darueber hinausragt. rand_abstand nennt den kleinsten Abstand, das Manifest
       fuehrt ihn als Spalte rand_pt.
@@ -46,11 +46,21 @@
       Praefix liegt (eine fruehere Abbildung, eine Kopie mit Leerzeichen und Zahl im Namen), ist danach weg.
   L23 Vektor statt Raster: flaeche() legt die Zellen einer Matrix wie imshow (Grenzen, Farben, Ebene), als Flaechen statt als Bild;
       ein Bild aus imshow faellt als Befund der Art raster auf; nach save() steht im PDF kein Rasterbild, auch der Farbbalken
-      nicht (Befund vom 26.12.2026: Farbbalken und Flaechen lagen als Bild mit 100 dpi bis 0,67 pt neben ihrem Rahmen).
+      nicht (Befund vom 26.12.2026: Farbbalken und Flaechen lagen als Bild mit 100 dpi bis 0,67 pt neben ihrem Rahmen). Zwischen
+      Zellen und zwischen den Stufen des Balkens bleibt keine Fuge: Jede reicht unter ihre Nachbarn, neben einer leeren Zelle
+      endet sie an der Grenze (Befund vom 26.12.2026: manche Betrachter zeigten feine helle Linien).
   L24 Farben: Alle 15 Paare der vier Konfigurationen und der zwei Felder bleiben unterscheidbar (Abstand in OKLab bei Normalsicht,
       Protanopie und Deuteranopie, hier unabhaengig nachgerechnet); Reihen ohne Feld und die sequentielle Farbkarte sind grau; im
       Code der Abbildungen steht kein neutrales Blau mehr; Rollen und Stufen eines Felds ordnen sich auch in Graustufen; eine
-      Legende zeigt eine Reihe aus zwei Feldern in beiden Farben mit einem Namen.
+      Legende zeigt eine Reihe aus zwei Feldern in beiden Farben mit einem Namen. Die zwei Grautoene der hybriden Zone sind
+      deutlich verschieden, voneinander und vom Weiss.
+  L26 Schraffur in Legenden: Jedes Kaestchen von FigA11 zeigt sein Muster, in beiden Farben gleich dicht, mit denselben Farben der
+      Linien wie die Balken (Weiss auf dunklen, Schriftfarbe auf hellen Flaechen, unabhaengig von der Fassung von matplotlib). Ein
+      Kaestchen mit der Schraffur aus dem Raster der Seite bleibt an manchen Stellen ohne Linie; save() meldet es als Befund.
+  L27 Reihenfolge der Dimensionen: Fig1, Fig3, FigA5, FigA6, FigA8a und FigA9 zeigen PE, DI, DS, EO, IP wie die Tabellen des Papers,
+      und jeder Wert steht bei seinem Namen (Beschriftung aus der Abbildung gelesen, Wert aus den Dateien nachgerechnet).
+  L25 Worte: In keiner hier gezeichneten Abbildung steht ein Ausdruck, den das Paper nicht verwendet; Fig5 nennt die Zahl der
+      Topics, die unter Rauschen wechseln, in einem Satz, der auch fuer eines und fuer keines stimmt.
 
 Aufruf (im Pipelineordner, braucht numpy, pandas, matplotlib, Pillow):  python3 -I -B test_paper_figures_rp_layout.py
 """
@@ -69,6 +79,9 @@ import pandas as pd
 HIER = Path(__file__).resolve().parent
 sys.path.insert(0, str(HIER))
 ERGEBNIS = []
+# dieselbe Suche wie in test_paper_figures_felder.py (F15)
+FREMD = re.compile(r"UMAP|(?<![a-z])re-emerg|Weak Signals|flip|corpus|T0 |Baseline margin|\$\\Delta(?! m)|\d %", re.I)
+alle_texte = {}
 KLASSEN = ["m_ws", "m_ec", "m_trend", "m_latent"]          # Reihenfolge wie in den Abbildungen: Weak Signal, Emergent, Trend, Complement
 
 
@@ -160,7 +173,7 @@ def main() -> int:
         kanten = [im.get_window_extent(r).y0 for ax in fig.axes for im in ax.images]
         for ax in fig.axes:
             for c in ax.collections:
-                if isinstance(c, mcoll_.QuadMesh) and c.get_zorder() == 0:
+                if isinstance(c, mcoll_.PolyCollection) and c.get_zorder() == 0 and c.get_array() is not None:
                     bb = c.get_datalim(ax.transData)
                     kanten.append(float(min(ax.transData.transform([(bb.x0, bb.y0), (bb.x1, bb.y1)])[:, 1])))
         return min(kanten, default=None)
@@ -194,6 +207,7 @@ def main() -> int:
         pfeile = [t for t in fig.findobj(mtext.Annotation) if not t.get_text().strip() and t.arrow_patch is not None]
         fig.canvas.draw()
         r = fig.canvas.get_renderer()
+        alle_texte.setdefault(name, set()).update(t.get_text() for t in texte)
         gefangen[name] = {"texte": [t.get_text() for t in texte], "kaesten": {id(t): t.get_window_extent(r) for t in texte}, "obj": texte,
                           "befunde": rp.layout_befunde(fig), "hoehe_mm": round(fig.get_size_inches()[1] * 25.4, 1),
                           "rand_pt": rp.rand_abstand(fig),
@@ -208,6 +222,7 @@ def main() -> int:
                           "ringwerte": [[(t.get_text(), t.get_zorder(), float(np.rad2deg(t.get_position()[0])) % 360.0) for t in ax.texts
                                          if not isinstance(t, mtext.Annotation) and re.fullmatch(r"(\$-\$)?\d+(\.\d+)?", t.get_text())]
                                         for ax in fig.axes if ax.name == "polar"],
+                          "ringe": [[round(float(v), 6) for v in ax.get_yticks()] for ax in fig.axes if ax.name == "polar"],
                           # Profile sind Vielecke mit wenigen Ecken; der Nullring in Fig3 (240 Punkte) ist eine Bezugslinie, keine Daten
                           "linien_z": [min((ln.get_zorder() for ln in ax.lines if len(ln.get_xdata()) <= 8), default=None) for ax in fig.axes if ax.name == "polar"],
                           "flaechen_z": [min((pa.get_zorder() for pa in ax.patches), default=None) for ax in fig.axes if ax.name == "polar"],
@@ -216,7 +231,7 @@ def main() -> int:
                           "ring_gekreuzt": ring_gekreuzt(fig),
                           "legende": [t.get_text() for lg in fig.legends + [ax.get_legend() for ax in fig.axes if ax.get_legend()] for t in lg.get_texts()]}
         if name.startswith("Fig2_"):                         # gekuerzt genau dort, wo die lange Fassung einen anderen Text der Achse beruehrt
-            lang, paare = "$\\leftarrow$ hybrid zone $\\Delta$ < 0.10", []
+            lang, paare = "$\\leftarrow$ hybrid zone (below 0.10)", []
             for ax in fig.axes:
                 for h in [t for t in ax.texts if "hybrid zone" in t.get_text()]:
                     ist = h.get_text()
@@ -399,16 +414,16 @@ def main() -> int:
             ok(len(koepfe) == 8 and not g["befunde"] and "FigA6: Panelbreiten" in aus_klein and breiten[0] / sum(breiten) > 19 / 61 + 0.03,
                f"L3 FigA6 mit kleinen Fenstern: acht Koepfe ohne Ueberdeckung, das schmale Panel ist gewachsen ({breiten[0] / sum(breiten):.2f} statt {19 / 61:.2f})")
             g = gefangen["FigA7_membership_heatmap"]
-            ok(sum(t == "$\\Delta$ = 0.10" for t in g["texte"]) == 2 and not g["befunde"], "L4 FigA7: Beschriftungen der Schwellen ohne Ueberdeckung")
+            ok(sum(t == "0.10" for t in g["texte"]) == 2 and sum(t == "0.05" for t in g["texte"]) == 2 and not g["befunde"], "L4 FigA7: Beschriftungen der Schwellen ohne Ueberdeckung")
             g = gefangen["Fig2_margin_distribution"]
             hinweise = [t for t in g["texte"] if "hybrid zone" in t]
-            ok(len(hinweise) == 2 and not g["befunde"] and set(hinweise) <= {"$\\leftarrow$ hybrid zone $\\Delta$ < 0.10", "$\\leftarrow$ hybrid zone"}
+            ok(len(hinweise) == 2 and not g["befunde"] and set(hinweise) <= {"$\\leftarrow$ hybrid zone (below 0.10)", "$\\leftarrow$ hybrid zone"}
                and any(k_ for k_, _ in g["hinweise"]) and all(k_ == b_ for k_, b_ in g["hinweise"]),
                f"L5 Fig2 mit kleinen Fenstern: Hinweis genau dort gekuerzt, wo die lange Fassung den Kasten beruehrt ({sum(k_ for k_, _ in g['hinweise'])} von 2)")
             g = gefangen["FigA2_extended_tem"]
             ok("0.2" in g["ticks"][0] and "0.5" not in g["ticks"][0] and not g["befunde"], "L10 FigA2: Teilstriche bis 0,2 bei einem Topic mit Anteil 0,31")
             g = gefangen["Fig4_ws_reference_coherence"]
-            ok(not any(t.startswith("T0 (") for t in g["texte"]) and not g["befunde"], "L6 Fig4 ohne Topic unter der Basislinie: keine Beschriftung")
+            ok(not any(re.fullmatch(r"0\.\d\d", t) for t in g["texte"]) and not g["befunde"], "L6 Fig4 ohne Topic unter der Basislinie: keine Beschriftung")
             alle_befunde.update({("klein", n_): v["befunde"] for n_, v in gefangen.items()})
 
             # ---- L3, L5, L6, L8 an den grossen Fenstern
@@ -429,8 +444,8 @@ def main() -> int:
             ok(len(g["hinweise"]) == 2 and all(k_ == b_ for k_, b_ in g["hinweise"]) and not g["befunde"],
                f"L5 Fig2 mit grossen Fenstern: dieselbe Regel, ohne Befund ({sum(k_ for k_, _ in g['hinweise'])} von 2 gekuerzt)")
             g = gefangen["Fig4_ws_reference_coherence"]
-            marken = [t for t in g["obj"] if t.get_text().startswith("T0 (")]
-            ok(sorted(t.get_text() for t in marken) == ["T0 ($\\rho_t$ = 0.85)", "T0 ($\\rho_t$ = 0.90)"] and not g["befunde"],
+            marken = [t for t in g["obj"] if re.fullmatch(r"0\.\d\d", t.get_text())]
+            ok(sorted(t.get_text() for t in marken) == ["0.85", "0.90"] and not g["befunde"],
                "L6 Fig4: in beiden Zeilen ist das Topic unter der Basislinie beschriftet, ohne Ueberdeckung")
             g = gefangen["FigA5a_indicator_correlations_phase3"]
             ok(g["hoehe_mm"] == 128.0 and "QC, 2008 to 2017\n$n$ = 146 topics" in g["texte"] and not g["befunde"], "L8 FigA5: 128 mm hoch, Name des Fensters in der Abbildung")
@@ -620,6 +635,12 @@ def main() -> int:
             g1 = gefangen["Fig1_configuration_profiles"]
             ok(not g1["ring_gekreuzt"] and abs(g1["ringwerte"][0][0][2] - 18.0) > 1.0,
                f"L12 Fig1: kein Ringwert wird von einer Linie gekreuzt (bei {g1['ringwerte'][0][0][2]:.0f} statt 18 Grad)")
+            g3 = gefangen["Fig3_class_profiles"]
+            zahl_ = lambda t_: float(t_.replace("$-$", "-"))  # noqa: E731
+            ok(len(g3["ringwerte"]) == 2 and all([t_ for t_, _, _ in w_] and "0" in [t_ for t_, _, _ in w_] and not any("." in t_ for t_, _, _ in w_)
+                                                  and [zahl_(t_) for t_, _, _ in w_] == sorted({r_ for r_ in ringe_ if float(r_).is_integer()})
+                                                  and len(ringe_) > len(w_) for w_, ringe_ in zip(g3["ringwerte"], g3["ringe"])),
+               "L12 Fig3: beschriftet sind genau die ganzen Werte der Ringe, ohne Nachkommastelle; die halben Werte bleiben als Ringe")
             alle_befunde.update({("radar", n_): v["befunde"] for n_, v in radare.items()})
 
             # ---- L14: FigA8
@@ -669,7 +690,7 @@ def main() -> int:
                 ok(not a9["befunde"] and not f5["befunde"] and not a11["befunde"], f"L13 FigA9, Fig5 und FigA11 ({name}) ohne Befund, auch nicht bei den Daten")
                 ok(f5["rand_pt"][0] >= 1.0 or not ersatzschrift, f"L19 Fig5 ({name}): kleinster Abstand eines Texts vom Rand {f5['rand_pt'][0]:.2f} pt{schwelle(1)}")
                 hinweis = [t_ for t_ in f5["obj"] if "hybrid zone" in t_.get_text()]
-                block = [t_ for t_ in f5["obj"] if "with flip probability" in t_.get_text()]
+                block = [t_ for t_ in f5["obj"] if "at least once" in t_.get_text()]
                 naehe = max((rp._ueberdeckung(f5["kaesten"][id(h_)], f5["kaesten"][id(b_)], f5["dpi"] / 72.0) for h_ in hinweis for b_ in block), default=None)
                 ok(len(hinweis) == 2 and len(block) == 2 and naehe is not None and (naehe <= -1.0 if ersatzschrift else naehe <= rp.UEBERDECKUNG_PT),
                    f"L19 Fig5 ({name}): Hinweis auf die Hybridzone und Block halten Abstand, Ueberdeckung {naehe:.2f} pt"
@@ -758,7 +779,7 @@ def main() -> int:
                and "Reference solution" in g["legende"] and "Retained by parallel analysis" in g["legende"] and "Retained factors" not in g["legende"] and not g["befunde"],
                "L16 FigA3 mit verschiedenen Faktorzahlen in einem Fenster: beide Zahlen in jedem Panel, eigene Eintraege in der Legende")
             g = gefangen["Fig4_ws_reference_coherence"]
-            ok(g["ticks"][0][:3] == ["0.05", "0.1", "0.2"] and "T0 ($\\rho_t$ = 0.07)" in g["texte"] and not g["befunde"] and g["xlim"][0][0] < 0.05,
+            ok(g["ticks"][0][:3] == ["0.05", "0.1", "0.2"] and "0.07" in g["texte"] and not g["befunde"] and g["xlim"][0][0] < 0.05,
                "L16 Fig4 mit einem Wert von 0,07: die Achse beginnt beim Teilstrich 0,05, der Punkt liegt nicht mehr am Rand")
             d_ = setze(gross, tmp / "gross3")
             with contextlib.redirect_stdout(io.StringIO()):
@@ -777,25 +798,27 @@ def main() -> int:
             jit = np.random.default_rng(20260904).uniform(-0.17, 0.17, len(ws_))        # dieselbe Streuung wie in der Abbildung (ein Fenster)
             klein = int(np.argsort(jit)[len(jit) // 2])                                 # der Punkt mit dem kleinsten Wert liegt in der Mitte der Zeile
 
+            def zahl(anm):
+                return [a_ for a_ in anm if re.fullmatch(r"\d\.\d\d", a_[0])]
+
             def schreibe(werte_):
                 alle_ = pd.read_csv(tmp / "s1" / "signal_memberships.csv")["topic"]
                 tab_ = pd.DataFrame({"topic": alle_, "ratio_vs_global": 30.0})
                 tab_ = tab_.set_index("topic"); tab_.loc[ws_, "ratio_vs_global"] = werte_; tab_.reset_index().to_csv(tmp / "s1" / "reference_overlap_p3.csv", index=False)
-            fern = np.where(np.arange(len(ws_)) == klein, 0.6, np.linspace(20.0, 90.0, len(ws_)))
+            fern = np.where(np.arange(len(ws_)) == klein, 0.6, np.linspace(5.0, 45.0, len(ws_)))
             schreibe(fern)
             with contextlib.redirect_stdout(io.StringIO()):
                 pr.fig5_ws_reference_coherence(d_)
-            an_fern = [a_ for a_ in gefangen["Fig4_ws_reference_coherence"]["anmerkungen"] if a_[0].startswith("T")]
-            nah = np.where(jit < jit[klein], np.linspace(0.9, 2.6, len(ws_)), np.linspace(20.0, 90.0, len(ws_)))   # Punkte unter dem kleinsten: im Bereich der Beschriftung
-            nah[klein] = 0.6
+            an_fern, fern_ohne = zahl(gefangen["Fig4_ws_reference_coherence"]["anmerkungen"]), not gefangen["Fig4_ws_reference_coherence"]["befunde"]
+            nah = np.linspace(5.0, 45.0, len(ws_))
+            nah[klein] = 0.21                                     # dicht am linken Rand der Achse (sie beginnt bei 0,2): links ist kein Platz
             schreibe(nah)
             with contextlib.redirect_stdout(io.StringIO()):
                 pr.fig5_ws_reference_coherence(d_)
             g = gefangen["Fig4_ws_reference_coherence"]
-            an_nah = [a_ for a_ in g["anmerkungen"] if a_[0].startswith("T")]
-            ok(len(an_fern) == 1 and an_fern[0][1] == (-3.0, -9.0) and len(an_nah) == 1 and an_nah[0][1] == (-3.0, 9.0) and an_nah[0][0] == an_fern[0][0]
-               and int((jit < jit[klein]).sum()) >= 3 and not g["befunde"],
-               "L17 Fig4: Beschriftung des kleinsten Werts unter dem Punkt, solange dort keiner liegt; mit Punkten darunter steht sie darueber")
+            an_nah = zahl(g["anmerkungen"])
+            ok(an_fern == [("0.60", (-4.5, 0.0))] and an_nah == [("0.21", (4.5, 0.0))] and fern_ohne and not g["befunde"],
+               f"L17 Fig4: der kleinste Wert steht links von seinem Punkt, dicht am Rand der Achse rechts davon ({an_fern}, {an_nah})")
             alle_befunde.update({("seite", n_): v["befunde"] for n_, v in gefangen.items()})
             data = setze(gross, tmp / "gross4")
 
@@ -828,11 +851,21 @@ def main() -> int:
             netz = rp.flaeche(a2, werte23, karte, 0, 1, aspect="auto")
             fig.canvas.draw()
             farben = np.asarray(netz.get_facecolor())
-            ok(a1.get_xlim() == a2.get_xlim() and a1.get_ylim() == a2.get_ylim() and isinstance(netz, mcoll.QuadMesh) and len(farben) == 12
+            ok(a1.get_xlim() == a2.get_xlim() and a1.get_ylim() == a2.get_ylim() and isinstance(netz, mcoll.PolyCollection) and len(farben) == 12
                and netz.get_zorder() == 0 and not netz.get_rasterized() and not a2.images,
                "L23 flaeche: Grenzen der Achsen wie bei imshow, eine Flaeche je Zelle, Ebene 0, nicht gerastert")
             ok(np.allclose(farben, karte(np.ma.masked_invalid(werte23)).reshape(-1, 4)) and np.allclose(farben[6], mcolors.to_rgba("#eeeeee")),
                "L23 flaeche: jede Zelle traegt die Farbe der Farbkarte, die Zelle ohne Wert die Farbe fuer fehlende Werte")
+            leer23 = rp.flaeche(a2, np.ma.masked_invalid(werte23), rp.CMAP_DIV, 0, 1, aspect="auto")               # diese Farbkarte laesst Zellen ohne Wert leer
+            rp.als_vektor(fig)
+            zelle = np.abs(np.diff(a2.transData.transform([(0.0, 0.0), (1.0, 1.0)]), axis=0))[0] * 72.0 / fig.dpi   # Breite und Hoehe einer Zelle in Punkt
+            weit = [(float(p_.vertices[:, 0].max()), float(p_.vertices[:, 1].max())) for p_ in netz.get_paths()]     # so weit reicht jede Zelle nach rechts und unten
+            ok(all(abs((x_ - j_ - 0.5) * zelle[0] - (rp.UEBERSTAND_PT if j_ < 3 else 0.0)) < 1e-6 and abs((y_ - i_ - 0.5) * zelle[1] - (rp.UEBERSTAND_PT if i_ < 2 else 0.0)) < 1e-6
+                   for (x_, y_), (i_, j_) in zip(weit, [(i_, j_) for i_ in range(3) for j_ in range(4)])),
+               f"L23 als_vektor: jede Zelle reicht {rp.UEBERSTAND_PT:g} pt unter die naechste rechts und unten, am Rand der Matrix endet sie an der Grenze")
+            ecke = [p_.vertices for p_ in leer23.get_paths()]
+            ok(abs(float(ecke[5][:, 0].max()) - 1.5) < 1e-12 and abs(float(ecke[2][:, 1].max()) - 0.5) < 1e-12 and float(ecke[4][:, 0].max()) > 0.5,
+               "L23 als_vektor: links von einer leeren Zelle und darueber endet die Zelle an ihrer Grenze")
             b23 = rp.raster_befunde(fig)
             ok(len(b23) == 1 and b23[0][0] == "raster" and "imshow" in b23[0][1], "L23 ein Bild aus imshow faellt als Befund der Art raster auf, die Flaechen daneben nicht")
             plt.close(fig)
@@ -847,14 +880,24 @@ def main() -> int:
                             else rp.flaeche(ax, voll23, rp.CMAP_DIV, 0, 1, aspect="auto"))
                     balken23 = fig.colorbar(im23, cax=fig.add_axes([0.82, 0.25, 0.03, 0.6]))
                     stufen23 = len(np.asarray(balken23.solids.get_array()).ravel())
+                    erste23 = np.asarray(rp.CMAP_DIV(0.0)), np.asarray(rp.CMAP_DIV(1.0))
                     aus23 = io.StringIO()
                     with contextlib.redirect_stdout(aus23):
                         zeile23 = echt(fig, name23, "single", tmp / "l23")
-                    erg23[name23] = (rp.rasterbilder_im_pdf(tmp / "l23" / f"{name23}.pdf"), zeile23.get("layout"), aus23.getvalue(), stufen23)
+                    achse23 = balken23.ax
+                    neu23 = [c_ for c_ in achse23.collections if isinstance(c_, mcoll.PolyCollection)]
+                    oben23 = [float(p_.vertices[:, 1].max()) for p_ in neu23[0].get_paths()] if neu23 else []
+                    unten23 = [float(p_.vertices[:, 1].min()) for p_ in neu23[0].get_paths()] if neu23 else []
+                    gut23 = (len(neu23) == 1 and not any(isinstance(c_, mcoll.QuadMesh) for c_ in achse23.collections) and len(oben23) == stufen23
+                             and max(oben23) - min(oben23) < 1e-12 and np.all(np.diff(unten23) > 0) and abs(unten23[0]) < 1e-12 and abs(oben23[0] - 1.0) < 1e-12
+                             and np.abs(neu23[0].get_facecolor()[0] - erste23[0]).max() < 0.02 and np.abs(neu23[0].get_facecolor()[-1] - erste23[1]).max() < 0.02)
+                    erg23[name23] = (rp.rasterbilder_im_pdf(tmp / "l23" / f"{name23}.pdf"), zeile23.get("layout"), aus23.getvalue(), stufen23, gut23)
             finally:
                 rp.LAYOUT = layout_vorher
             ok(erg23["L23_vektor"][0] == 0 and erg23["L23_vektor"][1] == 0 and erg23["L23_vektor"][3] >= 50,
                f"L23 save: Flaechen und ein Farbbalken mit {erg23['L23_vektor'][3]} Stufen stehen als Vektor im PDF (kein Rasterbild, kein Befund)")
+            ok(erg23["L23_vektor"][4] and erg23["L23_bild"][4],
+               "L23 save: die Stufen des Farbbalkens reichen alle bis an sein Ende, die naechste liegt ueber der vorigen; erste und letzte Farbe wie in der Farbkarte")
             ok(erg23["L23_bild"][0] == 1 and erg23["L23_bild"][1] == 1 and "1 Raster" in erg23["L23_bild"][2] and "LAYOUT-Text L23_bild" in erg23["L23_bild"][2],
                "L23 save: mit einem Bild aus imshow steht genau ein Rasterbild im PDF (das Bild, nicht der Farbbalken); Befund in Ausgabe und Manifest")
 
@@ -911,6 +954,162 @@ def main() -> int:
             complement = rp.CLASS_COLOR[rp.CLASS_ORDER[3]]
             ok(grau(complement) and int(complement[1:3], 16) - int(rp.NEUTRAL_MARK[1:3], 16) >= 64 and int(rp.NEUTRAL_MARK[1:3], 16) > int(rp.TEXT[1:3], 16),
                f"L24 die Marken einer neutralen Reihe ({rp.NEUTRAL_MARK}) sind deutlich dunkler als das Grau von Complement ({complement}) und heller als die Schrift")
+            kern_, rand_ = int(rp.HYBRID_KERN[1:3], 16), int(rp.HYBRID_RAND[1:3], 16)
+            ok(grau(rp.HYBRID_KERN) and grau(rp.HYBRID_RAND) and rand_ - kern_ >= 25 and 255 - rand_ >= 15,
+               f"L24 die zwei Grautoene der hybriden Zone liegen {rand_ - kern_} Stufen auseinander, der hellere {255 - rand_} unter Weiss")
+
+            # ---- L26: Schraffur in Legenden
+            def anteil(fig_, p_, rand_=0.7):
+                """Anteil der Pixel im Innern eines Kaestchens oder Balkens, die nicht seine Farbe tragen, und ob sie heller oder dunkler sind."""
+                bild_ = np.asarray(fig_.canvas.buffer_rgba())[:, :, :3].astype(int)
+                k_, px_ = p_.get_window_extent(), rand_ * fig_.dpi / 72.0
+                feld_ = bild_[int(np.ceil(bild_.shape[0] - k_.y1 + px_)):int(np.floor(bild_.shape[0] - k_.y0 - px_)), int(np.ceil(k_.x0 + px_)):int(np.floor(k_.x1 - px_))]
+                ziel_ = np.round(np.array(p_.get_facecolor()[:3]) * 255)
+                ab_ = np.abs(feld_ - ziel_).max(axis=2) > 24
+                return (float(ab_.mean()), int(np.sign(float((feld_ - ziel_)[ab_].mean()))) if ab_.any() else 0) if feld_.size else (None, 0)
+
+            setze(drei, tmp / "drei_muster")
+            bilder26, merke26 = [], rp.save
+            rp.save = lambda fig_, *a_, **k_: bilder26.append(fig_)
+            try:
+                pr.figA11_perturbation_by_class()
+            finally:
+                rp.save = merke26
+            fig = bilder26[0]
+            fig.set_dpi(300)
+            fig.canvas.draw()
+            leg26 = fig.axes[0].get_legend()
+            kaestchen = [p_ for p_ in leg26.findobj(matplotlib.patches.Rectangle) if p_.get_facecolor()[3] > 0 and p_.get_width() < 30]
+            werte26 = [anteil(fig, p_) for p_ in kaestchen]
+            reihen = [werte26[2 * i_:2 * i_ + 2] for i_ in range(3)]
+            ok(len(kaestchen) == 6 and all(w_[0] == 0 for w_ in reihen[0]) and all(w_[0] >= 0.10 and w_[1] == -1 for w_ in reihen[1]) and all(w_[0] >= 0.15 and w_[1] == 1 for w_ in reihen[2])
+               and all(abs(r_[0][0] - r_[1][0]) < 0.03 for r_ in reihen),
+               f"L26 FigA11: jedes Kaestchen der Legende zeigt sein Muster, in beiden Farben gleich dicht ({[[round(w_[0], 2) for w_ in r_] for r_ in reihen]})")
+            balken26 = [[p_ for p_ in ax_.patches if p_.get_facecolor()[3] > 0 and p_.get_window_extent().height > 8 * 300 / 72] for ax_ in fig.axes]
+            soll26 = {0: (0.0, 0), 1: (0.08, -1), 2: (0.10, 1)}
+            fehlt26 = []
+            for ax_, feld_, hohe_ in zip(fig.axes, ("QC", "QC", "PIC"), balken26):
+                stufen_ = [matplotlib.colors.to_hex(c_) for c_ in rp.feld_stufen(feld_)]
+                for p_ in hohe_:
+                    s_ = stufen_.index(matplotlib.colors.to_hex(p_.get_facecolor()))
+                    w_, richtung_ = anteil(fig, p_)
+                    if (s_ == 0 and w_ > 0.02) or (s_ and (w_ < soll26[s_][0] or richtung_ != soll26[s_][1])):
+                        fehlt26.append((feld_, s_, round(w_, 3), richtung_))
+            ok(sum(len(b_) for b_ in balken26) >= 9 and not fehlt26,
+               f"L26 FigA11: {sum(len(b_) for b_ in balken26)} Balken ueber 8 pt Hoehe, Schraffur in Schriftfarbe auf der mittleren und in Weiss auf der dunklen Stufe" + (f": {fehlt26}" if fehlt26 else ""))
+            ok(rp.muster_befunde(fig) == [] and rp.muster_linien("///", 11.0, 5.0) and all(0 <= v_ <= g_ for z_ in ("///", "xx", "\\\\") for s_ in rp.muster_linien(z_, 11.0, 5.0) for v_, g_ in zip(s_, (11.0, 5.0, 11.0, 5.0)))
+               and any(abs((s_[0] + s_[2]) / 2 - 5.5) < 1e-9 and abs((s_[1] + s_[3]) / 2 - 2.5) < 1e-9 for s_ in rp.muster_linien("///", 11.0, 5.0)),
+               "L26 muster_linien: alle Linien liegen im Kaestchen, die mittlere laeuft durch seine Mitte")
+            plt.close(fig)
+            # Gegenprobe: dasselbe kleine Kaestchen mit der Schraffur aus dem Raster der Seite, an zwoelf Stellen (so stand es bis zum 27.12.2026)
+            fig, ax = rp.figure("single", height_mm=60)
+            ax.axis("off")
+            proben26 = [ax.add_patch(matplotlib.patches.Rectangle((20 + 13.3 * i_, 110 + 3.1 * i_), 4.4, 4.9, facecolor=rp.feld_stufen("QC")[1], edgecolor=rp.TEXT, linewidth=0.4, hatch="//",
+                                                                  clip_on=False, transform=matplotlib.transforms.Affine2D().scale(300 / 72))) for i_ in range(12)]
+            alt26 = ax.legend(handles=[matplotlib.patches.Patch(facecolor=rp.feld_stufen("QC")[1], edgecolor=rp.TEXT, hatch="//", label="wie frueher")], loc="lower left")
+            fig.set_dpi(300)
+            fig.canvas.draw()
+            leer26 = [anteil(fig, p_)[0] for p_ in proben26]
+            ok(min(leer26) < 0.02 and 0.10 < max(leer26) < 0.40 and [b_[0] for b_ in rp.muster_befunde(fig)] == ["muster"],
+               f"L26 Gegenprobe: Mit der Schraffur aus dem Raster der Seite schwankt der Anteil der Linien im Kaestchen zwischen {min(leer26):.2f} und {max(leer26):.2f}; eine solche Legende ist ein Befund")
+            alt26.remove()
+            plt.close(fig)
+
+            # ---- L27: Reihenfolge der Dimensionen, jeder Wert bei seinem Namen
+            CODE27 = {"Wahrnehmbarkeit": "PE", "Diffusion": "DI", "Entwicklungsphase": "DS", "Epistemische Offenheit": "EO", "Wirkungspotenzial": "IP"}
+            REIHE27 = ["PE", "DI", "DS", "EO", "IP"]
+
+            def code27(t_):
+                return next((c_ for c_, w_ in (("PE", "perceptibility"), ("DI", "diffusion"), ("DS", "stage"), ("EO", "openness"), ("IP", "potential")) if t_ == c_ or w_ in t_), None)
+
+            def achsen27(ax_):
+                """Kuerzel je Winkel, aus der Beschriftung des Radars gelesen."""
+                return {round(float(t_.xy[0]), 4): code27(t_.get_text()) for t_ in ax_.texts if isinstance(t_, matplotlib.text.Annotation) and code27(t_.get_text())}
+
+            def linien27(ax_, farbe_):
+                """Werte je Kuerzel fuer jede geschlossene Linie des Radars in dieser Farbe."""
+                w_ = achsen27(ax_)
+                return [{w_[round(float(a_), 4)]: float(v_) for a_, v_ in zip(l_.get_xdata()[:5], l_.get_ydata()[:5])} for l_ in ax_.lines
+                        if len(l_.get_xdata()) == 6 and matplotlib.colors.to_hex(l_.get_color()) == matplotlib.colors.to_hex(farbe_)]
+
+            def gleich27(ist_, soll_):
+                return set(ist_) == set(REIHE27) and all(abs(ist_[c_] - soll_[c_]) < 1e-9 for c_ in REIHE27)
+
+            def zahl27(t_):
+                t_ = t_.replace("$-$", "-").replace("\u2212", "-")
+                return float(t_)
+
+            bilder27, merke27 = {}, rp.save
+            rp.save = lambda fig_, name_, *a_, **k_: bilder27.__setitem__(name_, fig_)
+            try:
+                d27 = setze(drei, tmp / "drei_reihe")
+                pr.fig1_configuration_profiles()
+                pr.fig3_class_profiles(d27)
+                pr.figA5_indicator_correlations(3)
+                pr.figA6_dimension_heatmap(d27)
+                drei_bilder = dict(bilder27)
+                bilder27.clear()
+                d27z = setze(zwei, tmp / "zwei_reihe")
+                pr.fig3_class_profiles(d27z)
+                pr.figA9_structure_compare(d27z)
+                for i_ in pr.FENSTER:                                    # Begriffe liest der Test nicht; FigA8a braucht das Feld
+                    d27z[i_].setdefault("kw", {})
+                    d27z[i_]["kw"] = d27z[i_]["kw"] or {}
+                pr.figA8_ws_detail_radars(d27z, 1)
+            finally:
+                rp.save = merke27
+            name27 = {v_: k_ for k_, v_ in CODE27.items()}
+            ax1_ = drei_bilder["Fig1_configuration_profiles"].axes[0]
+            stil = [dict(EO=5.0, PE=4.7, DS=4.6, DI=4.2, IP=5.0), dict(EO=3.2, PE=3.2, DS=3.1, DI=2.7, IP=4.0), dict(EO=1.2, PE=1.3, DS=1.3, DI=1.8, IP=3.5)]
+            klassen27 = {c_: rp.CLASS_COLOR[c_] for c_ in rp.CLASS_ORDER}
+            fig1_gut = all(gleich27(linien27(ax1_, klassen27[c_])[0], w_) for c_, w_ in zip(rp.CLASS_ORDER[:3], stil))
+            fig8a = bilder27[next(n_ for n_ in bilder27 if n_.startswith("FigA8a"))]
+            radare = [ax1_] + [ax_ for f_ in (drei_bilder["Fig3_class_profiles"], bilder27["Fig3_class_profiles"], bilder27["FigA9_structure_compare_phases"], fig8a)
+                               for ax_ in f_.axes if ax_.name == "polar" and ax_.get_visible() and ax_.lines]
+            reihen27 = [[c_ for _, c_ in sorted(achsen27(ax_).items())] for ax_ in radare]
+            ok(fig1_gut and len(radare) >= 8 and all(r_ == REIHE27 for r_ in reihen27),
+               f"L27 {len(radare)} Radare: die Achsen stehen von oben im Uhrzeigersinn als PE, DI, DS, EO, IP; Fig1 traegt an jeder Achse den Wert dieser Dimension" + ("" if all(r_ == REIHE27 for r_ in reihen27) else f": {reihen27}"))
+            fig3_gut = []
+            for f_, dat_ in ((drei_bilder["Fig3_class_profiles"], d27), (bilder27["Fig3_class_profiles"], d27z)):
+                for ax_, i_ in zip(f_.axes, sorted(dat_)):
+                    t_ = dat_[i_]["classified"]
+                    for c_ in rp.CLASS_ORDER:
+                        sub_ = t_[t_["signal_type"] == c_]
+                        if len(sub_):
+                            fig3_gut.append(gleich27(linien27(ax_, klassen27[c_])[0], {k_: float(sub_[name27[k_]].mean()) for k_ in REIHE27}))
+            ok(len(fig3_gut) == 20 and all(fig3_gut), f"L27 Fig3: {len(fig3_gut)} Profile, an jeder Achse steht der Mittelwert der Dimension, die sie nennt")
+            a9_ = bilder27["FigA9_structure_compare_phases"].axes[0]
+            a9_gut = all(gleich27(linien27(a9_, rp.PHASE_COLOR[i_])[0], {k_: float(d27z[i_]["classified"][name27[k_]].quantile(0.90)) for k_ in REIHE27}) for i_ in (1, 2))
+            a8_ = fig8a.axes[0]
+            ws_ = d27z[1]["classified"]; ws_ = ws_[ws_["signal_type"] == "Weak Signal"].sort_values("ws_distance")
+            a8_gut = gleich27(linien27(a8_, klassen27["Weak Signal"])[0], {k_: float(ws_.iloc[0][name27[k_]]) for k_ in REIHE27}) \
+                and gleich27(linien27(a8_, rp.REF_LINE)[0], {k_: float(ws_[name27[k_]].median()) for k_ in REIHE27})
+            ok(a9_gut and a8_gut, "L27 FigA9 und FigA8a: jeder Wert steht an der Achse seiner Dimension")
+            a5_ = next(f_ for n_, f_ in drei_bilder.items() if n_.startswith("FigA5")).axes[0]
+            namen_y, namen_x = [t_.get_text() for t_ in a5_.get_yticklabels()], [t_.get_text() for t_ in a5_.get_xticklabels()]
+            import indikatoren as ind27
+            korr = ind27.lade(tmp / "e5")[namen_y].corr()
+            zellen27 = {(int(round(t_.get_position()[1])), int(round(t_.get_position()[0]))): t_.get_text() for t_ in a5_.texts if re.fullmatch(r"(\$-\$)?[01]?\.\d\d|1\.00|0\.00|0", t_.get_text())}
+            ok(namen_x == namen_y and [n_[:2] for n_ in namen_y] == ["PE"] * 3 + ["DI"] * 4 + ["DS"] * 3 + ["EO"] * 5 + ["IP"] * 3 and namen_y == sorted(namen_y, key=lambda n_: (REIHE27.index(n_[:2]), n_))
+               and len(zellen27) == 171 and all(abs(zahl27(w_) - float(korr.loc[namen_y[z_], namen_x[s_]])) <= 0.00501 for (z_, s_), w_ in zellen27.items()),
+               f"L27 FigA5: 18 Indikatoren in der Reihenfolge von Table 3, {len(zellen27)} Zellen mit der Korrelation ihrer zwei Indikatoren")
+            a6_ = drei_bilder["FigA6_dimension_heatmap"].axes[0]
+            zeilen_a6 = [code27(t_.get_text()) for t_ in a6_.get_yticklabels()]
+            netz6 = next(c_ for c_ in a6_.collections if hasattr(c_, "rp_matrix"))
+            t6 = d27[1]["classified"].copy()
+            t6["o"] = t6["signal_type"].map({c_: i_ for i_, c_ in enumerate(rp.CLASS_ORDER)})
+            t6 = t6.sort_values(["o", "ws_distance"])
+            werte6 = np.asarray(netz6.get_array()).reshape(netz6.rp_matrix[:2])
+            ok(zeilen_a6 == REIHE27 and all(np.allclose(werte6[i_], t6[name27[c_]].values) for i_, c_ in enumerate(zeilen_a6)), "L27 FigA6: fuenf Zeilen in der Reihenfolge der Tabellen, jede mit den Werten ihrer Dimension")
+            for f_ in list(drei_bilder.values()) + list(bilder27.values()):
+                plt.close(f_)
+
+            # ---- L25: Worte des Papers
+            # FigS1 (Schema der Pipeline, steht nicht im Paper) nennt die Verfahren mit Absicht beim Namen
+            fremd = [(n_, t_) for n_, ts_ in sorted(alle_texte.items()) for t_ in sorted(ts_) if FREMD.search(t_) and n_ != "FigS1_model_interface"]
+            ok(len(alle_texte) >= 14 and not fremd, f"L25 {len(alle_texte)} Abbildungen ohne Ausdruck, den das Paper nicht verwendet" + (f": {fremd[:4]}" if fremd else ""))
+            ok(pr.wechsel_text(0, np.array([])) == "no topic changes" and pr.wechsel_text(1, np.array([0.031])) == "1 changes at least once, up to a margin of 0.031"
+               and pr.wechsel_text(70, np.array([0.02, 0.0996]), ",\n") == "70 change at least once,\nup to a margin of 0.100", "L25 Fig5: Satz zu den Wechseln fuer keines, eines und mehrere Topics")
         finally:
             rp.save = echt
             rp.LAYOUT = "aus"
