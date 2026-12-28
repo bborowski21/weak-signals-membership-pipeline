@@ -12,7 +12,7 @@ temporaeren Ordner.
   E  Modus rechnung (Schritt 2 mit den 18 Fassungen): Eingaben aus der Basis, Ausgabewurzel, Einstellungen wie in der
      Bestaetigung, DS3 nach der Variante, Register und Protokoll, Verweigerungen; quantum_bisher nur mit eigener Wurzel.
 
-Aufruf (im Pipelineordner):  python3 -I -B phasenschalter/test_phasenschalter.py --original <alte phase.py> [--protokoll D]
+Aufruf (im Pipelineordner):  python3 -I -B phasenschalter/test_phasenschalter.py [--original <phase.py von V2.6>] [--protokoll D]
 """
 import argparse
 import copy
@@ -449,7 +449,7 @@ def teil_e(wurzel):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--original", required=True, help="alte v26_entwicklung/phase.py (Sicherung)")
+    ap.add_argument("--original", default=str(HIER / "pruefung" / "phase_v26.py"), help="v26_entwicklung/phase.py im Stand von V2.6")
     ap.add_argument("--protokoll", default=None, help="Pruefprotokoll schreiben")
     a = ap.parse_args()
     with tempfile.TemporaryDirectory(prefix="t1_phasenschalter_") as tmp:

@@ -440,6 +440,84 @@ def t8_eichung(ordner):
         print("Hinweis: matplotlib fehlt, Abbildung nicht geprueft")
 
 
+def t9_von_hand():
+    """Berichtete Groessen gegen Werte von Hand (Pruefbericht vom 21.12.2026, Nr. 36)."""
+    # Steigungen: gerade Stuecke ohne Streuung
+    t = np.arange(24, dtype=float)
+    z = 2.0 + 0.20 * t - 0.15 * np.maximum(t - 9, 0) + 0.10 * np.maximum(t - 16, 0)
+    a = pw.anpassung(t, z, np.eye(24), (9, 16))
+    pruefe(np.allclose(a["steigungen"], [0.20, 0.05, 0.15]) and a["rss"] < 1e-18, "von Hand: drei Steigungen 0,20, 0,05 und 0,15")
+    # Raten, Verdopplung, Intervall in Prozent und Grenzen der Abschnitte: grosse Zaehlwerte, fast ohne Streuung
+    jahre = list(range(1991, 2027))
+    i = np.arange(36, dtype=float)
+    werte = [int(round(w)) for w in 2e5 * np.exp(0.20 * i - 0.15 * np.maximum(i - 14, 0))]
+    erg = pw.analyse(jahre, werte, feld="hand", B=199, B_vor=99, B_res=199, B_stab=49, stabil=False)
+    e, ab = erg["ergebnis"], erg["ergebnis"]["abschnitte"]
+    pruefe(e["bruchjahre"] == [2005] and [(x["von"], x["bis"]) for x in ab] == [(1992, 2005), (2005, 2026)]
+           and [(x["von"], x["bis"]) for x in erg["phasen"]] == [(1991, 2005), (2006, 2026)],
+           "von Hand: Bruchjahr 2005; die Anpassung beginnt ein Jahr nach der ersten Publikation, die Phasen mit ihr")
+    pruefe(np.allclose([x["wachstum_prozent"] for x in ab], [22.140, 5.127], atol=0.01)
+           and np.allclose([x["verdopplung_jahre"] for x in ab], [3.4657, 13.863], rtol=0.002), "von Hand: Wachstum 22,1 und 5,1 Prozent, Verdopplung in 3,5 und 13,9 Jahren")
+    pruefe(all(lo <= x["wachstum_prozent"] <= hi and hi - lo < 1.0 for x in ab for lo, hi in [x["wachstum_intervall_prozent"]]), "von Hand: Intervalle der Raten in Prozent")
+    pruefe(pw.analyse(jahre, werte[::-1], feld="hand", B=99, B_vor=49, B_res=99, B_stab=49, stabil=False)["ergebnis"]["abschnitte"][0]["verdopplung_jahre"] is None,
+           "von Hand: keine Verdopplung bei sinkenden Zahlen")
+    # Kriterien
+    rss, n = [100.0, 60.0, 55.0], 40
+    aus, wahl = pw.kriterien(rss, n)
+    soll = [[n * np.log(r / n) + s for s in (2 * q, 2 * q + 2 * q * (q + 1) / (n - q - 1), q * np.log(n), (3 * k + 3) * np.log(n))]
+            for k, (r, q) in enumerate(zip(rss, (3, 5, 7)))]
+    pruefe(np.allclose([[x["aic"], x["aicc"], x["bic"], x["bic3"]] for x in aus], soll) and wahl == {"aic": 1, "aicc": 1, "bic": 1, "bic3": 1},
+           "von Hand: AIC, AICc, BIC und BIC3 mit ihren Strafen (%s)" % wahl)
+    # Arbeitswert und Varianz des Zaehlmodells
+    zz, vv, mu = pw._arbeitswerte(np.array([10.0]), np.log(np.array([8.0])), 0.01)
+    pruefe(np.allclose([zz[0], vv[0], mu[0]], [np.log(8.0) + 0.25, 0.135, 8.0]), "von Hand: Arbeitswert ln 8 + 0,25 und Varianz 1/8 + 0,01")
+    # Beginn der Reihe: das erste Jahr, ab dem die Haelfte der Publikationen einen Abstract hat
+    _, _, r = pw.reihe_bilden(list(range(1985, 1995)), [100] * 10, beginn="auto", mit_abstract=[0, 5, 10, 30, 45, 49, 60, 90, 95, 98])
+    pruefe(r["beginn"] == 1991, "von Hand: Beginn beim ersten Jahr mit 60 Prozent Abstracts (%s)" % r["beginn"])
+    # Teststufe: Vorausschau auf zwei Bruchpunkte, kleinster p-Wert an denselben Ziehungen geeicht
+    rng, hoeher, richtig = np.random.default_rng(21), 0, True
+    t2 = np.arange(1990, 2026, dtype=float)
+    for fall in range(20):
+        na = pw.zaehl_anpassung(t2, erfinde(36, 4.0, [0.1], [], 0.05, rng), "moment", 0)
+        st = pw.teststufe(t2, na["z"], na["v"], 0, B=99, rng=np.random.default_rng(fall), ziehung="vorzeichen", s2=na["s2"])
+        kl = min(st["p_je_alternative"].values())
+        richtig = richtig and st["alternativen"] == [1, 2] and st["p"] >= kl - 1e-12
+        hoeher += st["p"] > kl + 1e-12
+    pruefe(richtig and hoeher >= 10, "von Hand: zwei Alternativen je Stufe, geeichter p-Wert nie unter dem kleinsten (%d von 20 darueber)" % hoeher)
+    # Schwelle: verworfen wird bis 0,05 einschliesslich
+    echt = pw.teststufe
+    try:
+        for folge, k in (((0.07,), 0), ((0.05, 0.051), 1), ((0.001, 0.05, 0.5), 2)):
+            rest = list(folge)
+            pw.teststufe = lambda *x, **y: {"p": rest.pop(0), "alternativen": [1], "lagen": [(), (5,), (5, 20)]}
+            gew = pw.zahl_waehlen(t2, erfinde(36, 4.0, [0.1], [], 0.05, np.random.default_rng(3)), "moment", B=9)
+            pruefe(gew["k"] == k and not rest, "von Hand: p = %s ergibt %d Bruchpunkte" % (", ".join(map(str, folge)), k))
+    finally:
+        pw.teststufe = echt
+    # Resampling: Intervall aus dem 5. und 195. von 199 Werten, Hebel, p-Wert der Autokorrelation
+    t3, v = np.arange(40, dtype=float), np.full(40, 0.01)
+    lin = 1.0 + 0.1 * t3
+    zuf = lin + 0.1 * np.random.default_rng(8).normal(size=40)
+    ziehe = lambda z_: pw.resampling(t3, z_, v, (), B=199, rng=np.random.default_rng(4), mit_ziehungen=True)
+    rs = ziehe(zuf)
+    st = np.sort(rs["steigung_ziehungen"][:, 0])
+    pruefe(rs["steigung_intervalle"][0] == [st[4], st[194]], "von Hand: 95-Prozent-Intervall aus dem 5. und 195. von 199 Werten")
+    hebel, mitte = pw.hebel, pw.anpassung(t3, zuf, pw.entkorrelierer(v), ())["steigungen"][0]
+    try:
+        pw.hebel = lambda Xw: np.zeros(len(Xw))
+        ohne = ziehe(zuf)["steigung_ziehungen"][:, 0] - mitte
+        pw.hebel = lambda Xw: np.full(len(Xw), 0.75)
+        doppelt = ziehe(zuf)["steigung_ziehungen"][:, 0] - mitte
+    finally:
+        pw.hebel = hebel
+    pruefe(np.allclose(doppelt, 2 * ohne) and not np.allclose(ohne, 0), "von Hand: Hebel 0,75 verdoppelt die Abweichungen im Resampling")
+    pruefe(np.allclose(pw.hebel(np.column_stack([np.ones(5), np.arange(5.0) - 2])), [.6, .3, .2, .3, .6]), "von Hand: Hebelwerte einer Geraden durch fuenf Punkte")
+    welle, zickzack = lin + 0.1 * np.sin(t3 / 3), lin + 0.1 * (-1.0) ** t3
+    pw_, pz = ziehe(welle)["autokorrelation"], ziehe(zickzack)["autokorrelation"]
+    pruefe(pw_["phi"] > 0.7 and pw_["p_positiv"] <= 0.01 and pz["phi"] < -0.8 and pz["p_positiv"] >= 0.99,
+           "von Hand: Welle positiv, Zickzack negativ autokorreliert (p %.3f und %.3f)" % (pw_["p_positiv"], pz["p_positiv"]))
+
+
 def t7_quelltext():
     """Der Quelltext enthaelt keine Gedankenstriche."""
     for name in ("phasenwahl.py", "test_phasenwahl.py", os.path.join("pruefung", "test_phasenwahl.py"), os.path.join("pruefung", "simulation.py"),
@@ -454,7 +532,8 @@ def main():
     with tempfile.TemporaryDirectory() as ordner:
         for name, f in (("Suche", t1_suche), ("Reihe", t2_reihe), ("Zaehlmodell", t3_zaehlmodell), ("Test und Kern", t4_test_und_kern),
                         ("Auswertung", lambda: t5_auswertung(ordner)), ("Letztes Jahr", lambda: t5b_letztes_jahr(ordner)),
-                        ("Korpus", lambda: t6_korpus(ordner)), ("Eichung", lambda: t8_eichung(ordner)), ("Quelltext", t7_quelltext)):
+                        ("Korpus", lambda: t6_korpus(ordner)), ("Eichung", lambda: t8_eichung(ordner)), ("Von Hand", t9_von_hand),
+                        ("Quelltext", t7_quelltext)):
             vorher = dict(ZAHL)
             f()
             print("%-14s %3d Pruefungen, %d Fehler" % (name, ZAHL["pruefungen"] - vorher["pruefungen"], ZAHL["fehler"] - vorher["fehler"]), flush=True)

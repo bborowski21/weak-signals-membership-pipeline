@@ -302,7 +302,7 @@ def pruefe_export(ex, ordner, lauf, feld, fenster, befunde):
     zeiten = [v["geaendert_utc"] for v in erg["dateien"].values() if v.get("vorhanden")]
     erg["zeitstempel"] = {"frueheste_datei_utc": min(zeiten) if zeiten else None,
                           "spaeteste_datei_utc": max(zeiten) if zeiten else None,
-                          "hinweis": "Zeitstempel der Dateien; den Abzugstag selbst nennt die Lieferung oder Marcus"}
+                          "hinweis": "Zeitstempel der Dateien; den Abzugstag selbst nennt die Lieferung"}
 
     # Basisdatei
     basis = tabellen.get("basis")
@@ -412,7 +412,7 @@ def pruefe_export(ex, ordner, lauf, feld, fenster, befunde):
                 ed[f"{art}:{c}"] = zaehle_editionen(df[c])
     erg["edition"] = ed or None
     if not ed:
-        befunde.append(("klaeren", f"{name}: keine Spalte zur Edition oder Datenbank; Edition mit Marcus klaeren"))
+        befunde.append(("klaeren", f"{name}: keine Spalte zur Edition oder Datenbank; Edition klaeren"))
     return erg, uids, basis
 
 

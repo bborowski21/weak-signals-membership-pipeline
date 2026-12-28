@@ -16,7 +16,7 @@
   K8  Aufruf: Laufkennung in falscher Form, falsches phase.py und vergebene Laufkennung verweigert.
 
 Aufruf (im Pipelineordner, braucht numpy, pandas, scipy, scikit-learn):
-  python3 -I -B phasenschalter/test_gegentest.py --skripte <V2.6-Skripte> --original <phase.py vor dem Schalter> [--protokoll D]
+  python3 -I -B phasenschalter/test_gegentest.py [--skripte <V2.6-Skripte>] [--original <phase.py von V2.6>] [--protokoll D]
 """
 import argparse
 import hashlib
@@ -260,8 +260,8 @@ def teil_k8(w, original):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--skripte", required=True)
-    ap.add_argument("--original", required=True)
+    ap.add_argument("--skripte", default=str(HIER.parent / "v26_entwicklung"))
+    ap.add_argument("--original", default=str(HIER / "pruefung" / "phase_v26.py"))
     ap.add_argument("--protokoll", default=None)
     a = ap.parse_args()
     original = Path(a.original).resolve()

@@ -249,7 +249,7 @@ def main():
         bef = [x[1] for x in e5.get("befunde", [])]
         ok(r.returncode == 0 and len(e5.get("exporte", [])) == 2 and e5.get("exporte_zusammen", {}).get("in_mehreren_exporten") == 30
            and e5.get("exporte_zusammen", {}).get("eindeutige_uids") == 240 and not any("Praefix" in x for x in bef)
-           and any("Edition mit Marcus klaeren" in x for x in bef),
+           and any("Edition klaeren" in x for x in bef),
            f"P5 zwei Exporte: beide erkannt, 30 UIDs in beiden, kein Praefix-Hinweis, Edition offen ({e5.get('exporte_zusammen')})")
 
         # P6: Vergleich mit einer frueheren Lieferung und Soll

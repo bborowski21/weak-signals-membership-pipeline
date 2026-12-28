@@ -9,7 +9,7 @@
      Zugriffsprotokoll der explorativen Auswertungen.
 
 Aufruf (im Pipelineordner, braucht numpy, pandas, scipy, scikit-learn):
-  python3 -I -B phasenschalter/test_wiedergabe.py --skripte <Ordner mit den V2.6-Skripten> [--protokoll D]
+  python3 -I -B phasenschalter/test_wiedergabe.py [--skripte <Ordner mit den V2.6-Skripten>] [--protokoll D]
 """
 import argparse
 import json
@@ -204,7 +204,7 @@ def teil_f(w):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--skripte", required=True, help="Ordner mit den V2.6-Skripten (ohne phase.py wird die neue genommen)")
+    ap.add_argument("--skripte", default=str(HIER.parent / "v26_entwicklung"), help="Ordner mit den V2.6-Skripten (ohne phase.py wird die neue genommen)")
     ap.add_argument("--protokoll", default=None)
     a = ap.parse_args()
     with tempfile.TemporaryDirectory(prefix="t1_wiedergabe_") as tmp:

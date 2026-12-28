@@ -107,7 +107,9 @@ def main() -> int:
             g2, g3, g6 = gefangen["Fig2_margin_distribution"], gefangen["Fig3_class_profiles"], gefangen["Fig6_efa_pattern_loadings"]
             n05 = int((a["mem"]["margin"] < 0.05).sum())
             ok(any(t.startswith("Phase 3 (2008 to 2017)\n$n$ = 60 topics") and f"below 0.05: {n05} topics" in t for t in g2["texte"])
-               and "$\\leftarrow$ hybrid zone (below 0.10)" in g2["texte"] and g2["breite"] == "double" and abs(g2["links"] - 0.06) < 1e-12,
+               and ("$\\leftarrow$ hybrid zone (below 0.10)" in g2["texte"] or not matplotlib.__version__.startswith("3.10.")
+                    and "$\\leftarrow$ hybrid zone" in g2["texte"])    # Laufweiten anderer Fassungen: Fig2 waehlt den kurzen Hinweis
+               and g2["breite"] == "double" and abs(g2["links"] - 0.06) < 1e-12,
                "W2 Fig2 mit zwei Fenstern: bisherige Beschriftung mit Zaehlwerten, bisheriger Rand")
             ok("Epistemic\nopenness" in g3["texte"] and any(t.startswith("Phase 4 (2018 to 2026), $n$ = 90 topics\nWeak Signal ") for t in g3["texte"])
                and abs(g3["links"] - 0.11) < 1e-12 and all(abs(r[0] + 1.2) < 1e-12 and abs(r[1] - 1.0) < 1e-12 for r in g3["rlim"]),
