@@ -19,7 +19,8 @@ ganze Kette in Sekunden, und jede Entscheidung des Treibers (rechnen, uebersprin
   K13 Phasentabelle: Regeln, wurzel, neu_ab, Angaben fuer die Uebernahme; Ziel nur in output_-Ordnern
   K14 Gleichlauf: Dateinamen, Indikatordatei und Einstellungen von Treiber, phasen.py, config.py, ergebnis18.py und
       prepare_kati_data.py passen zusammen
-  K15 Hinweise am Ende: Luecken der Lieferung, Referenzliste, ausgefallene Indikatoren; auch wenn nichts neu rechnet
+  K15 Hinweise am Ende: Luecken der Lieferung, Referenzliste, ausgefallene Indikatoren, abweichende Wiederholung der
+      Einheitenbildung; auch wenn nichts neu rechnet
   K16 Rechenregeln vom 22.12.2026: Phasen ohne Faktorenanalyse, Regeln im Stand der Schritte, Sensitivitaet nach anderen Regeln
   K17 Monte-Carlo-Baender (R.5): nur mit den neuen Rechenregeln; ein Lauf ohne diesen Schritt rechnet nur ihn nach
   K18 Rechenregeln vom 23.12.2026 (p-Werte der Nullmodelle, Urteil der externen Validierung, Zufallsvergleich der
@@ -159,7 +160,7 @@ import _hilfe as h
 BASE_DIR = None
 def main():
     h.zaehle("E.5." + h.wert(sys.argv, "--phase"))
-    h.schreibe(h.wert(sys.argv, "--out"), "{}")
+    h.schreibe(h.wert(sys.argv, "--out"), h.os.environ.get("STUB_WIEDERHOLUNG_" + h.wert(sys.argv, "--phase"), "{}"))
 ''',
     "ergebnis18.py": r'''
 import json, shutil
@@ -832,6 +833,17 @@ def teil_k15(tmp):
     r = b.lauf(env=umg)
     ok(r.returncode == 0 and "Referenzliste" not in r.stdout and "Phase 2, Indikatoren: DS1" in r.stdout,
        "K15 nach den Regeln des berichteten Laufs kein Urteil ueber die Referenzliste")
+    b = Baum(tmp, "k15c")                                 # Phase 1 kommt wieder (nur die UMAP-Werte weichen ab), Phase 2 nicht
+    c = lambda gleich, n, ari: json.dumps({"A": {"identisch": True}, "B": {"identisch": False}, "urteil": "UMAP ist der Ort der Abweichung.",
+                                           "C": {"identisch": gleich, "topics_a": 29, "topics_b": n, "adjusted_rand": ari}})
+    umg = {"STUB_WIEDERHOLUNG_1": c(True, 29, 1.0), "STUB_WIEDERHOLUNG_2": c(False, 31, 0.81234)}
+    soll = ("Hinweis: Phase 2, Wiederholung der Einheitenbildung: In dieser Umgebung entstehen nicht genau dieselben Topics (31 statt 29, "
+            "ARI 0.812). UMAP ist der Ort der Abweichung. Einzelheiten: einheiten/reproduzierbarkeit_phase2.json")
+    r = b.lauf(env=umg)
+    r2 = b.lauf()
+    ok(all(x.returncode == 0 and soll in x.stdout and x.stdout.count("Wiederholung der Einheitenbildung") == 1
+           and x.stdout.rstrip().endswith("FERTIG") for x in (r, r2)),
+       f"K15 abweichende Wiederholung von Schritt 1 steht in der Schlussmeldung ({[z for z in r.stdout.splitlines() if z.startswith('Hinweis')]})"[:600])
 
 
 def teil_k16(tmp):
@@ -887,6 +899,15 @@ def teil_k17(tmp):
     z = b.zaehler()
     ok(vorher - len(h["schritte"]) == 1 and r.returncode == 0 and dict(z) == {"R.5": 1} and datei.is_file()
        and all(f"schon erledigt: [prior] R.{i}" in r.stdout for i in (1, 2, 3, 4)), f"K17 Lauf ohne R.5: nur R.5 wird nachgerechnet ({dict(z)})")
+    aus = sorted(p for p in (b.ziel / "prior").glob("output_phase*") if p.is_dir())[0]
+    for datei in ("external_validation_corr_bootstrap.csv", "schritt2_18_ergebnis.json"):      # Eingaben des Supplements nach den neuen Regeln
+        alt_ = (aus / datei).read_text(encoding="utf-8") if (aus / datei).is_file() else ""
+        (aus / datei).write_text(alt_ + "\n", encoding="utf-8")
+        r = b.lauf("--nur", "supplement")
+        z = b.zaehler()
+        ok(r.returncode == 0 and dict(z) == {"S": 1}, f"K17 {datei} geaendert: nur die Datendateien des Supplements entstehen neu ({dict(z)})")
+    r = b.lauf("--nur", "supplement")
+    ok(r.returncode == 0 and not b.zaehler(), "K17 danach rechnet nichts neu")
 
 
 def teil_k18(tmp):

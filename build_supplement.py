@@ -15,6 +15,7 @@ Schreibt:
   topic_indicators.csv                              (Topic, Phase, Indikatoren)
   factor_analysis_suitability.csv                   (KMO und Bartlett-Test je Phase; nur nach den neuen Rechenregeln)
   topic_citation_indicators_without_<Jahr>.csv      (Topic, Phase, DI4 und IP2 mit und ohne das laufende Jahr; ebenso)
+  indicator_breadth_correlations.csv                (Indikatoren gegen die Breite der Referenzen und der zitierenden Arbeiten; ebenso)
   README_supplement.md
 Die Dateinamen tragen seit v2.4 keine S-Nummern mehr; die S-Nummern des Supplements
 bezeichnen dort Tabellen und Abbildungen.
@@ -113,6 +114,56 @@ def zitationen_ohne_jahr(out: Path) -> tuple:
                    "year). " + "; ".join(saetze) + ".\n")
 
 
+def breitenmasse(out: Path) -> str:
+    """Rangkorrelation jedes Indikators mit den zwei Breitenmassen je Phase, mit Intervall (external_validation_corr_bootstrap.csv aus
+    Schritt 3b, nur nach den neuen Rechenregeln). Rueckgabe: Zeile fuer die Tabelle im README, sonst leer."""
+    teile = []
+    for ph, d in PHASES.items():
+        f = d / "external_validation_corr_bootstrap.csv"
+        if not f.is_file():
+            continue
+        t = pd.read_csv(f)
+        t = t.assign(breadth_of=t["external"].map({"RTW": "references", "CTW": "citing literature"}), phase=ph, period=PHASE_YEARS[ph])
+        if t["breadth_of"].isna().any() or sorted(t["indicator"]) != sorted(2 * IND_ORDER):
+            raise SystemExit(f"Phase {ph}: {f.name} nennt nicht die {len(IND_ORDER)} Indikatoren mal zwei Breitenmasse; Schritt 3b dieser Phase neu rechnen")
+        teile.append(t[["phase", "period", "breadth_of", "indicator", "spearman_rho", "ci_low", "ci_high", "n_topics"]].round(4))
+    if not teile:
+        return ""
+    alle = pd.concat(teile)
+    alle.to_csv(out / "indicator_breadth_correlations.csv", index=False)
+    return ("| `indicator_breadth_correlations.csv` | Spearman correlations of every indicator with the breadth of the references and of the "
+            "citing literature (median over the publications of a topic), per phase, with 95 percent intervals from a bootstrap over the "
+            f"topics | {len(alle)} |\n")
+
+
+def nach_topic(ph, mem, dim, ind) -> tuple:
+    """Die drei Tabellen einer Phase in der Reihenfolge der Topics von mem, verbunden ueber die Nummer des Topics. Nennen sie nicht
+    dieselben Topics, haelt das Skript an, statt Zeilen nach ihrer Position zu verbinden (Pruefbericht vom 21.12.2026, Nr. 38)."""
+    for name, x in (("dimension_scores.csv", dim), (config.INDICATOR_FILE, ind)):
+        if not (mem.index.is_unique and x.index.is_unique and set(mem.index) == set(x.index)):
+            raise SystemExit(f"Phase {ph}: signal_memberships.csv und {name} nennen nicht dieselben Topics; nichts geschrieben")
+    return dim.loc[mem.index], ind.loc[mem.index]
+
+
+def ersetzte_werte() -> str:
+    """Absatz fuer das README: je Phase die Indikatoren, die in keine Zugehoerigkeit eingehen, und die Werte, die durch den Median
+    der Phase ersetzt sind (schritt2_18_ergebnis.json aus Schritt 2). Leer, wenn es beides nicht gibt oder die Datei fehlt
+    (Laeufe vor V2.7)."""
+    saetze = []
+    for ph, d in PHASES.items():
+        f = d / "schritt2_18_ergebnis.json"
+        e = json.loads(f.read_text(encoding="utf-8")) if f.is_file() else {}
+        aus = e.get("ausgefallene_plaetze") or {}
+        ersetzt = {p: n for p, n in (e.get("ersetzt_durch_median") or {}).items() if p not in aus and n}
+        teile = ["not used in the memberships because they could not be computed or hardly vary: " + ", ".join(aus)] if aus else []
+        if ersetzt:
+            teile.append(f"missing values replaced by the median of the phase (out of {e['topics']} topics): "
+                         + ", ".join(f"{p} for {n}" for p, n in ersetzt.items()))
+        if teile:
+            saetze.append(f"Phase {ph} ({PHASE_YEARS[ph]}), " + "; ".join(teile))
+    return "\nIndicator values in `topic_indicators.csv` that are not measurements. " + ". ".join(saetze) + ".\n" if saetze else ""
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default="supplement_rp")
@@ -123,13 +174,16 @@ def main() -> None:
         run = Path(a.run_dir).resolve()
         PHASES[1], PHASES[2] = run / "output_phase1", run / "output_phase2"
     out = Path(a.out).resolve()
+
+    geladen = {}                                 # erst alle Phasen lesen und pruefen, dann schreiben
+    for ph, d in PHASES.items():
+        mem = pd.read_csv(d / "signal_memberships.csv", index_col=0)
+        geladen[ph] = (mem, *nach_topic(ph, mem, pd.read_csv(d / "dimension_scores.csv", index_col=0), indikatoren.lade(d)[IND_ORDER]))
     out.mkdir(parents=True, exist_ok=True)
 
     dims, membs, inds = [], [], []
     for ph, d in PHASES.items():
-        mem = pd.read_csv(d / "signal_memberships.csv", index_col=0)
-        dim = pd.read_csv(d / "dimension_scores.csv", index_col=0)
-        ind = indikatoren.lade(d)[IND_ORDER]
+        mem, dim, ind = geladen[ph]
         kws = keywords(d)
         conf = mem[MEMB].idxmax(axis=1).map(MEMB_LABEL)
         cls = margin_class(mem["margin"].values)
@@ -161,6 +215,8 @@ def main() -> None:
     satz_topics = ", ".join(f"Phase {ph} contains {anzahl[ph]} topics" for ph in nummern)
     zeile_efa = eignung_efa(out)
     zeile_zit, absatz_zit = zitationen_ohne_jahr(out)
+    zeile_breite = breitenmasse(out)
+    absatz_werte = ersetzte_werte()
     (out / "README_supplement.md").write_text(f"""# Supplementary data
 
 All files contain derived quantities only: indicator values computed from the topic model,
@@ -172,17 +228,17 @@ dimension scores, membership values and margins. No bibliographic records, no ra
 | `topic_dimension_scores.csv` | Dimension scores (means of z-standardised indicators) per topic, {phasen_wort}, with dominant configuration and margin | {gesamt} |
 | `topic_memberships.csv` | The four membership values per topic, {phasen_wort}, with margin and margin class | {gesamt} |
 | `topic_indicators.csv` | The {k} indicator values per topic, {phasen_wort} | {gesamt} |
-{zeile_efa}{zeile_zit}
+{zeile_efa}{zeile_zit}{zeile_breite}
 Columns common to the three topic-level files: `topic` (identifier within the phase), `phase`, `period`,
-`keywords_top3` (the three leading terms of the topic as in Supplementary Table S3: the highest-weighted terms of
-its concatenated titles and abstracts under a TF-IDF weighting fitted on the publications).
+`keywords_top3` (the three leading terms of the topic: the highest-weighted terms of its concatenated titles and
+abstracts under a TF-IDF weighting fitted on the publications).
 The dimension-score and membership files additionally carry `configuration` (argmax of the four memberships), `margin`
 (difference between the highest and the second-highest membership) and `margin_class`
 (< 0.05, 0.05 to 0.10, >= 0.10).
 
 These tables underlie the results reported in Section 4 of the manuscript and the corresponding supplementary figures.
 {satz_topics}.
-{absatz_zit}""", encoding="utf-8")
+{absatz_werte}{absatz_zit}""", encoding="utf-8")
 
     print(f"geschrieben nach {out}:")
     for f in sorted(out.iterdir()):

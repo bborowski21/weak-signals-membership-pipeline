@@ -1260,7 +1260,9 @@ def stufe_supplement(ctx):
              spec(ctx, "build_supplement", ["--out", ctx.R / "supplement_rp"], vorher=vorher,
                   eingaben=aus_ergebnis(ctx, F.phasen, ["topic_keywords.csv", "signal_memberships.csv", "dimension_scores.csv",
                                                         indikator_datei(ctx)] + (["efa_summary.json", "sensitivity_latency_topics.csv",
-                                                                                  "sensitivity_latency_indicators.csv"]
+                                                                                  "sensitivity_latency_indicators.csv",
+                                                                                  "schritt2_18_ergebnis.json",
+                                                                                  "external_validation_corr_bootstrap.csv"]
                                                                                  if neue_regeln(ctx) else []))))
 
 
@@ -1323,11 +1325,25 @@ def hinweis_efa(ctx):
                             "supplement_rp/factor_analysis_suitability.csv")
 
 
+def hinweis_wiederholung(ctx):
+    """Weicht die Wiederholung der Einheitenbildung (Schritt E.5) vom Lauf ab, steht es in der Schlussmeldung. Der Schritt endet
+    dann trotzdem mit 0, weil Unterschiede zwischen Umgebungen bekannt sind (Pruefbericht vom 21.12.2026, Nr. 44)."""
+    for ph in ctx.F.phasen:
+        f = ctx.E / f"reproduzierbarkeit_phase{ph.nr}.json"
+        e = json.loads(f.read_text(encoding="utf-8")) if f.is_file() else {}
+        if not {"A", "B", "C"} <= set(e) or (e["A"]["identisch"] and e["C"]["identisch"]):
+            continue
+        ctx.hinweise.append(f"Phase {ph.nr}, Wiederholung der Einheitenbildung: In dieser Umgebung entstehen nicht genau dieselben "
+                            f"Topics ({e['C']['topics_b']} statt {e['C']['topics_a']}, ARI {e['C']['adjusted_rand']:.3f}). "
+                            f"{e['urteil']} Einzelheiten: {f.parent.name}/{f.name}")
+
+
 def abschluss_hinweise(ctx, stufen):
-    """Was der Lauf offen laesst: ausgefallene Indikatoren, veraltete Schritte, Schritte mit frueherem Codestand, Schritte
-    ohne vermerkten Stand."""
+    """Was der Lauf offen laesst: ausgefallene Indikatoren, abweichende Wiederholung der Einheitenbildung, veraltete Schritte,
+    Schritte mit frueherem Codestand, Schritte ohne vermerkten Stand."""
     hinweis_plaetze(ctx)
     hinweis_efa(ctx)
+    hinweis_wiederholung(ctx)
     draussen = (ctx.herkunft.get("teilung") or {}).get("ausserhalb_je_jahr") if neue_regeln(ctx) else None
     if draussen:
         ctx.hinweise.append(f"{sum(draussen.values())} Publikationen mit Abstract liegen ausserhalb der Phasen und gehen in keine "

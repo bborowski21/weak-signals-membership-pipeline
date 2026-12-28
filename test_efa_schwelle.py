@@ -8,6 +8,9 @@ synthetisch, liest keine Daten des Projekts und schreibt nur in einen temporaere
   E4  Hoechstens so viele Topics wie Indikatoren: KMO nicht bestimmbar, klare Meldung statt Abbruch
   E5  Abbildungen 6, A3 und A4: beide Phasen, nur eine, keine; eine uebersprungene Abbildung hinterlaesst keine alte Fassung
   E6  Supplement: KMO je Phase, Zitationsindikatoren ohne das laufende Jahr; ohne die Dateien bleibt alles wie bisher
+  E7  Supplement fuer eine und vier Phasen: Tabellen ueber die Nummer des Topics verbunden, Halt bei fehlenden Topics, ersetzte
+      Werte und ausgelassene Indikatoren im README
+  E8  Supplement: Rangkorrelationen der Indikatoren mit den zwei Breitenmassen je Phase, Halt bei unvollstaendiger Tabelle
 
 Aufruf (im Pipelineordner, braucht numpy, pandas, scipy, scikit-learn, factor_analyzer, matplotlib, seaborn, Pillow):
   python3 -I -B test_efa_schwelle.py
@@ -151,7 +154,8 @@ def main():
         def supplement(ordner, ziel):
             bs.PHASES.clear(), bs.PHASE_YEARS.clear()
             bs.PHASES.update({i + 1: tmp / o for i, o in enumerate(ordner)})
-            bs.PHASE_YEARS.update({i + 1: j for i, j in enumerate(["1991-2002", "2003-2026"][:len(ordner)])})
+            jahre = ["1991-2002", "2003-2010", "2011-2018", "2019-2026"] if len(ordner) > 2 else ["1991-2002", "2003-2026"]
+            bs.PHASE_YEARS.update({i + 1: j for i, j in enumerate(jahre[:len(ordner)])})
             alt = sys.argv
             sys.argv = ["build_supplement.py", "--out", str(ziel)]
             try:
@@ -190,6 +194,60 @@ def main():
                "topics." in text and "| 120 |\n\nColumns common" in text and "\u2014" not in text,
            "E6 README nennt beide Tabellen und fasst die Wirkung zusammen")
 
+        # E7: eine und vier Phasen; Tabellen ueber die Nummer des Topics verbunden; ersetzte Werte und ausgelassene Indikatoren im README
+        inhalt = lambda o: {f.name: f.read_bytes() for f in (tmp / o).iterdir() if f.suffix == ".csv"}
+        shutil.copytree(tmp / "ohne", tmp / "gemischt")
+        for f in ("dimension_scores.csv", config.INDICATOR_FILE):
+            z_ = (tmp / "gemischt" / f).read_text(encoding="utf-8").splitlines(keepends=True)
+            (tmp / "gemischt" / f).write_text(z_[0] + "".join(reversed(z_[1:])), encoding="utf-8")
+        supplement(["ohne"], tmp / "sup_eins")
+        text = supplement(["gemischt"], tmp / "sup_gemischt")
+        ok(inhalt("sup_eins") == inhalt("sup_gemischt") and len(inhalt("sup_eins")) == 4 and "| 120 |" in text and "all phases" in text,
+           "E7 eine Phase; andere Reihenfolge der Zeilen in zwei Dateien aendert nichts")
+        shutil.copytree(tmp / "ohne", tmp / "luecke")
+        z_ = (tmp / "luecke" / "dimension_scores.csv").read_text(encoding="utf-8").splitlines(keepends=True)
+        (tmp / "luecke" / "dimension_scores.csv").write_text("".join(z_[:-1]), encoding="utf-8")
+        try:
+            supplement(["ohne", "luecke"], tmp / "sup_luecke")
+            ok(False, "E7 fehlendes Topic haelt an")
+        except SystemExit as ex:
+            ok("Phase 2: signal_memberships.csv und dimension_scores.csv nennen nicht dieselben Topics" in str(ex)
+               and not (tmp / "sup_luecke").exists(), "E7 fehlt in einer Datei ein Topic, haelt das Skript an, bevor es etwas schreibt")
+        for o, erg in (("mit", {"topics": 120, "ausgefallene_plaetze": {}, "ersetzt_durch_median": {"EO1": 3, "EO5": 1}}),
+                       ("klein", {"topics": 21, "ausgefallene_plaetze": {"DS1": "streut zu wenig"}, "ersetzt_durch_median": {"DS1": 21, "IP2": 2}})):
+            (tmp / o / "schritt2_18_ergebnis.json").write_text(json.dumps(erg), encoding="utf-8")
+        (tmp / "ohne" / "schritt2_18_ergebnis.json").write_text(json.dumps({"topics": 120, "ausgefallene_plaetze": {}, "ersetzt_durch_median": {}}), encoding="utf-8")
+        text = supplement(["ohne", "klein", "mit", "gemischt"], tmp / "sup_vier")
+        t = pd.read_csv(tmp / "sup_vier" / "topic_indicators.csv")
+        ok(t.groupby("phase").size().tolist() == [120, 21, 120, 120] and len(list((tmp / "sup_vier").glob("indicator_correlations_phase*.csv"))) == 4
+           and "| 381 |" in text and "all phases" in text, "E7 vier Phasen: jede Phase mit allen Topics, eine Korrelationstabelle je Phase")
+        ok("Indicator values in `topic_indicators.csv` that are not measurements. Phase 2 (2003-2010), not used in the memberships because they "
+           "could not be computed or hardly vary: DS1; missing values replaced by the median of the phase (out of 21 topics): IP2 for 2. "
+           "Phase 3 (2011-2018), missing values replaced by the median of the phase (out of 120 topics): EO1 for 3, EO5 for 1.\n" in text
+           and "Phase 1 (1991-2002)," not in text and "Phase 4 (" not in text.split("that are not measurements", 1)[1],
+           "E7 README nennt ausgelassene Indikatoren und ersetzte Werte je Phase, sonst nichts")
+
+        # E8: Rangkorrelationen mit den zwei Breitenmassen je Phase
+        def breite(o, wert):
+            pd.DataFrame([{"external": e, "indicator": i, "expected": "neutral", "spearman_rho": wert + n / 1000 + (0.5 if e == "CTW" else 0), "ci_low": -0.123456,
+                           "ci_high": 0.654321, "n_topics": 120, "n_draws": 2000, "share_finite_draws": 1.0, "note": ""}
+                          for e in ("RTW", "CTW") for n, i in enumerate(bs.IND_ORDER)]).to_csv(tmp / o / "external_validation_corr_bootstrap.csv", index=False)
+        ok(not (tmp / "sup_vier" / "indicator_breadth_correlations.csv").exists() and "breadth" not in text, "E8 ohne Intervalle keine Datei")
+        breite("mit", 0.1), breite("gemischt", 0.2)
+        text = supplement(["ohne", "klein", "mit", "gemischt"], tmp / "sup_breite")
+        t = pd.read_csv(tmp / "sup_breite" / "indicator_breadth_correlations.csv")
+        w = t.set_index(["phase", "breadth_of", "indicator"])["spearman_rho"]
+        ok(len(t) == 72 and t["phase"].unique().tolist() == [3, 4] and t["period"].unique().tolist() == ["2011-2018", "2019-2026"]
+           and abs(w[3, "references", bs.IND_ORDER[4]] - 0.104) < 1e-9 and abs(w[4, "citing literature", bs.IND_ORDER[17]] - 0.717) < 1e-9
+           and t["ci_low"].eq(-0.1235).all() and "| `indicator_breadth_correlations.csv` |" in text and "| 72 |\n\nColumns common" in text,
+           "E8 je Phase 18 Indikatoren mal zwei Breitenmasse, Werte an ihrem Platz")
+        z_ = (tmp / "mit" / "external_validation_corr_bootstrap.csv").read_text(encoding="utf-8").splitlines(keepends=True)
+        (tmp / "mit" / "external_validation_corr_bootstrap.csv").write_text("".join(z_[:-1]), encoding="utf-8")
+        try:
+            supplement(["mit"], tmp / "sup_halb")
+            ok(False, "E8 fehlt ein Indikator, haelt das Skript an")
+        except SystemExit as ex:
+            ok("Phase 1: external_validation_corr_bootstrap.csv nennt nicht die 18 Indikatoren" in str(ex), "E8 fehlt ein Indikator, haelt das Skript an")
     fehler = [t for b_, t in ERGEBNIS if not b_]
     print(f"T1 Schwelle der Faktorenanalyse: {len(ERGEBNIS)} Pruefungen, {len(fehler)} Fehler")
     return 1 if fehler else 0
