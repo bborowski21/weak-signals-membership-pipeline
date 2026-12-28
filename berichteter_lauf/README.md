@@ -1,4 +1,7 @@
-# Der im Manuskript berichtete Lauf
+# Der im Manuskript berichtete Lauf (Stand v2.5)
+
+Seit v2.7.0 berichtet das Paper den Lauf H-20261222 mit achtzehn Indikatoren, gerechnet mit `phasenschalter/felder_lauf.py`. Dieser Ordner
+dokumentiert den früheren Lauf mit sechzehn Indikatoren; „Manuskript“ meint hier die Fassung bis v2.5.2.
 
 `neulauf_voll.py` ist der Treiber, mit dem der im Manuskript berichtete Lauf gerechnet ist, in zwei Varianten
 von DS3. Er liegt hier unverändert (SHA-256 beginnt mit `8db27e5c`, wie in den Laufprotokollen `herkunft.json`)

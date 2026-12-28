@@ -2,6 +2,58 @@
 
 Ältere Versionen sind über die Git-Tags `v1.2` bis `v2.2` dokumentiert.
 
+## v2.7.0
+
+Stand des Papers (in Vorbereitung). Es berichtet den Lauf H-20261222 für zwei Felder, Quantum Computing und photonische
+integrierte Schaltungen, dazu die Läufe K-20261222, C-20261222, G-20261223, U-20261223, Z-20261226 und V-20261228. v2.5.2
+bleibt der Stand der früheren Auswertung mit sechzehn Indikatoren. Eine Version v2.6 gibt es nur als Tags der Entwicklung
+(`v2.6-plan`, `v2.6-frozen`).
+
+### Neu
+
+- **Achtzehn Indikatoren** auf fünf Dimensionen. Sieben stammen unverändert aus v2.5.2, elf sind neu; ausgewählt sind sie
+  in V2.6 nach einem vorab festgelegten Prüfprogramm (`v26_entwicklung/`), mit einer unabhängigen zweiten Umsetzung
+  (`v26_zweitumsetzung/`). `schicht18.py` rechnet Dimensionswerte, Zugehörigkeiten und Margin.
+- **Felder und Phasen aus einer Tabelle** (`phasenschalter/phasen.json`) statt zweier fest eingebauter Phasen. Der Treiber
+  `phasenschalter/felder_lauf.py` rechnet ein Feld vom Export bis zu den Datendateien, vermerkt zu jedem Schritt
+  Einstellungen und Prüfsummen, überspringt Erledigtes und hält an, wenn Daten oder Phasen nicht mehr passen.
+- **Phasenwahl** (`phasenschalter/phasenwahl.py`): Joinpoint-Regression auf den Publikationen je Jahr, Zahl der Bruchjahre
+  über eine Folge von Tests, Intervalle für Bruchjahre und Wachstumsraten.
+- **Robustheit:** Monte-Carlo-Bänder (`monte_carlo_baender.py`), Topics mit 20 anderen Startwerten, Übergänge über diese
+  Clusterungen (`uebergaenge_clusterungen.py`), verschobene Phasengrenzen (`grenzverschiebung.py`). Auswertungen an
+  fertigen Läufen liegen in `auswertungen/`.
+- **Abbildungen über Felder** (`paper_figures_felder.py`), mit Prüfung des Layouts beim Speichern.
+- **Erfundenes Beispiel** (`phasenschalter/beispiel.py`) mit vier Phasen und mit einer Phase. `phasenschalter/test_kette.py`
+  rechnet daran die ganze Kette, ohne lizenzierte Daten und ohne Sprachmodelle.
+- **Datendateien des Supplements:** Eignung der Faktorenanalyse je Phase, Zitationsindikatoren ohne das laufende Jahr,
+  Rangkorrelationen mit den zwei Breitenmaßen.
+- **README** auf Englisch, für Lesende des Papers.
+
+### Geändert
+
+- Die vierte Konfiguration heißt Complement (vorher Latent). In den Datendateien des Supplements heißt ihre Spalte
+  `m_complement`; intern bleibt `m_latent`.
+- Neue Rechenregeln für neue Felder, unter anderem: Basislinie der Referenzkohärenz aus 200.000 Paaren, p-Werte der
+  Nullmodelle nie 0, Ladungen erst ab einem KMO von 0,6, DS1 an der Spanne der Phase. Tabelle in
+  `phasenschalter/LIESMICH.md`. Der Lauf von v2.5.2 rechnet weiter nach seinen Regeln.
+- Ältere Skripte außerhalb des Ablaufs liegen in `archiv_v25/`.
+
+### Nach dem Lauf umgesetzt, ohne Wirkung auf eine Zahl (Prüfbericht vom 21.12.2026)
+
+- Nr. 26: Das Jahr der Lieferung gilt in der Sensitivität immer als unvollständig; der Bericht nennt es so.
+- Nr. 35: Test der ganzen Kette (siehe oben).
+- Nr. 36: Phasenwahl und Sensitivität von Hand nachgerechnet; `phasenschalter/eingebaute_fehler.py` baut 31 Fehler ein,
+  die Tests bemerken jeden.
+- Nr. 38: Das Supplement verbindet seine Tabellen über die Nummer des Topics und hält an, wenn sie nicht zusammenpassen.
+  Seine README nennt ausgelassene Indikatoren und ersetzte Werte.
+- Nr. 42: Vor der Rechnung der Satzwerte prüft das Skript die Modelldatei und die Satzliste.
+- Nr. 44: Weicht die Wiederholung der Einheitenbildung ab, steht es in der Schlussmeldung des Treibers.
+
+### Noch nicht umgestellt
+
+- `run_phase_boundary_stability.py`, `make_figS16.py`, `run_step02c_phases.py` und `make_table_s3.py` sind auf die zwei
+  Phasen von v2.5.2 zugeschnitten.
+
 ## v2.5.2
 
 Stand des Manuskripts. Nur Benennung; keine Rechnung und keine Zahl ändert sich, der berichtete Lauf (v2.5) gilt

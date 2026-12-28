@@ -1,9 +1,9 @@
 cff-version: 1.2.0
 message: "If you use this software, please cite it as below."
 type: software
-title: "Weak-signal membership pipeline: topic model, sixteen indicators and four configurational memberships"
-version: v2.5.2
-date-released: 2026-10-12
+title: "Weak-signal membership pipeline: topic model, eighteen indicators and four configurational memberships"
+version: v2.7.0
+date-released: 2026-12-28
 authors:
   - family-names: Borowski
     given-names: Ben-Nicholas
@@ -17,13 +17,14 @@ identifiers:
     description: "Concept DOI; resolves to the latest version. Version DOIs are listed on the Zenodo record."
 abstract: >-
   Analysis code for a membership-based characterisation of weak signals in
-  scientific literature. The pipeline builds a topic model of a Web of Science
-  corpus (SBERT, UMAP, HDBSCAN, TF-IDF topic terms), computes sixteen bibliometric
-  indicators across five dimensions and assigns each topic four continuous
-  memberships for the configurations Weak Signal, Trend, Emergent and
-  Latent. It includes the cross-phase topic matching, the sensitivity analyses,
-  the perturbation experiment and the null models. The bibliographic records are
-  licensed and not part of the repository.
+  the scientific literature. The pipeline groups the publications of a research
+  field into topics (sentence embeddings, UMAP, HDBSCAN), measures every topic
+  with eighteen bibliometric and text-based indicators on five dimensions and
+  derives a graded membership in the configurations Weak Signal, Emergent, Trend
+  and Complement. It covers the choice of phases from the publication history,
+  the linking of topics across phases, null models, noise and Monte Carlo runs,
+  repeated clusterings and shifted phase boundaries. An invented example runs the
+  whole chain. The publication records are licensed and not part of the repository.
 keywords:
   - weak signals
   - foresight

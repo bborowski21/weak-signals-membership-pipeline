@@ -11,6 +11,9 @@ Feld und Phase sind Einträge der Tabelle `phasen.json` statt zweier fest eingeb
 - `t2_schritt2.py`: T2 zu `schritt2_18.py` auf `quantum_bisher`: neuer Rechenweg gegen die V2.6-Batterie am selben Tag.
 - `eingangspruefung.py`: Eingangsprüfung einer KATI-Lieferung (Fahrplan Rang 10), nur Aufbau und Umfang, vor Teil 2b und Nachtrag 1.
 - `uebernahme.py`: legt eine KATI-Lieferung im Aufbau vom 17.12. unter den Namen ab, die die Aufbereitung liest, schließt nach Regeln Publikationen aus (Proceedings und Bücher, spätere Jahre, doppelte Jahre, auf Wunsch die Publikationen eines anderen Feldes) und schreibt einen Beleg mit Prüfsummen. Seit dem 22.12.2026 im Repo; entstanden am 17.12. in `Publikation/Analysen/Feldvergleich_PIC/Uebernahme_Lieferung_17_12/`.
+- `beispiel.py`, `test_kette.py` (seit dem 28.12.2026): zwei erfundene Felder mit vier Phasen und mit einer Phase; der Test rechnet daran die ganze Kette vom Export bis zu den Datendateien des Supplements, mit Platzhaltern für die Sprachmodelle.
+- `eingebaute_fehler.py` (seit dem 28.12.2026): baut einzeln 31 Fehler in `phasenwahl.py` und `step05_sensitivity.py` ein und zählt, wie viele die Tests bemerken.
+- `pruefung/`: zwei Prüfungen der Phasenwahl an erfundenen Reihen. `simulation.py` zählt, wie oft das Verfahren die wahre Zahl der Bruchpunkte trifft; `eigenpruefung.py` prüft, ob es die Bruchpunkte eines Ergebnisses wiederfindet. Daneben liegt `phase_v26.py`, der Phasenschalter im Stand von V2.6; zwei Tests vergleichen die heutige Fassung mit ihm.
 - `phasenwahl.py`: bestimmt Bruchpunkte und Phasen eines Feldes aus dem Publikationsverlauf des Korpus (Fassung 1.2 vom 23.12.2026). Siehe Abschnitt „Phasenwahl aus dem Publikationsverlauf“.
 - `wiedergabe.py`: Wiedergabe der eingefrorenen V2.6-Zugehörigkeiten über den Schalter (T2).
 - `alter_lauf.py`: rechnet für T2 Schritt 1 bis 2 mit dem unveränderten alten Treiber `berichteter_lauf/neulauf_voll.py` in einen neuen Ordner, in drei Aufrufen, vor jedem Aufruf die Eingaben im Zugriffsprotokoll, danach Prüfung der Meldung seines Wächters.
@@ -27,12 +30,12 @@ Die Originale liegen in `Publikation/Analysen/Phasenschalter/Originale/`.
 ## T1, synthetisch
 
 ```
-python3 -I -B phasenschalter/test_phasenschalter.py --original "<Publikation>/Analysen/Phasenschalter/Originale/v26_entwicklung/phase.py"
-python3 -I -B phasenschalter/test_wiedergabe.py --skripte v26_entwicklung
+python3 -I -B phasenschalter/test_phasenschalter.py
+python3 -I -B phasenschalter/test_wiedergabe.py
 python3 -I -B phasenschalter/test_felder_lauf.py
 python3 -I -B phasenschalter/test_treiber_stand.py
-python3 -I -B phasenschalter/test_gegentest.py --skripte v26_entwicklung --original "<Publikation>/Analysen/Phasenschalter/Originale/v26_entwicklung/phase.py"
-python3 -I -B phasenschalter/test_schritt2_18.py --skripte v26_entwicklung
+python3 -I -B phasenschalter/test_gegentest.py
+python3 -I -B phasenschalter/test_schritt2_18.py
 python3 -I -B phasenschalter/test_eingangspruefung.py
 python3 -I -B phasenschalter/test_uebernahme.py
 python3 -I -B phasenschalter/test_phasenwahl.py
@@ -46,6 +49,10 @@ python3 -I -B test_aufbereitung.py
 python3 -I -B test_nullmodell_p.py
 python3 -I -B test_externe_validierung.py
 python3 -I -B test_uebergaenge.py
+python3 -B phasenschalter/test_kette.py            # ganze Kette an erfundenen Feldern, mit --voll samt Sensitivitaet
+python3 -I -B phasenschalter/eingebaute_fehler.py  # rund eine Viertelstunde mit --parallel 2
+python3 -I -B auswertungen/test_kontrolle.py .
+python3 -I -B auswertungen/test_zerlege_nullmodell.py --wurzel . --reps 300
 ```
 
 ## Wann ein Schritt neu rechnet (22.12.2026)
@@ -118,7 +125,6 @@ $PY -I -B phasenschalter/uebernahme.py lauf --lieferung "<Ordner>" --praefix QC 
 Jede Laufkennung steht vor der Rechnung im V2.6-Protokoll. Im Pipelineordner, nacheinander (hier der zweite Durchgang W-20261204-2; der erste, W-20261204, steht mit Ergebnis im V2.6-Protokoll):
 
 ```
-cd ~/Desktop/Masterthesis_Claude/"Masterthesis - Weak Signals in Foresight"/F3_Prototyp/Weak_Signal_Membership_Pipeline_V2.6
 PY=../sbert_pipeline/.venv/bin/python
 caffeinate -i $PY -I -B phasenschalter/wiedergabe.py alles --lauf W-20261204-2
 caffeinate -i $PY -I -B phasenschalter/alter_lauf.py --lauf W-20261204-2 --kati "../../Data Kati" --ziel output_alt_W-20261204-2
@@ -135,7 +141,7 @@ $PY -I -B phasenschalter/felder_lauf.py --feld quantum_bisher --lauf W-20261204-
 ## Gegentest (vor dem Commit von Stufe 1)
 
 ```
-caffeinate -i $PY -I -B phasenschalter/gegentest.py --lauf W-20261204-G --original ~/Desktop/Masterthesis_Claude/Publikation/Analysen/Phasenschalter/Originale/v26_entwicklung/phase.py
+caffeinate -i $PY -I -B phasenschalter/gegentest.py --lauf W-20261204-G --original "<Publikation>/Analysen/Phasenschalter/Originale/v26_entwicklung/phase.py"
 ```
 
 Bestanden, wenn je Phase die drei Referenzen der Batterie und die drei Dateien der Zugehörigkeiten aus beiden Schaltern bytegleich sind und die eingefrorenen Ordner danach unverändert. Er meldet dann „GEGENTEST BESTANDEN“. Ergebnis in `output_gegentest_<Laufkennung>/gegentest_ergebnis.json`.

@@ -1,6 +1,6 @@
 # Pipeline V2.7: Auswertung mit den 18 Indikatoren
 
-Stand 23.12.2026. Dieser Ordner ist eine Kopie des Codes von V2.6 (115 Dateien, ohne Ausgaben und ohne Git-Verlauf). V2.6 bleibt unverändert. Seit dem 18.12. ist dieser Ordner Arbeitskopie des bestehenden Repos auf dem Zweig `v2.7`; `main` bleibt beim Stand von V2.6. In V2.7 wird die Auswertung ab Schritt 3 auf die 18 Indikatoren von V2.6 umgestellt. Umgestellt und geprüft sind acht Stufen der Auswertung (die Sensitivität seit dem 18.12.); Phasengrenze und Citation-Topic-Profil stehen noch aus (siehe unten).
+Stand 28.12.2026, Version v2.7.0. Einstieg für Lesende des Papers ist `README.md` (englisch); diese Datei dokumentiert die Umstellung im Einzelnen. Der Ordner begann als Kopie des Codes von V2.6 (115 Dateien, ohne Ausgaben und ohne Git-Verlauf). V2.6 bleibt unter den Tags `v2.6-plan` und `v2.6-frozen` erhalten. In V2.7 wird die Auswertung ab Schritt 3 auf die 18 Indikatoren von V2.6 umgestellt. Umgestellt und geprüft sind acht Stufen der Auswertung (die Sensitivität seit dem 18.12.); Phasengrenze und Citation-Topic-Profil stehen noch aus (siehe unten).
 
 ## Was sich gegenüber V2.6 ändert
 
@@ -74,6 +74,22 @@ Vor den restlichen Rechnungen des Fahrplans sind fünf Punkte des Prüfberichts 
 | R3 | Zuverlässigkeit von IP1 und PE1 auf zwei Hälften (50 Teilungen wie K2 der Entwicklung) und DS2 mit dem ersten Jahr jeder Phrase aus dem ganzen Feld (Nr. 30) | Analysen `halbierung` und `ds2_feld`, `rechner18.teilwerte`, `rechner18.ds2_feldweit` |
 
 Der Treiber rechnet für einen Lauf aus der Zeit davor unter derselben Laufkennung nur die betroffenen Schritte nach (3b je Phase, step06 je Paar, R.2 und R.3): `felder_lauf.py --feld <Feld> --lauf <Laufkennung> --nur validierung,kreuz,robustheit`. Die Analysen auf Wunsch laufen neben einem abgeschlossenen Lauf unter eigener Laufkennung (`schritt2_18.py alles … --sens-nur uebergaenge,halbierung,ds2_feld`).
+
+## Vor dem Release v2.7.0 (28.12.2026)
+
+Sechs Punkte des Prüfberichts vom 21.12.2026 sind nach dem Hauptlauf umgesetzt. Keiner ändert eine berichtete Zahl.
+
+| Punkt | Änderung | Im Code |
+|---|---|---|
+| Nr. 26 | Das Jahr der Lieferung gilt in der Sensitivität immer als unvollständig, auch wenn die Prüfung des letzten Jahres nichts meldet; der Bericht nennt es so | `step05_sensitivity.py`, Test S21 |
+| Nr. 35 | Test der ganzen Kette vom Export bis zu den Datendateien, an zwei erfundenen Feldern mit vier Phasen und mit einer Phase | `phasenschalter/beispiel.py`, `phasenschalter/test_kette.py` |
+| Nr. 36 | Phasenwahl und Sensitivität von Hand nachgerechnet; 31 eingebaute Fehler, die Tests bemerken jeden | `phasenschalter/test_phasenwahl.py`, `test_sensitivitaet.py` (S22 bis S27), `phasenschalter/eingebaute_fehler.py` |
+| Nr. 38 | Das Supplement verbindet seine Tabellen über die Nummer des Topics und hält an, wenn sie nicht zusammenpassen; seine README nennt ausgelassene Indikatoren und ersetzte Werte | `build_supplement.py`, Test E7 |
+| Nr. 42 | Vor der Rechnung der Satzwerte: Prüfsumme der Modelldatei, bei einer Fortsetzung auch die der Satzliste | `v26_entwicklung/zertifiziertheit_mac.py`, Test S8 in `phasenschalter/test_schritt2_18.py` |
+| Nr. 44 | Weicht die Wiederholung der Einheitenbildung ab, steht es in der Schlussmeldung | `phasenschalter/felder_lauf.py`, Test K15 |
+
+- **Neue Datendatei:** `indicator_breadth_correlations.csv` nennt je Phase die Rangkorrelation jedes Indikators mit den zwei Breitenmaßen, mit Intervall (`build_supplement.breitenmasse`, Test E8). Der Treiber kennt die neuen Eingaben des Supplements und schreibt die Datendateien neu, wenn sie sich ändern.
+- **Auswertungen an fertigen Läufen** liegen in `auswertungen/`, unverändert gegenüber den Rechnungen (K-20261222, C-20261222, Z-20261226, V-20261228). Die Prüfungen der Phasenwahl an erfundenen Reihen liegen in `phasenschalter/pruefung/`.
 
 ## Stufen des Treibers
 

@@ -8,14 +8,14 @@
 # kennt. step03_efa_pca.py uebersetzt dafuer das Schluesselwort (Aufsatz, am Ergebnis bitgleich
 # mit scikit-learn 1.5 ohne Aufsatz). Die Revision des Sprachmodells steht in config.py
 # (SBERT_MODEL_REVISION).
+# Mit dieser Umgebung ist auch der Lauf H-20261222 gerechnet, den das Paper mit v2.7.0 berichtet (13 Pakete in
+# felder_lauf_herkunft.json vermerkt, Fassungen wie hier).
 #
 # Wiederherstellen:
 #     python3.12 -m venv .venv && . .venv/bin/activate
 #     pip install -r requirements.lock.txt
 #
-# Die Obergrenzen in requirements.txt sind an vier Stellen ueberschritten
-# (numpy, pandas, sentence-transformers, plotly). Massgeblich fuer den berichteten Lauf ist
-# diese Datei; alle vier waren seit dem 12./13.04.2026 unveraendert installiert.
+# requirements.txt nennt die Bereiche; massgeblich fuer die berichteten Laeufe ist diese Datei.
 
 annotated-doc==0.0.4
 anyio==4.13.0
