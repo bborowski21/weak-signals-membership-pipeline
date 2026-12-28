@@ -121,7 +121,7 @@ def main() -> int:
             data = setze(drei, tmp / "w3")
             pr.fig2_margin_distribution(data); pr.fig3_class_profiles(data); pr.fig6_efa_loadings()
             g2, g3, g6 = gefangen["Fig2_margin_distribution"], gefangen["Fig3_class_profiles"], gefangen["Fig6_efa_pattern_loadings"]
-            ok(all(x in g2["texte"] for x in ("QC, 2008 to 2017", "QC, 2018 to 2026", "PIC, 2001 to 2026", "Hybrid zone, margin below 0.05", "Hybrid zone, margin 0.05 to below 0.10", "Median", "Margin"))
+            ok(all(x in g2["texte"] for x in ("QC, 2008 to 2017", "QC, 2018 to 2026", "PIC, 2001 to 2026", "Hybrid zone, margin below 0.05", "Hybrid zone, margin 0.05 to below 0.10", "Median", "Margin $\\Delta m = m^{(1)} - m^{(2)}$"))
                and any(t.startswith("$n$ = 40 topics\nmedian") and f"below 0.05: {100 * (c['mem']['margin'] < 0.05).mean():.0f}%" in t for t in g2["texte"])
                and not any("topics (" in t for t in g2["texte"]) and g2["texte"].count("Number of topics") == 1,
                "W3 Fig2 mit drei Fenstern: Namen als Kopf, Anteile ohne Zaehlwerte, Zonen in der Legende, eine Achsenbeschriftung")

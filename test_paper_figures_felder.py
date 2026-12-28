@@ -32,8 +32,8 @@
   F16 FigA8: Die Spalten folgen der Reihenfolge der Dimensionen in den Tabellen des Papers (PE, DI, DS, EO, IP), und jeder Wert steht
       unter seinem Kuerzel.
   F17 Fig2N (Margin und Rauschen in einem Bild): je Fenster Verteilung der Margin und Kippwahrscheinlichkeit, Mittel je Zone wie aus den
-      Dateien nachgerechnet, beide Zeilen mit derselben x-Achse; ein einzelnes Fenster und eine Zone ohne Topic; passt die Tabelle des
-      Rauschens nicht zu den Zugehoerigkeiten, wird nicht gezeichnet.
+      Dateien nachgerechnet, beide Zeilen mit derselben x-Achse, an der unteren Achse die Formel der Margin wie im Paper (3.4); ein
+      einzelnes Fenster und eine Zone ohne Topic; passt die Tabelle des Rauschens nicht zu den Zugehoerigkeiten, wird nicht gezeichnet.
   F18 FigT1 mit der Erwartung bei zufaelliger Paarung in (B): Erwartung und Spanne je Konfiguration gleichen einer unabhaengigen
       Nachrechnung mit Binomialkoeffizienten, beide Teile haben dieselbe Skala; Matrizen, die der Tabelle widersprechen, werden abgelehnt.
   F19 FigA8 mit Namen: jeder Name steht in der Zeile seines Topics, lange Namen bekommen ein breiteres Blatt; fehlende, doppelte und
@@ -423,12 +423,13 @@ def main() -> int:
 
             # ---- F17: Margin und Rauschen in einem Bild
             gruppe = pf.lade_gruppe("demo:3,demo:4,zwei:1", tabelle, tmp / "daten")
-            achsen17 = {}
+            achsen17, namen17 = {}, {}
             fang_ = rp.save
 
             def fang17(fig, name, *a, **k):
                 if name == "Fig2_margin_and_noise":
                     achsen17[len(achsen17)] = [(ax.get_xlim(), ax.get_ylim()) for ax in fig.axes]
+                    namen17[len(namen17)] = [ax.get_xlabel() for ax in fig.axes]
                 return fang_(fig, name, *a, **k)
             rp.save = fang17
             rp.LAYOUT = "melden"
@@ -452,6 +453,8 @@ def main() -> int:
                "F17 Fig2N: Topics, Median, hybride Zone und Mittel der Kippwahrscheinlichkeit je Zone wie aus den Dateien nachgerechnet")
             ok(len(achsen17[0]) == 6 and len({x_ for x_, _ in achsen17[0]}) == 1 and len({y_ for _, y_ in achsen17[0][3:]}) == 1,
                "F17 Fig2N: alle sechs Achsen haben dieselbe x-Achse, die untere Zeile dieselbe y-Achse")
+            formel17 = "Margin $\\Delta m = m^{(1)} - m^{(2)}$"
+            ok(namen17[0] == [""] * 3 + [formel17] * 3, "F17 Fig2N: die untere Zeile traegt die Formel der Margin wie Abschnitt 3.4, die obere keine Beschriftung")
             with contextlib.redirect_stdout(io.StringIO()):
                 w17e = pf.figM_manuskript_ueber_felder(pf.lade_gruppe("zwei:1", tabelle, tmp / "daten"), tmp / "abb17e", nur=("Fig2N",))
             befunde17 = {k_: v_ for k_, v_ in rp.LAYOUT_BEFUNDE.items() if v_}

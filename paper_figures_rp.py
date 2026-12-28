@@ -443,6 +443,9 @@ def hybride_griffe() -> list:
             mpatches.Patch(facecolor=rp.HYBRID_RAND, edgecolor=rp.HYBRID_KERN, linewidth=0.4, label="Hybrid zone, margin 0.05 to below 0.10")]
 
 
+MARGIN_FORMEL = "Margin $\\Delta m = m^{(1)} - m^{(2)}$"     # Zeichen und Hochzahlen wie in Abschnitt 3.4 des Papers und in Gleichung S8 des Supplements
+
+
 def fig2_margin_distribution(data: dict) -> None:
     fen = list(FENSTER)
     eng = len(fen) != 2                                       # schmale Panels (ein Fenster einspaltig, drei nebeneinander): knappere Beschriftung
@@ -479,7 +482,7 @@ def fig2_margin_distribution(data: dict) -> None:
                     f"at least 0.10: {n - n10} topics ({100 * (n - n10) / n:.0f}%)",
                     transform=ax.transAxes, ha="right", va="top", fontsize=rp.FS["annot"], color=rp.TEXT, linespacing=1.3)
         ax.set_xlim(0, upper)
-        ax.set_xlabel("Margin")
+        ax.set_xlabel(MARGIN_FORMEL)
         if not eng or ax is axes[0]:
             ax.set_ylabel("Number of topics")   # zwei Panels: beide beschriftet, die y-Skalen sind verschieden (n unterschiedlich)
         ax.xaxis.set_major_locator(MultipleLocator(0.1) if eng else MaxNLocator(6))   # schmale Panels: Teilstriche an den Grenzen der Zonen
@@ -569,7 +572,7 @@ def fig2_margin_and_noise(data: dict) -> dict:
                transform=b.transAxes, ha="right", va="top", fontsize=rp.FS["annot"], color=rp.TEXT, linespacing=1.3, bbox=kasten, zorder=4)
         b.set_ylim(-0.02, oben)
         b.yaxis.set_major_locator(FixedLocator([round(0.2 * i, 1) for i in range(int(round(oben / 0.2)) + 1)]))
-        b.set_xlabel("Margin")
+        b.set_xlabel(MARGIN_FORMEL)
         if k:
             b.tick_params(axis="y", labelleft=False)
         for ax in (a, b):
