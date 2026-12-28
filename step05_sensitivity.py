@@ -130,13 +130,14 @@ def _jaccard_sets(a: set, b: set) -> float:
 def growth_rate_rightedge(output_dir: Path, rechner) -> pd.DataFrame:
     """WP1-Rechtsrand-Bias-Diagnostik (Kap. 3): CAGR-Referenz (step01) gegen
     OLS-Steigung und Half-Split-Median (step01c), jeweils voll vs. mit
-    entferntem (unvollstaendig indexiertem) Endjahr, plus Durchgriff auf die
-    Membership-Klassifikation unter de-biased WP1.
+    entferntem Endjahr, plus Durchgriff auf die Membership-Klassifikation
+    unter de-biased WP1.
 
     Schreibt growth_rate_comparison.csv und wp1_membership_stability.csv und
     gibt eine einzeilige Kennzahl-Zusammenfassung fuer den Bericht zurueck.
-    Entscheidungsregel (Methodenteil): rho(OLS, Half-Split) > 0.9 => CAGR
-    beibehalten; sonst Half-Split-Fallback.
+    Die Pipeline rechnet immer mit der CAGR ueber alle Jahre der Phase. Die
+    Spalte decision nennt nur, ob das Endjahr vollstaendig erfasst ist; einen
+    Wechsel auf die Halbfenster gibt es nicht (Pruefbericht vom 21.12.2026, Nr. 26).
     """
     baseline_memberships, indicator_df = rechner.basis(), rechner.indikatoren()
     df, labels = rechner.df, rechner.labels
@@ -160,11 +161,12 @@ def growth_rate_rightedge(output_dir: Path, rechner) -> pd.DataFrame:
     dfa = dfa[dfa["topic"] >= 0]
     end_year = int(dfa["Year"].dropna().astype(int).max())
 
-    # Fallback nur, wenn das Endjahr tatsaechlich unvollstaendig indexiert ist
-    # (Teiljahr-Detektor aus step01c). Phasen mit vollstaendigem Endjahr (z. B.
-    # P1/2015) sind Kontrolle -- die Regel rho>0.9 wird dort nicht angewandt.
+    # Das Endjahr ist unvollstaendig, wenn es das Jahr der Lieferung ist (config.CURRENT_YEAR) oder der Detektor aus step01c
+    # anschlaegt. Der Detektor allein genuegt nicht: Er meldet erst Jahre unter 60 Prozent des Medians der drei Jahre davor, ein
+    # knapp unvollstaendiges Jahr am Ende eines wachsenden Felds bleibt ihm verborgen (Pruefbericht vom 21.12.2026, Nr. 26).
     year_counts = dfa["Year"].dropna().astype(int).value_counts().sort_index()
-    partial_end = any(int(p[0]) == end_year for p in detect_partial_years(year_counts))
+    partial_end = (end_year >= config.CURRENT_YEAR
+                   or any(int(p[0]) == end_year for p in detect_partial_years(year_counts)))
 
     prop_full = compute_topic_proportions(dfa, end_year=end_year)
     prop_trim = compute_topic_proportions(dfa, end_year=end_year - 1)
@@ -212,12 +214,8 @@ def growth_rate_rightedge(output_dir: Path, rechner) -> pd.DataFrame:
                   "changed": changed}).to_csv(
         output_dir / "wp1_membership_stability.csv")
 
-    if not partial_end:
-        decision = "CAGR beibehalten (kein unvollstaendiges Endjahr -- Kontrolle)"
-    elif rho_ols_hs > 0.9:
-        decision = "CAGR beibehalten"
-    else:
-        decision = "Half-Split-Fallback"
+    decision = ("CAGR ueber alle Jahre; Endjahr unvollstaendig, Werte ohne das Endjahr zum Vergleich" if partial_end
+                else "CAGR ueber alle Jahre; Endjahr vollstaendig")
 
     d = R["growth_rate_delta"]
     return pd.DataFrame([{
@@ -915,8 +913,9 @@ def write_report(output_dir: Path, results: dict, rechner=None):
          "DI4 und IP2 ohne die Publikationen des laufenden Jahres, einzeln und zusammen ersetzt: Spearman-ρ des Indikators "
          "und der Zugehörigkeiten, dazu die Zahl der Topics, deren stärkste Konfiguration wechselt.\n"),
         ("growth_rightedge", "## Wachstum am rechten Rand\n",
-         "Wachstumsrate (CAGR) gegen OLS-Steigung und Median zweier Hälften, mit und ohne letztes Jahr. Regel: "
-         "ρ(OLS, Hälften) über 0,9 heißt CAGR beibehalten. argmax_stable_pct misst die Wirkung auf die stärkste "
+         "Wachstumsrate (CAGR) gegen OLS-Steigung und Median zweier Hälften, mit und ohne letztes Jahr. Die Pipeline rechnet immer "
+         "mit der CAGR über alle Jahre der Phase. partial_end_year = ja: Das letzte Jahr ist das Jahr der Lieferung oder deutlich "
+         "schwächer besetzt als die Jahre davor, also unvollständig erfasst. argmax_stable_pct misst die Wirkung auf die stärkste "
          "Konfiguration. Dazu growth_rate_comparison.csv und wp1_membership_stability.csv.\n"),
     ]
     wieder = ("Zeilen mit control = yes wiederholen die Einstellung des Laufs; sie müssen ihn wiedergeben und zählen nicht als "

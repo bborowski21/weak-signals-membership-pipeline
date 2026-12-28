@@ -623,6 +623,108 @@ def teil_auf_wunsch(tmp, config, s5):
        "S18 bis S20 ohne Wunsch laeuft keine der drei Analysen")
 
 
+def teil_zweite_rechnung(tmp, config, s5):
+    """S22 bis S27: berichtete Zahlen gegen Werte von Hand oder eine zweite, eigene Rechnung (Pruefbericht vom 21.12.2026, Nr. 36)."""
+    from step01c_tem_robustness import detect_partial_years
+    # S22 Hilfsfunktionen an Faellen von Hand
+    t = pd.Index(range(4), name="topic")
+    basis = pd.DataFrame({"m_ws": [.1, .2, .3, .4], "m_trend": [.4, .1, .2, .3], "m_ec": [.2, .3, .4, .1], "m_latent": [.3, .4, .1, .2],
+                          "margin": [.02, .05, .30, .40]}, index=t)
+    x = basis.assign(m_trend=-basis["m_trend"], margin=basis["margin"] + 0.06)
+    r, m = s5._spearman_per_membership(basis, x), s5._margin_shift(basis, x)
+    ok(np.allclose([r["rho_m_ws"], r["rho_m_trend"], r["rho_m_ec"], r["rho_m_latent"], r["rho_mean"], r["rho_min"]], [1, -1, 1, 1, .5, -1])
+       and r["n_common"] == 4 and np.allclose([m["delta_median_margin"], m["delta_share_unklar"], m["rho_margin"]], [.06, -.25, 1]),
+       "S22 Rangkorrelation und Margin: eine umgekehrte Zugehoerigkeit ergibt -1, eine groessere Margin eine positive Verschiebung")
+    a = np.array([0] * 6 + [1] * 6 + [-1] * 2)
+    b = np.array([5] * 5 + [6] * 5 + [7] * 2 + [-1] * 2)
+    ok(s5._match_topics_by_overlap(a, b) == {5: 0, 6: 1, 7: 1}, "S22 Zuordnung nach der groessten Ueberlappung: 5/6 und 1/10, 4/7 und 1/10, 2/6")
+    neu = pd.DataFrame({c: [basis.loc[q, c] for q in (3, 0, 2, 1)] for c in KONFIG}, index=[10, 11, 12, 13])
+    neu["m_trend"] = -neu["m_trend"]
+    r = s5._spearman_membership_aligned(basis, neu, {10: 3, 11: 0, 12: 2, 13: 1})
+    ok(np.allclose([r["rho_m_ws"], r["rho_m_trend"], r["rho_m_ec"], r["rho_m_latent"], r["rho_mean"], r["rho_min"]], [1, -1, 1, 1, .5, -1])
+       and r["n_matched_pairs"] == 4, "S22 Rangkorrelation ueber zugeordnete Topics: jedes Paar aus denselben zwei Topics")
+
+    # S23 Einheitenbildung: jede Variante mit Mengen statt mit den Funktionen des Skripts nachgerechnet
+    rech, q = Rechner(seed=5, n=900, k=9), Rechner(seed=5, n=900, k=9)
+    raster = {"hdbscan_min_cluster_size": [15, 40], "bertopic_min_topic_size": [30, 100], "umap_n_neighbors": [10, 30], "hdbscan_min_samples": [5, 12]}
+    h = still(s5.bertopic_hyperparameter_sensitivity, rech, min_cluster_grid=raster["hdbscan_min_cluster_size"], min_samples_grid=raster["hdbscan_min_samples"],
+              min_topic_size_grid=raster["bertopic_min_topic_size"], n_neighbors_grid=raster["umap_n_neighbors"])
+    umap_ = lambda nn, saat: _Umap(config.UMAP_N_COMPONENTS, nn, config.UMAP_MIN_DIST, config.UMAP_METRIC, saat).fit_transform(q.emb)
+    alt, base = q.labels, q.basis()
+    mengen = lambda lab: {u: set(np.flatnonzero(lab == u)) for u in sorted(set(lab[lab >= 0].tolist()))}
+    rang = lambda u, v: float(np.corrcoef(pd.Series(u).rank(), pd.Series(v).rank())[0, 1])
+    soll = []
+    for par, werte in raster.items():
+        for w_ in werte:
+            red = umap_(w_ if par == "umap_n_neighbors" else config.UMAP_N_NEIGHBORS, 42)
+            if par == "bertopic_min_topic_size":
+                lab = np.array([u if u >= 0 and (alt == u).sum() >= w_ else -1 for u in alt])
+            else:
+                lab = _Hdbscan(w_ if par == "hdbscan_min_cluster_size" else config.HDBSCAN_MIN_CLUSTER_SIZE,
+                               w_ if par == "hdbscan_min_samples" else config.HDBSCAN_MIN_SAMPLES, "eom").fit_predict(red)
+            M, N, paare = mengen(alt), mengen(lab), []
+            for u, su in N.items():
+                j = {v: len(su & sv) / len(su | sv) for v, sv in M.items()}
+                v = max(j, key=lambda y: (j[y], -y))
+                if j[v] >= 0.05:
+                    paare.append((v, u))
+            memb = q.neu(lab, red)
+            rho = [rang([base.loc[v, c] for v, _ in paare], [memb.loc[u, c] for _, u in paare]) if len(paare) >= 3 else np.nan for c in KONFIG]
+            soll.append([par, w_, len(N), int((lab == -1).sum()), *rho, float(np.mean(rho)), min(rho), len(paare)])
+    ist = h[["param", "value", "n_topics", "n_noise"] + [f"rho_{c}" for c in KONFIG] + ["rho_mean", "rho_min", "n_matched_pairs"]]
+    soll = pd.DataFrame(soll, columns=ist.columns).set_index(["param", "value"]).loc[list(zip(ist["param"], ist["value"]))]
+    verschieden = [len(set(map(tuple, soll.loc[par].round(9).to_numpy().tolist()))) == 2 for par in raster]
+    ok(np.allclose(ist.set_index(["param", "value"]).to_numpy(float), soll.to_numpy(float), atol=1e-9, equal_nan=True) and all(verschieden)
+       and soll["rho_mean"].notna().sum() == 7, "S23 acht Varianten der Einheitenbildung: Topics, Rauschen, Rangkorrelationen und Paare wie in "
+       "der zweiten Rechnung; unter drei Paaren keine Korrelation")
+
+    # S24 Startwerte: ARI und V-Mass aus der Kreuztabelle
+    sd, c2, zwei = still(s5.random_seed_stability, rech.emb, rech.labels, seeds=[0, 1, 42]).set_index("seed"), lambda z: float((z * (z - 1) / 2).sum()), []
+    for saat in (0, 1, 42):
+        lab = _Hdbscan(config.HDBSCAN_MIN_CLUSTER_SIZE, config.HDBSCAN_MIN_SAMPLES, "eom").fit_predict(umap_(config.UMAP_N_NEIGHBORS, saat))
+        k = pd.crosstab(alt, lab).to_numpy(float)
+        n, za, zb = k.sum(), k.sum(axis=1), k.sum(axis=0)
+        erw = c2(za) * c2(zb) / c2(np.array([n]))
+        ent = lambda z: -float((z[z > 0] / n * np.log(z[z > 0] / n)).sum())
+        hom, voll = 1 - (ent(k.ravel()) - ent(zb)) / ent(za), 1 - (ent(k.ravel()) - ent(za)) / ent(zb)
+        zwei.append([(c2(k.ravel()) - erw) / ((c2(za) + c2(zb)) / 2 - erw), 2 * hom * voll / (hom + voll), len(set(lab[lab >= 0])), (lab == -1).sum()])
+    ok(np.allclose(sd[["ari", "v_measure", "n_topics", "n_noise"]].to_numpy(float), np.array(zwei, float), atol=1e-9) and sd["ari"].nunique() == 3
+       and sd["ari"].max() < 0.999, "S24 je Startwert ARI, V-Mass, Topics und Rauschen wie in der zweiten Rechnung")
+
+    # S25 rechter Rand: Anteile 5, 10, 15, 40 und 10 Prozent von je 100 Publikationen
+    r2 = Rechner(n=500, k=2)
+    r2.df = pd.DataFrame({"Year": np.repeat(np.arange(2016, 2021), 100)})
+    r2.labels = np.concatenate([[0] * z + [1] * (100 - z) for z in (5, 10, 15, 40, 10)])
+    (tmp / "rand_hand").mkdir()
+    erg = s5.growth_rate_rightedge(tmp / "rand_hand", r2).iloc[0]
+    g = pd.read_csv(tmp / "rand_hand" / "growth_rate_comparison.csv", index_col="topic")
+    ok(np.allclose(g.loc[0, ["growth_rate_cagr_full", "growth_rate_cagr_trim", "growth_rate_ols_full", "growth_rate_ols_trim", "growth_rate_halfsplit"]].to_numpy(float),
+                   [2 ** .25 - 1, 1.0, .25, .11 / .175, 1.75], atol=1e-6)
+       and np.allclose(g.loc[1, ["growth_rate_cagr_full", "growth_rate_cagr_trim"]].to_numpy(float), [(90 / 95) ** .25 - 1, (60 / 95) ** (1 / 3) - 1], atol=1e-6),
+       "S25 rechter Rand: Wachstumsraten mit und ohne letztes Jahr wie von Hand")
+    d0, d1 = 1.0 - (2 ** .25 - 1), (60 / 95) ** (1 / 3) - (90 / 95) ** .25
+    ok(np.allclose([erg["median_shift_trim_minus_full"], erg["mean_abs_delta"]], [round((d0 + d1) / 2, 4), round((abs(d0) + abs(d1)) / 2, 4)], atol=1e-9)
+       and erg["topics_biased_down"] == 1 and erg["end_year"] == 2020 and erg["partial_end_year"] == "nein"
+       and [y for y, *_ in detect_partial_years(pd.Series([100, 100, 100, 59], index=range(2017, 2021)))] == [2020]
+       and not detect_partial_years(pd.Series([100, 100, 100, 60], index=range(2017, 2021))),
+       "S25 Zusammenfassung wie von Hand; der Detektor meldet ein Jahr erst unter 60 Prozent des Medians der drei Jahre davor")
+
+    # S26 Latenz: Anteil der letzten zwoelf und 24 Monate
+    df = pd.DataFrame({"Year": [2020] * 50 + [2021] * 30 + [2022] * 20})
+    la = [s5.indexing_latency_variant(df, np.zeros(100, int), cutoff_months=mo).iloc[0] for mo in (12, 24)]
+    ok([(int(z["n_excluded"]), float(z["share_excluded"])) for z in la] == [(20, 0.2), (50, 0.5)], "S26 Latenz: 20 von 100 in zwoelf, 50 von 100 in 24 Monaten")
+
+    # S27 Gewicht im Abgleich der Phasen: mit 0,2 statt 0,6 wechselt der beste Partner von Topic 0
+    for o, topics in (("p1", [{"a": 10, "b": 1, "c": 1, "d": 1}, {"x": 3, "y": 4}]), ("p2", [{"a": 10, "e": 1, "f": 1, "g": 1}, {"b": 10, "c": 10, "d": 10, "h": 1}, {"x": 3, "y": 4}])):
+        (tmp / o).mkdir()
+        pd.DataFrame([(i, k_, w_) for i, z in enumerate(topics) for k_, w_ in z.items()], columns=["topic", "keyword", "score"]).to_csv(tmp / o / "topic_keywords.csv", index=False)
+    hy = still(s5.hybrid_alpha_sensitivity_cross_phase, tmp / "p1", tmp / "p2", alpha_grid=[0.2, 0.6], baseline_alpha=0.6, use_sbert=False).set_index("alpha_hybrid")
+    cos0, cos1 = 100 / 103, 30 / np.sqrt(103 * 301)
+    ok(np.allclose(hy["mean_hybrid_mutual"], [(.2 * cos1 + .8 * .6 + 1) / 2, (.6 * cos0 + .4 / 7 + 1) / 2]) and hy["n_best_p1_changed_vs_ref"].tolist() == [1, 0]
+       and np.allclose(hy["jaccard_mutual_vs_ref"], [1 / 3, 1]) and hy["n_mutual_best"].tolist() == [2, 2] and (hy["cosine_source"] == "ctfidf").all(),
+       "S27 Gewicht im Abgleich der Phasen: Werte, Wechsel des besten Partners und gemeinsame Paare wie von Hand")
+
+
 def main():
     platzhalter_einsetzen()
     import config
@@ -669,8 +771,8 @@ def main():
         gr = tabelle(tmp / "klein" / "sensitivity_growth_rightedge.csv")
         ok(len(gr) == 1 and int(gr.loc[0, "end_year"]) == 2025 and gr.loc[0, "partial_end_year"] == "ja"
            and int(gr.loc[0, "n_topics"]) == len(r.indikatoren())
-           and gr.loc[0, "decision"] in ("CAGR beibehalten", "Half-Split-Fallback"),
-           "S2 Rechter Rand: eine Zeile, Endjahr als Teiljahr erkannt, alle Topics, Entscheidung nach der Regel")
+           and gr.loc[0, "decision"].startswith("CAGR ueber alle Jahre; Endjahr unvollstaendig"),
+           "S2 Rechter Rand: eine Zeile, Endjahr als Teiljahr erkannt, alle Topics, die CAGR bleibt")
         wp = pd.read_csv(tmp / "klein" / "wp1_membership_stability.csv", index_col=0)
         ok(list(wp.columns) == ["argmax_baseline", "argmax_detrend", "changed"] and len(wp) == len(r.indikatoren()),
            "S2 Stabilitaet der staerksten Konfiguration: Spalten, ein Eintrag je Topic")
@@ -759,6 +861,24 @@ def main():
         ok(neu_ind[andere].equals(r5.indikatoren()[andere]) and np.allclose(neu_ind["WX"], soll, atol=1e-6),
            "S10 rechter Rand: nur die Wachstumsspalte des Rechners ersetzt, (g + 0,5) / 1,5 auf [0, 1] gekappt")
 
+        # S21: Endjahr unvollstaendig, sobald es das Jahr der Lieferung ist, auch wenn der Detektor nichts meldet (Pruefbericht Nr. 26)
+        from step01c_tem_robustness import detect_partial_years
+        r6, vorher = Rechner(seed=3, n=900), config.CURRENT_YEAR
+        r6.df["Year"] = np.random.default_rng(3).choice(np.arange(2016, 2026), size=900, p=np.linspace(1, 3, 10) / np.linspace(1, 3, 10).sum())
+        zahl = r6.df["Year"][r6.labels >= 0].value_counts().sort_index()
+        gr2 = {}
+        try:
+            for jahr in (2025, 2026):
+                config.CURRENT_YEAR = jahr
+                gr2[jahr] = still(s5.analysen, r6, tmp / f"rand_{jahr}", nur=["rechtsrand"], melde=lambda *_: None)["growth_rightedge"].iloc[0]
+        finally:
+            config.CURRENT_YEAR = vorher
+        rest = [c for c in gr2[2025].index if c not in ("partial_end_year", "decision")]
+        ok(not detect_partial_years(zahl) and gr2[2025]["partial_end_year"] == "ja" and gr2[2026]["partial_end_year"] == "nein"
+           and gr2[2025]["decision"].startswith("CAGR ueber alle Jahre; Endjahr unvollstaendig")
+           and gr2[2026]["decision"] == "CAGR ueber alle Jahre; Endjahr vollstaendig" and gr2[2025][rest].equals(gr2[2026][rest]),
+           "S21 Jahr der Lieferung gilt als unvollstaendig, auch wenn der Detektor nichts meldet; die Zahlen aendern sich nicht")
+
         # S11: Prior ersetzt nur die Review-Spalte
         r6 = Rechner()
         still(s5.analysen, r6, tmp / "prior", nur=["alpha"], raster="klein", melde=lambda *_: None)
@@ -791,6 +911,7 @@ def main():
         teil_neue_regeln(tmp, config, s5)
         teil_wiederkehr(tmp, config, s5)
         teil_auf_wunsch(tmp, config, s5)
+        teil_zweite_rechnung(tmp, config, s5)
 
     fehler = [t for b_, t in ERGEBNIS if not b_]
     print(f"T1 Sensitivitaet: {len(ERGEBNIS)} Pruefungen, {len(fehler)} Fehler")
