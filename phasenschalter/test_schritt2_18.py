@@ -43,10 +43,11 @@ mit schritt2_18.py im Modus rechnung.
       Tabelle ohne diese Angabe, wenn DS3 nicht zaehlt.
 
 Aufruf (im Pipelineordner, braucht numpy, pandas, scipy, scikit-learn):
-  python3 -I -B phasenschalter/test_schritt2_18.py --skripte <V2.6-Skripte> [--protokoll D]
+  python3 -I -B phasenschalter/test_schritt2_18.py [--skripte <V2.6-Skripte>] [--protokoll D]
 """
 import argparse
 import csv
+import hashlib
 import json
 import os
 import pickle
@@ -104,6 +105,28 @@ np.save(ziel + "/werte.npy", werte)
 json.dump({"saetze": len(doc), "abstracts": int(len(df)), "sekunden": 1.0, "modell_sha16": {"pytorch_model.bin": "synthetisch"},
            "versionen": {}, "plattform": "synthetisch"}, open(ziel + f"/zertifiziertheit_{p}.json", "w"))
 print(len(doc))
+'''
+
+
+SATZLISTE_PRUEFEN = r'''
+import sys
+from pathlib import Path
+import numpy as np
+sys.path.insert(0, "v26_entwicklung")
+import zertifiziertheit_mac as zm
+z, liste = Path(sys.argv[1]), ["Satz eins.", "Satz zwei.", "Satz drei."]
+zm.pruefe_satzliste(z, liste)
+np.save(z / "werte_0000000.npy", np.zeros(3, dtype=np.float32))
+zm.pruefe_satzliste(z, liste)
+print(zm.HF_SHA16)
+for texte, ohne in ((liste[::-1], False), (liste[:2], False), (liste, True)):
+    if ohne:
+        (z / zm.SATZLISTE).unlink()
+    try:
+        zm.pruefe_satzliste(z, texte)
+        print(False)
+    except SystemExit as ex:
+        print("1 Zwischenstaende in" in str(ex) and "neu rechnen" in str(ex))
 '''
 
 
@@ -490,6 +513,11 @@ class AutoModelForSequenceClassification:
 '''
 
 
+def ersatzmodell(w):
+    """Umgebung, die das Ersatzmodell ausdruecklich zulaesst: die Pruefsumme seiner Datei."""
+    return {"SATZMODELL_SHA16": hashlib.sha256((w.parent / "Modelle" / "sentence-level-certainty" / "pytorch_model.bin").read_bytes()).hexdigest()[:16]}
+
+
 def teil_s5(w):
     import numpy as np
     ersatz = w.parent / "ersatz"
@@ -500,8 +528,18 @@ def teil_s5(w):
     modell.mkdir(parents=True, exist_ok=True)
     for f in ("config.json", "pytorch_model.bin", "special_tokens_map.json", "tokenizer_config.json", "vocab.txt"):
         (modell / f).write_text("ersatz " + f, encoding="utf-8")
+    # ein fremdes Modell haelt an, bevor gerechnet wird; mit SATZMODELL_SHA16 ist es Absicht (Pruefbericht vom 21.12.2026, Nr. 42)
+    r = s18(w, ["alles", "--feld", "s18", "--lauf", "R-20991231-H", "--ausgabe", "output_t1_fremdes_modell", "--phase", "1"], pythonpath=ersatz)
+    H = w / "output_t1_fremdes_modell" / "phase1"
+    fremd = ersatzmodell(w)
+    ok(r.returncode != 0 and f"hat die Pruefsumme {fremd['SATZMODELL_SHA16']}, erwartet ist c8b62d7f768ca554; nichts gerechnet" in r.stdout + r.stderr
+       and not list((H / "zertifiziertheit").glob("werte*")) and not (H / "zugehoerigkeiten.csv").exists(),
+       "S5 fremde Modelldatei: Halt vor der Rechnung, keine Satzwerte")
+    ok(all('HF_SHA16 = "c8b62d7f768ca554"' in (HIER.parent / "v26_entwicklung" / f).read_text(encoding="utf-8")
+           for f in ("zertifiziertheit_mac.py", "auswertung_eo4_k3.py")),
+       "S5 Pruefsumme des Modells wie in der Auswertung von V2.6")
     r = s18(w, ["alles", "--feld", "s18", "--lauf", "R-20991231-M", "--ausgabe", "output_t1_modell", "--phase", "1",
-                "--satzprobe", "40"], pythonpath=ersatz)
+                "--satzprobe", "40"], fremd, pythonpath=ersatz)
     P = w / "output_t1_modell" / "phase1"
     probe = json.loads((P / "satzprobe" / "satzprobe.json").read_text(encoding="utf-8")) if (P / "satzprobe" / "satzprobe.json").exists() else {}
     g = probe.get("gegen_vorliegende_satzwerte", {})
@@ -514,6 +552,13 @@ def teil_s5(w):
        and (g.get("max_abweichung") or 0) > 0,
        f"S5 Satzprobe vor dem Modelllauf: 40 Abstracts, Schaetzung fuer die Phase, Satzteilung wie in den eingefrorenen "
        f"Satzwerten, Abweichung der Werte beziffert ({probe})"[:400])
+    z5 = w.parent / "satzliste"                          # Zwischenstaende gelten nur fuer ihre Satzliste
+    z5.mkdir()
+    r = lauf_py(w, ["-c", SATZLISTE_PRUEFEN, str(z5)], {"V26_FELD": "s18", "V26_MODUS": "test", "V26_AUSGABE": "output_t1_hilf"})
+    ok(r.returncode == 0 and r.stdout.split() == ["c8b62d7f768ca554", "True", "True", "True"]
+       and (P / "zertifiziertheit" / "satzliste_sha256.txt").is_file(),
+       "S5 Fortsetzen nur mit derselben Satzliste: umsortiert, gekuerzt und ohne Pruefsumme haelt an"
+       + ("" if r.returncode == 0 else f" ({(r.stdout + r.stderr)[-500:]})"))
     voll = np.load(P / "zertifiziertheit" / "werte.npy") if (P / "zertifiziertheit" / "werte.npy").exists() else None
     teil = np.load(P / "satzprobe" / "werte.npy") if (P / "satzprobe" / "werte.npy").exists() else None
     ok(voll is not None and teil is not None and np.array_equal(voll[:len(teil)], teil),
@@ -524,14 +569,14 @@ def teil_s5(w):
        == {"output_s18_eingefroren/phase1/zertifiziertheit/werte.npy", "output_s18_eingefroren/phase1/zertifiziertheit/saetze_meta.npz"},
        "S5 Abgleich der Probe mit eingefrorenen Satzwerten steht vorher im Zugriffsprotokoll")
     r = s18(w, ["alles", "--feld", "s18", "--lauf", "R-20991231-F", "--ausgabe", "output_t1_fehlprobe", "--phase", "1",
-                "--satzprobe", "20", "--satzwerte-eingefroren"], {"ERSATZ_FEHLER": "1"}, pythonpath=ersatz)
+                "--satzprobe", "20", "--satzwerte-eingefroren"], {"ERSATZ_FEHLER": "1", **fremd}, pythonpath=ersatz)
     st = json.loads((w / "output_t1_fehlprobe" / "phase1" / "schritte.json").read_text(encoding="utf-8")) \
         if (w / "output_t1_fehlprobe" / "phase1" / "schritte.json").exists() else {}
     ok(r.returncode == 0 and st.get("satzprobe", {}).get("fehler") and "rechnen" in st
        and (w / "output_t1_fehlprobe" / "phase1" / "zugehoerigkeiten.csv").exists(),
        f"S5 Fehler in der Satzprobe haelt die uebrigen Teile nicht auf ({st.get('satzprobe')})")
     r = s18(w, ["satzprobe", "--feld", "s18", "--lauf", "R-20991231-P", "--ausgabe", "output_t1_probe", "--abstracts", "25"],
-            pythonpath=ersatz)
+            fremd, pythonpath=ersatz)
     reg = json.loads((w / "output_t1_probe" / "lauf.json").read_text(encoding="utf-8")) if (w / "output_t1_probe" / "lauf.json").exists() else {}
     ok(r.returncode == 0 and (w / "output_t1_probe" / "satzprobe_lauf.json").exists()
        and (reg.get("laeufe") or [{}])[-1].get("abgeschlossen_utc") and not (w / "output_t1_probe" / "phase1" / "zertifiziertheit").exists(),
@@ -655,14 +700,14 @@ def teil_s8(w):
     import numpy as np
     import pandas as pd
     from scipy.stats import kendalltau, norm
-    ersatz = w.parent / "ersatz"
+    ersatz, fremd = w.parent / "ersatz", ersatzmodell(w)
     r = s18(w, ["alles", "--feld", "s18n", "--lauf", "R-20991231-N", "--ausgabe", "output_t1_neu", "--sensitivitaet", "--sens-nur",
-                "latenz"], pythonpath=ersatz)
+                "latenz"], fremd, pythonpath=ersatz)
     if not ok(r.returncode == 0, "S8 Lauf nach den neuen Rechenregeln durchgelaufen"
               + ("" if r.returncode == 0 else f" ({(r.stdout + r.stderr)[-900:]})")):
         return
     r = s18(w, ["alles", "--feld", "s18w", "--lauf", "R-20991231-W", "--ausgabe", "output_t1_weit", "--phase", "1"],
-            pythonpath=ersatz)
+            fremd, pythonpath=ersatz)
     if not ok(r.returncode == 0, "S8 weites Feld nach den Regeln des berichteten Laufs durchgelaufen"
               + ("" if r.returncode == 0 else f" ({(r.stdout + r.stderr)[-900:]})")):
         return
@@ -956,7 +1001,7 @@ def teil_s9(w):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--skripte", required=True, help="Ordner mit den V2.6-Skripten (v26_entwicklung, phase.py wird ersetzt)")
+    ap.add_argument("--skripte", default=str(HIER.parent / "v26_entwicklung"), help="Ordner mit den V2.6-Skripten (v26_entwicklung, phase.py wird ersetzt)")
     ap.add_argument("--protokoll", default=None)
     a = ap.parse_args()
     with tempfile.TemporaryDirectory(prefix="t1_schritt2_18_") as tmp:

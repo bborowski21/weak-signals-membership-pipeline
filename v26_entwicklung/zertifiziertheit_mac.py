@@ -17,10 +17,13 @@ Aufruf auf dem Mac, in der Python-Umgebung der Pipeline (torch, transformers), i
     python3 zertifiziertheit_mac.py
 Fuer Phase 2 (nur in der Bestaetigung, nach 'bestaetigung.py start'):
     V26_PHASE=2 V26_GETAGGT=v2.6-frozen python3 zertifiziertheit_mac.py
-Nach einem Abbruch setzt ein erneuter Aufruf beim fehlenden Block fort.
+Nach einem Abbruch setzt ein erneuter Aufruf beim fehlenden Block fort, aber nur mit derselben Satzliste: Ihre Pruefsumme liegt neben
+den Bloecken. Vor der Rechnung prueft das Skript die Modelldatei gegen die Pruefsumme von Hugging Face; ein anderes Modell braucht
+SATZMODELL_SHA16 mit den ersten 16 Zeichen seiner Pruefsumme (beides nach dem Pruefbericht vom 21.12.2026, Nr. 42).
 """
 import hashlib
 import json
+import os
 import platform
 import re
 import sys
@@ -42,6 +45,8 @@ MAX_LEN = 60
 BATCH = 128
 MIN_WOERTER = 4
 BLOCK = 20000          # Saetze je Zwischenstand
+HF_SHA16 = "c8b62d7f768ca554"  # pytorch_model.bin laut Hugging Face, wie in auswertung_eo4_k3.py
+SATZLISTE = "satzliste_sha256.txt"
 N_PRUEF = 150
 SEED_PRUEF = 4040
 
@@ -82,6 +87,25 @@ def version(paket):
         return None
 
 
+def pruefe_modell(datei):
+    """Haelt vor der Rechnung an, wenn die Modelldatei nicht die erwartete ist."""
+    soll, ist = os.environ.get("SATZMODELL_SHA16") or HF_SHA16, sha16(datei)
+    if ist != soll:
+        raise SystemExit(f"{Path(datei).name} hat die Pruefsumme {ist}, erwartet ist {soll}; nichts gerechnet. Ein anderes Modell nur "
+                         "mit SATZMODELL_SHA16")
+
+
+def pruefe_satzliste(ordner, texte):
+    """Die Bloecke werte_<Nr>.npy gelten nur fuer die Satzliste, mit der sie gerechnet sind. Liegen schon Bloecke da, muss die
+    gespeicherte Pruefsumme zur Liste passen; sonst haelt das Skript an, statt Werte und Saetze zu vertauschen."""
+    h, datei = hashlib.sha256("\n".join(texte).encode("utf-8")).hexdigest(), Path(ordner) / SATZLISTE
+    bloecke = [f for f in Path(ordner).glob("werte_[0-9]*.npy") if ".tmp." not in f.name]
+    if bloecke and (not datei.is_file() or datei.read_text(encoding="utf-8").strip() != h):
+        raise SystemExit(f"{len(bloecke)} Zwischenstaende in {ordner} gehoeren zu einer anderen Satzliste oder haben keine Pruefsumme; "
+                         "den Ordner umbenennen und neu rechnen")
+    datei.write_text(h + "\n", encoding="utf-8")
+
+
 def main():
     import torch
     from transformers import AutoModelForSequenceClassification, AutoTokenizer
@@ -90,6 +114,7 @@ def main():
     fehlend = [f for f in noetig if not (MODELL / f).exists()]
     if fehlend:
         raise SystemExit(f"Im Ordner {MODELL} fehlen: {', '.join(fehlend)}")
+    pruefe_modell(MODELL / "pytorch_model.bin")
     OUT.mkdir(parents=True, exist_ok=True)
     t0 = time.time()
     df, labels, _, _ = bt.lade()
@@ -105,6 +130,7 @@ def main():
             texte.append(s)
     n = len(texte)
     print(f"{n} Saetze aus {len(df)} Abstracts ({time.time() - t0:.0f} s)", flush=True)
+    pruefe_satzliste(OUT, texte)
     np.savez(OUT / "saetze_meta.tmp.npz", doc=np.array(doc, dtype=np.int32), nr=np.array(nr, dtype=np.int16),
              anz=np.array(anz, dtype=np.int16), woerter=np.array(woerter, dtype=np.int16),
              befund=np.array(befund, dtype=bool))
