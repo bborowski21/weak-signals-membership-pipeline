@@ -9,6 +9,10 @@
 - Neue Fassung `FigC1_stability_and_settings`: Topics, die unter anderen Einstellungen des Topicmodells und bei verschobenen
   Grenzen wieder entstehen. `FigT1_transitions_and_expectation` zeigt zusätzlich die Erwartung des Hauptlaufs,
   `Fig2_margin_and_noise` den Anteil unter den Nullmodellen. Kein Ergebnis ändert sich.
+- **Datendateien des Supplements:** ohne die führenden Begriffe der Topics (nur noch mit `build_supplement.py --begriffe`), mit
+  der Zahl der Publikationen je Topic und mit einer README, die jede Spalte erklärt. Neu liegt ihnen `check_data_files.py` bei:
+  Es rechnet Dimensionswerte, Zugehörigkeiten und Margin aus den Indikatorwerten nach, mit `--variants` auch die 30 Varianten,
+  und braucht nur die Standardbibliothek. Die Werte der Dateien bleiben gleich. Test: `test_datendateien.py`.
 
 ## v2.7.0
 

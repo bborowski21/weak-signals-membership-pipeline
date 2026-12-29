@@ -68,7 +68,7 @@ The driver records the settings, inputs and checksums of every step. A second ca
 | `robustheit` | noise, two null models, standardisation, Monte Carlo runs | `perturbation_experiment.py`, `nullmodel_experiment.py`, `nullmodel_class_shares.py`, `standardisation_variants.py`, `monte_carlo_baender.py` |
 | `sensitivitaet` | parameters, random seeds, incomplete last year | `step05_sensitivity.py` |
 | `manuskript` | figures per pair of phases | `paper_figures_rp.py` |
-| `supplement` | data files | `build_supplement.py` |
+| `supplement` | data files, with a script that recomputes them from the indicator values | `build_supplement.py`, `check_data_files.py` |
 
 `--nur <stages>` runs selected stages.
 
@@ -127,6 +127,7 @@ python -I -B test_schicht18.py                       # memberships
 python -I -B phasenschalter/test_schritt2_18.py      # indicators and memberships of step 2
 python -I -B phasenschalter/test_phasenwahl.py       # choice of phases
 python -I -B phasenschalter/test_kette.py            # whole chain on the invented fields
+python -I -B test_datendateien.py                    # data files of the supplement and their check script
 ```
 
 All tests follow the pattern `test_*.py`; `phasenschalter/LIESMICH.md` lists the calls. `phasenschalter/eingebaute_fehler.py` builds errors into two modules and checks that the tests notice every one of them.

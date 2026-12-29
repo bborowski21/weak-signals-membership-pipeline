@@ -90,6 +90,7 @@ Sechs Punkte des Prüfberichts vom 21.12.2026 sind nach dem Hauptlauf umgesetzt.
 | Nr. 44 | Weicht die Wiederholung der Einheitenbildung ab, steht es in der Schlussmeldung | `phasenschalter/felder_lauf.py`, Test K15 |
 
 - **Neue Datendatei:** `indicator_breadth_correlations.csv` nennt je Phase die Rangkorrelation jedes Indikators mit den zwei Breitenmaßen, mit Intervall (`build_supplement.breitenmasse`, Test E8). Der Treiber kennt die neuen Eingaben des Supplements und schreibt die Datendateien neu, wenn sie sich ändern.
+- **Datendateien seit dem 29.12.2026:** Die führenden Begriffe der Topics stehen nur noch mit `build_supplement.py --begriffe` in den Dateien, solange sie nicht freigegeben sind; `topic_indicators.csv` nennt die Zahl der Publikationen je Topic; die README erklärt jede Spalte. `check_data_files.py` liegt jedem Satz bei und rechnet die Dateien nach (Test `test_datendateien.py`, D1 bis D6). Läufe vor V2.7 bekommen weder die Zahl noch das Skript, weil ihnen `zugehoerigkeiten.csv` fehlt.
 - **Auswertungen an fertigen Läufen** liegen in `auswertungen/`, unverändert gegenüber den Rechnungen (K-20261222, C-20261222, Z-20261226, V-20261228). Die Prüfungen der Phasenwahl an erfundenen Reihen liegen in `phasenschalter/pruefung/`.
 
 ## Stufen des Treibers

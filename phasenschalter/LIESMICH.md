@@ -46,6 +46,7 @@ python3 -I -B test_monte_carlo_baender.py
 python3 -I -B test_grenzverschiebung.py
 python3 -I -B test_referenzen.py
 python3 -I -B test_aufbereitung.py
+python3 -I -B test_datendateien.py
 python3 -I -B test_nullmodell_p.py
 python3 -I -B test_externe_validierung.py
 python3 -I -B test_uebergaenge.py
