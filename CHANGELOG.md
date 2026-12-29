@@ -2,6 +2,14 @@
 
 Ältere Versionen sind über die Git-Tags `v1.2` bis `v2.2` dokumentiert.
 
+## Nach v2.7.0
+
+- Die vierte Konfiguration heißt in Abbildungen, Datendateien und Tabellen Settled (vorher Complement), ihre Spalte in den
+  Datendateien des Supplements `m_settled`. In den Ergebnisdateien der Läufe bleibt der Schlüssel Complement, intern `m_latent`.
+- Neue Fassung `FigC1_stability_and_settings`: Topics, die unter anderen Einstellungen des Topicmodells und bei verschobenen
+  Grenzen wieder entstehen. `FigT1_transitions_and_expectation` zeigt zusätzlich die Erwartung des Hauptlaufs,
+  `Fig2_margin_and_noise` den Anteil unter den Nullmodellen. Kein Ergebnis ändert sich.
+
 ## v2.7.0
 
 Stand des Papers (in Vorbereitung). Es berichtet den Lauf H-20261222 für zwei Felder, Quantum Computing und photonische
