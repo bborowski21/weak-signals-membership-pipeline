@@ -136,7 +136,7 @@ def phasen_mit_ladungen(name: str) -> list:
 
 
 MEMB = ["m_ws", "m_trend", "m_ec", "m_latent"]
-MEMB_LABEL = dict(SIGNAL_NAMES)                    # Namen der Konfigurationen aus config (Emergent, Complement)
+MEMB_LABEL = dict(SIGNAL_NAMES)                    # Schluessel der Konfigurationen aus config; in den Abbildungen steht rp.CLASS_EN
 CLS = rp.CLASS_ORDER
 NOISE = [0.05, 0.10, 0.20]
 NOISE_MARKER = {0.05: "o", 0.10: "s", 0.20: "^"}
@@ -511,13 +511,14 @@ def fig2_margin_distribution(data: dict) -> None:
     rp.save(fig, "Fig2_margin_distribution", breite, OUT_DIR)
 
 
-def fig2_margin_and_noise(data: dict) -> dict:
+def fig2_margin_and_noise(data: dict, zufall: dict = None) -> dict:
     """Margin und Rauschen in einem Bild, je Fenster eine Spalte: oben die Verteilung der Margin wie in fig2_margin_distribution, unten
     die Kippwahrscheinlichkeit gegen die Margin wie in fig4_perturbation_flip (Stufe 10 % der Standardabweichung).
 
     Seit dem Paket A8 (27.12.2026): Das Paper zeigt beide Bilder zusammen, weil das untere den Grund fuer die Grenze der hybriden Zone
     liefert. Beide Zeilen haben dieselbe x-Achse. Unten steht je Zone das Mittel der Kippwahrscheinlichkeit, denn darauf bezieht sich
-    der Text (Abschnitt 4.5). Die zwei einzelnen Abbildungen bleiben daneben bestehen.
+    der Text (Abschnitt 4.5). Die zwei einzelnen Abbildungen bleiben daneben bestehen. zufall nennt je Fenster den mittleren Anteil der Topics
+    mit einer Margin ab 0,10 unter den Nullmodellen (Prozent, kleinster und groesster Wert); er steht als letzte Zeile im oberen Feld.
 
     Rueckgabe: je Fenster die gezeichneten Zahlen."""
     S = 0.1
@@ -554,8 +555,12 @@ def fig2_margin_and_noise(data: dict) -> dict:
         hybride_zone(a)
         a.hist(x, bins=bins, color=rp.feld_farbe(phase_feld(ph), "flaeche"), edgecolor="white", linewidth=0.3, zorder=2)
         a.axvline(x.median(), color=rp.TEXT, ls="--", lw=0.8, zorder=3)
+        null = ""
+        if zufall and ph in zufall:
+            u_, o_ = (f"{v:.0f}" for v in zufall[ph])
+            null = f"\n(null models: {u_ if u_ == o_ else u_ + ' to ' + o_}%)"
         a.text(0.98, 0.97, f"$n$ = {n} topics\nmedian {x.median():.3f}\nbelow 0.05: {100 * n05 / n:.0f}%\n0.05 to below 0.10: {100 * (n10 - n05) / n:.0f}%\n"
-                           f"at least 0.10: {100 * (n - n10) / n:.0f}%", transform=a.transAxes, ha="right", va="top", fontsize=rp.FS["annot"], color=rp.TEXT,
+                           f"at least 0.10: {100 * (n - n10) / n:.0f}%{null}", transform=a.transAxes, ha="right", va="top", fontsize=rp.FS["annot"], color=rp.TEXT,
                linespacing=1.3, bbox=kasten, zorder=4)
         a.annotate(phase_label(ph), xy=(0.0, 1.0), xycoords="axes fraction", xytext=(0, 5.0), textcoords="offset points",
                    fontsize=rp.FS["label"], fontweight="bold", ha="left", va="bottom", color=rp.TEXT, annotation_clip=False)
@@ -581,7 +586,8 @@ def fig2_margin_and_noise(data: dict) -> dict:
             rp.grid(ax)
         if not einzeln:
             rp.panel(a, "ABC"[k], x=-0.015)
-        werte[phase_label(ph)] = {"topics": n, "median": float(x.median()), "unter_005": n05, "unter_010": n10, "rauschen": mittel, "achse_bis": upper, "kipp_bis": oben}
+        werte[phase_label(ph)] = {"topics": n, "median": float(x.median()), "unter_005": n05, "unter_010": n10, "rauschen": mittel, "achse_bis": upper, "kipp_bis": oben,
+                                  **({"zufall": list(zufall[ph])} if zufall and ph in zufall else {})}
     axes[0, 0].set_ylabel("Number of topics")
     axes[1, 0].set_ylabel("Share of noise replicates in which\nthe dominant configuration changes")
     if einzeln:

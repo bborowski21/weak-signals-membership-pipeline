@@ -40,10 +40,10 @@ MEMB = ["m_ws", "m_trend", "m_ec", "m_latent"]
 # 30.09.: Spalte configuration traegt die Namen des Manuskripts (Entscheidung vom 06.09.), nicht mehr
 # "Weak signal", "Emerging concept", "Latent/mixed". 12.10.: Die zweite Konfiguration heisst im Manuskript
 # "Emergent", ihr Formelzeichen m_emergent; intern bleibt die Spalte m_ec. 7.12.: Die vierte Konfiguration
-# heisst im Manuskript "Complement" (vorher "Latent"); intern bleibt die Spalte m_latent.
-MEMB_LABEL = {"m_ws": "Weak Signal", "m_trend": "Trend", "m_ec": "Emergent", "m_latent": "Complement"}
-# 17.12. (Ben): In den Datendateien des Supplements heisst die Spalte der vierten Konfiguration m_complement.
-OUT_COL = {"m_ec": "m_emergent", "m_latent": "m_complement"}   # Spaltennamen der Datendateien wie im Manuskript
+# heisst im Manuskript "Settled" (bis 29.12.2026 "Complement", davor "Latent"); intern bleibt die Spalte m_latent.
+MEMB_LABEL = {"m_ws": "Weak Signal", "m_trend": "Trend", "m_ec": "Emergent", "m_latent": "Settled"}
+# In den Datendateien des Supplements heisst die Spalte der vierten Konfiguration m_settled (bis 29.12.2026 m_complement).
+OUT_COL = {"m_ec": "m_emergent", "m_latent": "m_settled"}   # Spaltennamen der Datendateien wie im Manuskript
 PHASES = {1: BASE_DIR / "output_phase1", 2: BASE_DIR / "output_phase2"}
 PHASE_YEARS = {1: "2000-2015", 2: "2016-2025"}
 IND_ORDER = [i for d in DIM_NAMES for i in INDICATOR_DIMENSIONS[d]]

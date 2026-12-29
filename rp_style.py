@@ -18,7 +18,7 @@ Palette (validiert mit dem dataviz-Validator, alle Paare, Weissflaeche):
     Emergent         #07519d  (Blau, L 0.44)
     Trend            #d6a20a  (Gold, L 0.74; Kontrast auf Weiss 2.3:1, deshalb
                               immer mit dunklem Rand oder Linientyp)
-    Complement       #808080  (Grau; vierte Konfiguration, bis 7.12.2026 "Latent")
+    Settled          #808080  (Grau; vierte Konfiguration, bis 7.12.2026 "Latent", bis 29.12.2026 "Complement")
     Schlechtestes CVD-Paar (protan/deutan) Delta E 11.8, Normalsicht >= 16.8;
     Graustufenwerte 100 / 68 / 160 / 128 (0 bis 255), also auch im Druck trennbar.
 Zweitkodierung ist Pflicht: Marker o / s / ^ / D, Linientypen -, --, -., :,
@@ -167,7 +167,8 @@ HYBRID_RAND = "#ebebeb"
 import config as _config
 _WS, _EM, _TR, _CO = (_config.SIGNAL_NAMES[c] for c in ("m_ws", "m_ec", "m_trend", "m_latent"))
 CLASS_ORDER = [_WS, _EM, _TR, _CO]
-CLASS_EN = {_WS: "Weak Signal", _EM: "Emergent", _TR: "Trend", _CO: "Complement"}   # Anzeige in den Abbildungen
+# Anzeige in den Abbildungen. Die vierte heisst im Paper seit dem 29.12.2026 "Settled"; ihr Schluessel in den Ergebnisdateien und im Code bleibt "Complement".
+CLASS_EN = {_WS: "Weak Signal", _EM: "Emergent", _TR: "Trend", _CO: "Settled"}
 CLASS_COLOR = {_WS: "#bb4717", _EM: "#07519d", _TR: "#d6a20a", _CO: "#808080"}
 CLASS_EDGE = {_WS: "#6e2a0d", _EM: "#032f5e", _TR: "#6b5000", _CO: "#4d4d4d"}   # dunkler Rand (Relief fuer Gold)
 CLASS_MARKER = {_WS: "o", _EM: "s", _TR: "^", _CO: "D"}

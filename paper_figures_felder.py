@@ -225,7 +225,7 @@ def lade_wiederkehr(pfad: Path, tabelle: Path = PHASENTABELLE) -> list:
             jahre = None
         anteile = {}
         for k in rp.CLASS_ORDER:
-            a = e["anteile"][rp.CLASS_EN[k]]
+            a = e["anteile"][k]                              # Schluessel der Ergebnisdateien, nicht der Name in den Abbildungen
             sp, lauf = spanne(a["clusterungen"]), 100.0 * float(a["hauptlauf"])
             klar = lauf < sp[0] - 0.02 or lauf > sp[2] + 0.02 or sp[0] + 0.02 < lauf < sp[2] - 0.02      # jenseits der Rundung auf vier Stellen
             assert not klar or bool(a["im_bereich"]) == (sp[0] <= lauf <= sp[2]), f"{feld} {nr} {k}: Angabe im_bereich passt nicht zu den Werten"
@@ -269,6 +269,11 @@ def lade_zufall(ueb: dict, pfad_csv: Path, pfad_json: Path) -> dict:
                     C = sum(r[SPALTE_DER_MATRIX[k]] for r in m.values())
                     je[k].append((100.0 * C / N, 100.0 * hypergeom.ppf(0.025, N, C, n) / n, 100.0 * hypergeom.ppf(0.975, N, C, n) / n))
         u["ws_zufall"] = {k: dict(zip(("erwartet", "unten", "oben"), (float(np.median(s)) for s in zip(*v)))) for k, v in je.items()}
+        lauf = next(z["run"] for z in roh if f"{z['from']}-{z['to']}" == paar)["matrix"]          # Erwartung des Hauptlaufs aus seiner eigenen Matrix
+        N, n = sum(v for r in lauf.values() for v in r.values()), sum(lauf["WS"].values())
+        for k, _ in ZIEL:
+            assert abs(100.0 * lauf["WS"][SPALTE_DER_MATRIX[k]] / n - u["ws_lauf"][k]) < 0.01, f"Paar {paar}: Matrix und Tabelle des Hauptlaufs passen nicht zusammen"
+            u["ws_zufall"][k]["erwartet_lauf"] = 100.0 * sum(r[SPALTE_DER_MATRIX[k]] for r in lauf.values()) / N
     return aus
 
 
@@ -276,7 +281,8 @@ def figT1_transitions(ueb: dict, out_dir: Path = None, tabelle: Path = None, zuf
     """Uebergaenge zwischen benachbarten Fenstern ueber die Clusterungen.
 
     Mit zufall=True (braucht lade_zufall) steht die zufaellige Paarung auch in (B), beide Teile haben dieselbe Skala, und ueber jeder
-    Konfiguration stehen Median und Erwartung als Zahl. Diese Fassung zeigt das Paper (Datei FigT1_transitions_and_expectation).
+    Konfiguration stehen Median und Erwartung als Zahl. Offene Rauten zeigen die Erwartung des Hauptlaufs: Sie weicht von der der
+    Clusterungen ab (Emergent 12,5 gegen 8 Prozent), und ohne sie wirkt der Hauptlauf auffaelliger, als er ist. Diese Fassung zeigt das Paper (Datei FigT1_transitions_and_expectation).
 
     (A) Anteil der Paare, die ihre Konfiguration behalten: Hauptlauf, Clusterungen, zufaellige Paarung.
     (B) Verbleib der Weak Signals mit Partner im Paar mit Urteil (beide Fenster mit mindestens 50 Topics); gibt es mehrere solche
@@ -291,8 +297,9 @@ def figT1_transitions(ueb: dict, out_dir: Path = None, tabelle: Path = None, zuf
     zf = ueb[pu].get("ws_zufall") if zufall and pu else None
     assert zf or not zufall, "FigT1 mit Erwartung in (B) braucht ein Paar mit zwei grossen Fenstern und seine Matrizen (lade_zufall)"
     if pu:
-        fig, (axa, axb) = rp.figure("double", height_mm=78, ncols=2, gridspec_kw={"width_ratios": [1.0, 1.12] if zf else [1.22, 1.0]})   # mit Zahlen ueber den vier Spalten braucht (B) mehr Breite
-        fig.subplots_adjust(left=0.062, right=0.985, top=0.86, bottom=0.20, wspace=0.25 if zf else 0.27)
+        hoehe = 82.0 if zf else 78.0                          # die Legende mit Erwartung des Hauptlaufs braucht zwei Zeilen
+        fig, (axa, axb) = rp.figure("double", height_mm=hoehe, ncols=2, gridspec_kw={"width_ratios": [1.0, 1.12] if zf else [1.22, 1.0]})   # mit Zahlen ueber den vier Spalten braucht (B) mehr Breite
+        fig.subplots_adjust(left=0.062, right=0.985, top=1.0 - (14.9 if zf else 10.9) / hoehe, bottom=15.6 / hoehe, wspace=0.25 if zf else 0.27)
     else:
         fig, axa = rp.figure("mid", height_mm=78)
         fig.subplots_adjust(left=0.085, right=0.98, top=0.86, bottom=0.20)
@@ -347,10 +354,11 @@ def figT1_transitions(ueb: dict, out_dir: Path = None, tabelle: Path = None, zuf
             if zf:
                 axb.add_patch(mpatches.Rectangle((i - 0.42, zf[k]["unten"]), 0.84, zf[k]["oben"] - zf[k]["unten"], facecolor=BAND_GRAU, edgecolor="none", zorder=1))
                 axb.plot([i - 0.42, i + 0.42], [zf[k]["erwartet"]] * 2, color=rp.REF_LINE, lw=0.9, zorder=2)
+                axb.scatter([i - 0.30], [zf[k]["erwartet_lauf"]], s=(punkt * 1.05) ** 2, marker="D", facecolor="white", edgecolor=rp.TEXT, linewidth=0.7, zorder=5)
                 axb.text(i, ymaxb * 0.985, f"median {med:.0f}%\nexpected {zf[k]['erwartet']:.0f}%", ha="center", va="top", fontsize=rp.FS["annot"], color=rp.TEXT, linespacing=1.25)
             else:
                 axb.text(i + 0.40, med, f"{med:.0f}%", ha="left", va="center", fontsize=rp.FS["annot"], color=rp.TEXT)
-            axb.scatter([i - 0.30], [u["ws_lauf"][k]], s=(punkt * 1.25) ** 2, marker="D", facecolor=rp.TEXT, edgecolor="white", linewidth=0.5, zorder=5)
+            axb.scatter([i - 0.30], [u["ws_lauf"][k]], s=(punkt * 1.25) ** 2, marker="D", facecolor=rp.TEXT, edgecolor="white", linewidth=0.5, zorder=6)
             werte["B"][k] = {"lauf": u["ws_lauf"][k], "median": med, "min": float(v.min()), "max": float(v.max()), **({"zufall": zf[k]} if zf else {})}
         werte["B"]["paar"] = pu
         axb.set_xticks(range(len(ZIEL)))
@@ -370,11 +378,13 @@ def figT1_transitions(ueb: dict, out_dir: Path = None, tabelle: Path = None, zuf
     griffe = [Line2D([0], [0], color="none", marker="D", markerfacecolor=rp.TEXT, markeredgecolor="white", markeredgewidth=0.5, markersize=punkt * 1.25, label="Main analysis"),
               Line2D([0], [0], color="none", marker="o", markerfacecolor=farbe, markeredgecolor="white", markeredgewidth=0.4, markersize=punkt,
                      label=f"Clusterings with other random seeds ($n$ = {ncl})")]
+    if zf:
+        griffe.insert(1, Line2D([0], [0], color="none", marker="D", markerfacecolor="white", markeredgecolor=rp.TEXT, markeredgewidth=0.7, markersize=punkt * 1.05, label="Main analysis, expected (B)"))
     if pu:
         griffe += [Line2D([0], [0], color=rp.TEXT, lw=1.0, label="Median of the clusterings (B)"), _BandGriff(label="Random pairing: expectation and 95% range" + ("" if zf else " (A)"))]
     else:
         griffe += [_BandGriff(label="Random pairing: expectation and 95% range")]
-    fig.legend(handles=griffe, loc="upper center", ncol=len(griffe), bbox_to_anchor=(0.50, 1.0), columnspacing=1.6,   # fuellt die Breite fast aus
+    fig.legend(handles=griffe, loc="upper center", ncol=3 if zf else len(griffe), bbox_to_anchor=(0.50, 1.0), columnspacing=1.6,   # eine Zeile fuellt die Breite fast aus
                handler_map={_BandGriff: _BandZeichner()})
     pruefe_layout(fig, "FigT1")
     rp.save(fig, "FigT1_transitions_and_expectation" if zf else "FigT1_transitions_across_clusterings", breite, out_dir or OUT_DIR,
@@ -550,8 +560,137 @@ def figW2_phase_selection(pw: dict, out_dir: Path = None) -> dict:
 
 
 # ------------------------------------------------------------------ FigC1
+# Einstellungen des Topicmodells in Teil B: Name in sensitivity_parameter_hparam.csv, kleinere Werte, Wert des Hauptlaufs, groessere Werte, Beschriftung
+EINSTELLUNGEN = [("hdbscan_min_cluster_size", (15, 20), 25, (30, 40), "Minimum cluster size\n15, 20 | 30, 40"),
+                 ("hdbscan_min_samples", (5,), 8, (12,), "Minimum samples\n5 | 12"),
+                 ("umap_n_neighbors", (10,), 15, (30,), "Neighbours in the reduction\n10 | 30")]
+GRENZEN_NAME = "Phase boundaries, one year\nearlier | later"
+
+
+def lade_einstellungen(fenster: list, gv: list) -> list:
+    """Je Fenster der Gruppe der Anteil der Topics des Hauptlaufs, die unter anderen Einstellungen wieder entstehen (Prozent):
+    aus sensitivity_parameter_hparam.csv im Ordner der Phase (Spalte share_topics_recovered) und, fuer die um ein Jahr verschobenen
+    Grenzen, aus lade_grenzverschiebung. Massstab ist die Spanne ueber die Clusterungen mit anderen Startwerten."""
+    aus = []
+    for f in fenster:
+        t = pd.read_csv(f["ordner"] / "sensitivity_parameter_hparam.csv")
+        fehlt = {"param", "value", "control", "share_topics_recovered"} - set(t.columns)
+        assert not fehlt, f"{f['ordner'].name}/sensitivity_parameter_hparam.csv: Spalten fehlen: {sorted(fehlt)}"
+
+        def anteil(param, wert):
+            z = t[(t["param"] == param) & (t["value"].astype(float) == float(wert))]
+            assert len(z) == 1, f"{f['ordner'].name}: erwartet eine Zeile fuer {param} = {wert}, gefunden {len(z)}"
+            return 100.0 * float(z["share_topics_recovered"].iloc[0]), str(z["control"].iloc[0])
+        reihen = []
+        for param, kleiner, eigen, groesser, name in EINSTELLUNGEN:
+            wert, kontrolle = anteil(param, eigen)
+            assert kontrolle == "yes" and abs(wert - 100.0) < 1e-9, f"{f['ordner'].name}: {param} = {eigen} ist nicht die Einstellung des Hauptlaufs"
+            reihen.append({"param": param, "name": name, "links": {str(w): anteil(param, w)[0] for w in kleiner}, "rechts": {str(w): anteil(param, w)[0] for w in groesser}})
+        g = [e for e in gv if e["feld"] == f["feld"] and e["nr"] == f["nr"]]
+        assert len(g) == 1, f"{f['feld']}, Phase {f['nr']}: keine Ergebnisse der verschobenen Grenzen"
+        reihen.append({"param": "phase_boundaries", "name": GRENZEN_NAME, "links": {"-1": g[0]["wieder"]["frueher"]}, "rechts": {"1": g[0]["wieder"]["spaeter"]}})
+        aus.append({"feld": f["feld"], "kurz": f["kurz"], "nr": f["nr"], "jahre": f["jahre"], "topics": g[0]["topics"], "clusterungen": g[0]["clusterungen"],
+                    "startwerte": g[0]["wieder"]["spanne"], "reihen": reihen})
+    return aus
+
+
+def _wieder_entstanden(ax, wk: list, punkt: float, breite: float, ab: float) -> None:
+    """Teil A von FigC1: Anteil der Topics, die wieder entstehen, und der wieder entstandenen mit derselben Konfiguration."""
+    n = len(wk)
+    ax.set_ylim(n - 0.5, -0.5); ax.set_xlim(0, 100)
+    for i, e in enumerate(wk):
+        k_ = FELD_KURZ.get(e["feld"], e["feld"])
+        for reihe, y, linie, marke in (("wieder", i - ab, rp.feld_farbe(k_, "spanne"), dict(marker="o", facecolor=rp.feld_farbe(k_), edgecolor="white", linewidth=0.4, s=punkt ** 2)),
+                                       ("gleich", i + ab, rp.feld_farbe(k_, "hell"), dict(marker="s", facecolor="white", edgecolor=rp.feld_farbe(k_), linewidth=0.9, s=(punkt * 0.86) ** 2))):
+            lo, med, hi = e[reihe]
+            ax.plot([lo, hi], [y, y], color=linie, lw=breite, solid_capstyle="butt", zorder=2)
+            ax.scatter([med], [y], zorder=4, **marke)
+            ax.text(lo - 2.2, y, f"{med:.0f}", ha="right", va="center", fontsize=rp.FS["annot"], color=rp.TEXT)
+    ax.set_yticks(range(n))
+    ax.set_yticklabels([f"{FELD_KURZ.get(e['feld'], e['feld'])}, {jahre_text(*e['jahre']) if e['jahre'] else 'phase ' + str(e['nr'])}\n{e['topics']} topics" for e in wk],
+                       linespacing=1.2)
+    ax.tick_params(axis="y", length=0, pad=4)
+    ax.xaxis.set_major_locator(FixedLocator([0, 25, 50, 75, 100]))
+    ax.set_xlabel("Share (%)")
+    rp.grid(ax, "x")
+    for i in range(1, n):                                     # Linie zwischen den Feldern
+        if wk[i]["feld"] != wk[i - 1]["feld"]:
+            ax.axhline(i - 0.5, color=rp.REF_LINE, lw=0.5, zorder=1)
+
+
+def _griffe_wieder(kurz: list, punkt: float, breite: float) -> list:
+    return [(rp.je_feld(kurz, lambda k: Line2D([0], [0], color=rp.feld_farbe(k, "spanne"), lw=breite, marker="o", markerfacecolor=rp.feld_farbe(k), markeredgecolor="white",
+                                               markeredgewidth=0.4, markersize=punkt)), "Topics of the main analysis that recur (A)"),
+            (rp.je_feld(kurz, lambda k: Line2D([0], [0], color=rp.feld_farbe(k, "hell"), lw=breite, marker="s", markerfacecolor="white", markeredgecolor=rp.feld_farbe(k),
+                                               markeredgewidth=0.9, markersize=punkt * 0.86)), "Recurring topics with the same dominant configuration (A)")]
+
+
+def figC1_stability_and_settings(wk: list, ein: list, out_dir: Path = None) -> dict:
+    """Stabilitaet der Topics, wie das Paper sie seit dem 29.12.2026 zeigt (Datei FigC1_stability_and_settings).
+
+    (A) wie in figC1_stability: Topics, die bei anderem Startwert wieder entstehen, und darunter die mit derselben Konfiguration.
+    (B) je grossem Fenster der Anteil der Topics des Hauptlaufs, die unter einer anderen Einstellung des Topicmodells oder bei
+        verschobenen Grenzen wieder entstehen; dahinter die Spanne und der Median ueber die Clusterungen mit anderen Startwerten.
+        Dreiecke nach links: kleinerer Wert oder Grenzen ein Jahr frueher; nach rechts, offen: groesserer Wert oder ein Jahr spaeter.
+    Die Anteile der Konfigurationen, die figC1_stability in (B) zeigt, stehen im Paper in Table 4."""
+    n, m = len(wk), len(ein)
+    ncl = {e["clusterungen"] for e in wk} | {e["clusterungen"] for e in ein}
+    assert len(ncl) == 1, f"Fenster mit verschieden vielen Clusterungen: {sorted(ncl)}"
+    ncl = ncl.pop()
+    wieder = {(e["feld"], e["nr"]): e["wieder"] for e in wk}
+    for e in ein:                                             # zwei Dateien nennen dieselbe Spanne; sie muessen uebereinstimmen
+        assert np.allclose(e["startwerte"], wieder[(e["feld"], e["nr"])], atol=0.06), f"{e['feld']}, Phase {e['nr']}: Spanne der Clusterungen in den Dateien verschieden"
+    hoehe, B = 33.5 + 9.4 * n, rp.WIDTH_MM["double"]
+    fig, axes = rp.figure("double", height_mm=hoehe, ncols=1 + m)
+    axa, axb = axes[0], list(axes[1:])
+    punkt, breite, ab = 4.2, 2.6, 0.17
+    unten, oben = 13.5 / hoehe, 1.0 - 20.0 / hoehe
+    links_a, breit_a, links_b, rechts, spalt = 27.0 / B, 44.0 / B, 109.5 / B, 1.0 - 3.4 / B, 6.0 / B
+    breit_b = (rechts - links_b - (m - 1) * spalt) / m
+    axa.set_position([links_a, unten, breit_a, oben - unten])
+    for j, ax in enumerate(axb):
+        ax.set_position([links_b + j * (breit_b + spalt), unten, breit_b, oben - unten])
+    _wieder_entstanden(axa, wk, punkt, breite, ab)
+    rp.panel(axa, "A", x=-0.015)
+    feldname(axa, "Other random seeds")
+    namen = [r_["name"] for r_ in ein[0]["reihen"]]
+    for ax, e in zip(axb, ein):
+        assert [r_["name"] for r_ in e["reihen"]] == namen
+        lo, med, hi = e["startwerte"]
+        ax.set_xlim(0, 100); ax.set_ylim(len(namen) - 0.5, -0.5)
+        ax.axvspan(lo, hi, color=rp.feld_farbe(e["kurz"], "spanne"), lw=0, zorder=1)
+        ax.axvline(med, color=rp.feld_farbe(e["kurz"]), lw=1.1, zorder=2)
+        for i, r_ in enumerate(e["reihen"]):
+            ax.scatter(list(r_["links"].values()), [i - 0.13] * len(r_["links"]), s=(punkt * 1.25) ** 2, marker="<", facecolor=rp.TEXT, edgecolor="white", linewidth=0.5, zorder=5)
+            ax.scatter(list(r_["rechts"].values()), [i + 0.13] * len(r_["rechts"]), s=(punkt * 1.25) ** 2, marker=">", facecolor="white", edgecolor=rp.TEXT, linewidth=0.8, zorder=5)
+        ax.set_yticks(range(len(namen)))
+        ax.set_yticklabels(namen if ax is axb[0] else [""] * len(namen), linespacing=1.2)
+        ax.tick_params(axis="y", length=0, pad=4)
+        ax.xaxis.set_major_locator(FixedLocator([0, 50, 100]))
+        rp.grid(ax, "x")
+        feldname(ax, f"{e['kurz']}, {jahre_text(*e['jahre'])}")
+    rp.panel(axb[0], "B", x=-0.03)
+    fig.canvas.draw()
+    grund = axa.xaxis.label.get_window_extent(fig.canvas.get_renderer()).y0 / fig.bbox.height
+    fig.text((links_b + rechts) / 2.0, grund, "Topics of the main analysis that recur (%)", ha="center", va="bottom", fontsize=rp.FS["label"], color=rp.TEXT)
+    fig.text(0.008, 2.2 / hoehe, f"(A) Marks: median. Bars: range\nof the {ncl} clusterings.", ha="left", va="bottom", fontsize=rp.FS["annot"], color=rp.TEXT_MUTED, style="italic", linespacing=1.2)
+    kurz = [FELD_KURZ.get(e["feld"], e["feld"]) for e in wk]
+    eintraege = _griffe_wieder(kurz, punkt, breite) + [
+        (rp.je_feld(kurz, lambda k: Line2D([0], [0], color=rp.feld_farbe(k, "spanne"), lw=breite + 2.4, solid_capstyle="butt", marker="|", markeredgecolor=rp.feld_farbe(k), markeredgewidth=1.2,
+                                           markersize=6.5)), f"Other random seeds ($n$ = {ncl}): range and median (B)"),
+        (Line2D([0], [0], color="none", marker="<", markerfacecolor=rp.TEXT, markeredgecolor="white", markeredgewidth=0.5, markersize=punkt * 1.25), "Smaller value, or boundaries one year earlier (B)"),
+        (Line2D([0], [0], color="none", marker=">", markerfacecolor="white", markeredgecolor=rp.TEXT, markeredgewidth=0.8, markersize=punkt * 1.25), "Larger value, or boundaries one year later (B)")]
+    rp.legende(fig, eintraege, loc="upper center", ncol=2, bbox_to_anchor=(0.5, 1.0), columnspacing=2.0, handlelength=2.8, handletextpad=0.9)
+    pruefe_layout(fig, "FigC1")
+    rp.save(fig, "FigC1_stability_and_settings", "double", out_dir or OUT_DIR, note=f"{n} Fenster, {ncl} Clusterungen je Fenster; andere Einstellungen und Grenzen fuer {m} Fenster")
+    werte = {f"{e['feld']}-{e['nr']}": {"topics": e["topics"], "jahre": e["jahre"], "wieder": e["wieder"], "gleich": e["gleich"]} for e in wk}
+    werte["einstellungen"] = {f"{e['feld']}-{e['nr']}": {"startwerte": e["startwerte"], **{r_["param"]: {**r_["links"], **r_["rechts"]} for r_ in e["reihen"]}} for e in ein}
+    werte["clusterungen"] = ncl
+    return werte
+
+
 def figC1_stability(wk: list, out_dir: Path = None) -> dict:
-    """Stabilitaet bei neuer Clusterung, eine Zeile je Fenster.
+    """Stabilitaet bei neuer Clusterung, eine Zeile je Fenster. Das Paper zeigt seit dem 29.12.2026 figC1_stability_and_settings.
 
     (A) Anteil der Topics des Hauptlaufs, die wieder entstehen, und Anteil der wieder entstandenen Topics mit derselben
         staerksten Konfiguration: Median und Spanne ueber die Clusterungen.
@@ -566,27 +705,11 @@ def figC1_stability(wk: list, out_dir: Path = None) -> dict:
     axa, luecke, axb = axes[0], axes[1], list(axes[2:])
     luecke.set_visible(False)
     punkt, breite, ab = 4.2, 2.6, 0.17
-    axa.set_ylim(n - 0.5, -0.5)
     wechsel = [i for i in range(1, n) if wk[i]["feld"] != wk[i - 1]["feld"]]
     werte = {}
 
     # ---- (A)
-    axa.set_xlim(0, 100)
-    for i, e in enumerate(wk):
-        k_ = FELD_KURZ.get(e["feld"], e["feld"])
-        for reihe, y, linie, marke in (("wieder", i - ab, rp.feld_farbe(k_, "spanne"), dict(marker="o", facecolor=rp.feld_farbe(k_), edgecolor="white", linewidth=0.4, s=punkt ** 2)),
-                                       ("gleich", i + ab, rp.feld_farbe(k_, "hell"), dict(marker="s", facecolor="white", edgecolor=rp.feld_farbe(k_), linewidth=0.9, s=(punkt * 0.86) ** 2))):
-            lo, med, hi = e[reihe]
-            axa.plot([lo, hi], [y, y], color=linie, lw=breite, solid_capstyle="butt", zorder=2)
-            axa.scatter([med], [y], zorder=4, **marke)
-            axa.text(lo - 2.2, y, f"{med:.0f}", ha="right", va="center", fontsize=rp.FS["annot"], color=rp.TEXT)
-    axa.set_yticks(range(n))
-    axa.set_yticklabels([f"{FELD_KURZ.get(e['feld'], e['feld'])}, {jahre_text(*e['jahre']) if e['jahre'] else 'phase ' + str(e['nr'])}\n{e['topics']} topics" for e in wk],
-                        linespacing=1.2)
-    axa.tick_params(axis="y", length=0, pad=4)
-    axa.xaxis.set_major_locator(FixedLocator([0, 25, 50, 75, 100]))
-    axa.set_xlabel("Share (%)")
-    rp.grid(axa, "x")
+    _wieder_entstanden(axa, wk, punkt, breite, ab)
     rp.panel(axa, "A", x=-0.015)
     feldname(axa, "Recurring topics")
 
@@ -606,12 +729,12 @@ def figC1_stability(wk: list, out_dir: Path = None) -> dict:
         rp.grid(ax, "x")
         feldname(ax, rp.CLASS_EN[k])
     rp.panel(axb[0], "B", x=-0.03)
-    for ax in [axa] + axb:
+    for ax in axb:
         for i in wechsel:                                    # Linie zwischen den Feldern
             ax.axhline(i - 0.5, color=rp.REF_LINE, lw=0.5, zorder=1)
     for i, e in enumerate(wk):
         werte[f"{e['feld']}-{e['nr']}"] = {"topics": e["topics"], "jahre": e["jahre"], "wieder": e["wieder"], "gleich": e["gleich"],
-                                             "anteile": {rp.CLASS_EN[k]: e["anteile"][k] for k in rp.CLASS_ORDER}}
+                                             "anteile": {k: e["anteile"][k] for k in rp.CLASS_ORDER}}
     werte["clusterungen"] = ncl
     werte["ausserhalb"] = sum(1 for e in wk for a in e["anteile"].values() if not a["im_bereich"])
 
@@ -624,10 +747,7 @@ def figC1_stability(wk: list, out_dir: Path = None) -> dict:
     fig.text(0.008, 2.2 / hoehe, f"Marks: median. Bars: range\nof the {ncl} clusterings.", ha="left", va="bottom", fontsize=rp.FS["annot"], color=rp.TEXT_MUTED,
              style="italic", linespacing=1.2)
     kurz = [FELD_KURZ.get(e["feld"], e["feld"]) for e in wk]
-    eintraege = [(rp.je_feld(kurz, lambda k: Line2D([0], [0], color=rp.feld_farbe(k, "spanne"), lw=breite, marker="o", markerfacecolor=rp.feld_farbe(k), markeredgecolor="white",
-                                                    markeredgewidth=0.4, markersize=punkt)), "Topics of the main analysis that recur (A)"),
-                 (rp.je_feld(kurz, lambda k: Line2D([0], [0], color=rp.feld_farbe(k, "hell"), lw=breite, marker="s", markerfacecolor="white", markeredgecolor=rp.feld_farbe(k),
-                                                    markeredgewidth=0.9, markersize=punkt * 0.86)), "Recurring topics with the same dominant configuration (A)"),
+    eintraege = _griffe_wieder(kurz, punkt, breite) + [
                  (Line2D([0], [0], color="none", marker="D", markerfacecolor=rp.TEXT, markeredgecolor="white", markeredgewidth=0.5, markersize=punkt * 1.2), "Main analysis (B)"),
                  (Line2D([0], [0], color=SPANNE_GRAU, lw=breite, marker="o", markerfacecolor="#8f8f8f", markeredgecolor="#4d4d4d", markeredgewidth=0.4, markersize=punkt),
                   f"Clusterings with other random seeds ($n$ = {ncl}) (B)")]
@@ -663,6 +783,22 @@ DATEI = {"Fig2N": "Fig2_margin_and_noise"}        # Abbildungen, deren Datei nic
 ANHANG = ("FigA2", "FigA3", "FigA4", "FigA5", "FigA6", "FigA7", "FigA9", "FigA10", "FigA11")
 
 
+def zufall_der_margin(fenster: list) -> dict:
+    """Je Fenster der Gruppe der mittlere Anteil der Topics mit einer Margin ab 0,10 unter den zwei Nullmodellen (Prozent, kleinster
+    und groesster Wert), aus nullmodel_summary_both_phases.csv im Ergebnisordner des Felds. Fehlt die Datei, bleibt das Fenster aus."""
+    aus = {}
+    for i, f in enumerate(fenster, start=1):
+        pfad = f["ordner"].parent / "nullmodel_summary_both_phases.csv"
+        if not pfad.is_file():
+            continue
+        t = pd.read_csv(pfad)
+        z = t[t["phase"] == f["nr"]]
+        assert sorted(z["model"]) == sorted(NULLMODELLE), f"{pfad.name}: erwartet je eine Zeile fuer {' und '.join(NULLMODELLE)} in Phase {f['nr']}"
+        w = sorted(100.0 * float(v) for v in z["null_share_clear_mean"])
+        aus[i] = (w[0], w[-1])
+    return aus
+
+
 def figM_manuskript_ueber_felder(fenster: list, out_dir: Path = None, nur=HAUPTTEXT) -> dict:
     """Abbildungen des Manuskripts fuer ein bis drei Fenster, auch aus verschiedenen Feldern: im Haupttext Fig2 (Margin), Fig2N
     (Margin und Kippwahrscheinlichkeit in einem Bild), Fig3 (Profile der Konfigurationen), Fig4 (Referenzkohaerenz), Fig5 (Kippwahrscheinlichkeit) und Fig6 (Ladungen), dazu auf Wunsch
@@ -685,7 +821,7 @@ def figM_manuskript_ueber_felder(fenster: list, out_dir: Path = None, nur=HAUPTT
             raise FileNotFoundError(f"{pr.phase_label(i)}: {', '.join(fehlt)} fehlt in {pr.PHASES[i]['dir']}")
     data = {i: pr.load_phase(i, begriffe=False) for i in pr.FENSTER}
     # Fig4 und Fig5: die Funktionen heissen in paper_figures_rp.py umgekehrt (dort erklaert), gewaehlt wird nach dem Dateinamen
-    jobs = {"Fig2": lambda: pr.fig2_margin_distribution(data), "Fig2N": lambda: pr.fig2_margin_and_noise(data), "Fig3": lambda: pr.fig3_class_profiles(data),
+    jobs = {"Fig2": lambda: pr.fig2_margin_distribution(data), "Fig2N": lambda: pr.fig2_margin_and_noise(data, zufall_der_margin(fenster)), "Fig3": lambda: pr.fig3_class_profiles(data),
             "Fig4": lambda: pr.fig5_ws_reference_coherence(data), "Fig5": lambda: pr.fig4_perturbation_flip(data), "Fig6": pr.fig6_efa_loadings,
             "FigA2": lambda: pr.figA2_extended_tem(data), "FigA3": pr.figA3_scree, "FigA4": pr.figA4_factor_correlations,
             "FigA5": lambda: [pr.figA5_indicator_correlations(i) for i in pr.FENSTER], "FigA6": lambda: pr.figA6_dimension_heatmap(data),
@@ -721,8 +857,8 @@ def figM_manuskript_ueber_felder(fenster: list, out_dir: Path = None, nur=HAUPTT
         werte["fenster"][f"{f['feld']}-{f['nr']}"] = {
             "name": pr.phase_label(i), "topics": n, "median_margin": float(m.median()),
             "unter_005": int((m < 0.05).sum()), "unter_010": int((m < 0.10).sum()),
-            "konfigurationen": {rp.CLASS_EN[c]: int((df["signal_type"] == c).sum()) for c in rp.CLASS_ORDER},
-            "profile": {rp.CLASS_EN[c]: [round(float(x), 6) for x in df[df["signal_type"] == c][pr.config.DIM_NAMES].mean()] for c in rp.CLASS_ORDER   # Reihenfolge der Ergebnisdateien
+            "konfigurationen": {c: int((df["signal_type"] == c).sum()) for c in rp.CLASS_ORDER},
+            "profile": {c: [round(float(x), 6) for x in df[df["signal_type"] == c][pr.config.DIM_NAMES].mean()] for c in rp.CLASS_ORDER   # Reihenfolge der Ergebnisdateien
                         if (df["signal_type"] == c).any()},
             "faktoren": k, "kmo": efa.get("kmo"),
             "ladungen": {str(z): [round(float(x), 6) for x in lad.loc[z]] for z in lad.index} if mit else None}
@@ -953,17 +1089,16 @@ def figN2_configuration_shares_null(nm: list, out_dir: Path = None) -> dict:
     oben = max(60, int(20 * np.ceil((100.0 * hoechster + 2.0) / 20.0 - 1e-9)))
     assert oben <= 100
     for ax, k in zip(axes, rp.CLASS_ORDER):
-        en = rp.CLASS_EN[k]
         ax.set_xlim(0, oben); ax.set_ylim(n - 0.5, -0.5)
         for i, e in enumerate(nm):
-            _null_baender(ax, i, e, lambda d, en=en: d["anteile"][en], 100.0)
-            ax.plot([100.0 * e["independent"]["anteile"][en]["beobachtet"]], [i], linestyle="none", marker="D", markerfacecolor=rp.CLASS_COLOR[k], markeredgecolor=rp.CLASS_EDGE[k],
+            _null_baender(ax, i, e, lambda d, k=k: d["anteile"][k], 100.0)
+            ax.plot([100.0 * e["independent"]["anteile"][k]["beobachtet"]], [i], linestyle="none", marker="D", markerfacecolor=rp.CLASS_COLOR[k], markeredgecolor=rp.CLASS_EDGE[k],
                     markeredgewidth=0.6, markersize=4.8, zorder=5)
         ax.xaxis.set_major_locator(FixedLocator(list(range(0, oben + 1, 20))))
         ax.set_xlabel("Share of topics (%)")
         ax.tick_params(axis="y", length=0, pad=4)
         rp.grid(ax, "x")
-        feldname(ax, en)
+        feldname(ax, rp.CLASS_EN[k])
         for i in wechsel:
             ax.axhline(i - 0.5, color=rp.REF_LINE, lw=0.5, zorder=1)
     axes[0].set_yticks(range(n))
@@ -1020,8 +1155,7 @@ def figB1_membership_bands(bel: dict, tabelle: Path = PHASENTABELLE, daten: Path
     import paper_figures_rp as pr
     spalte = {"Weak Signal": "m_ws", "Emergent": "m_ec", "Trend": "m_trend", "Complement": "m_latent"}
     klassen = list(rp.CLASS_ORDER)
-    name_en = {k: rp.CLASS_EN[k] for k in klassen}
-    assert set(name_en.values()) == set(spalte), f"Namen der Konfigurationen: {sorted(name_en.values())}"
+    assert set(klassen) == set(spalte), f"Schluessel der Konfigurationen: {sorted(klassen)}"
     reihenfolge = []
     for x in bel["topics"]:
         if x[:2] not in reihenfolge:
@@ -1047,7 +1181,7 @@ def figB1_membership_bands(bel: dict, tabelle: Path = PHASENTABELLE, daten: Path
             eigene.append({"feld": feld, "phase": phase, "topic": int(topic), "konfiguration": stark, "margin": werte[-1] - werte[-2], "lauf": m,
                            "band": {k: [float(band.loc[topic, f"{c}_p5"]), float(band.loc[topic, f"{c}_median"]), float(band.loc[topic, f"{c}_p95"])] for k, c in spalte.items()},
                            "gleich": 100.0 * float(band.loc[topic, "anteil_gleich_dominant"])})
-        eigene.sort(key=lambda z: ([name_en[k] for k in klassen].index(z["konfiguration"]), -z["margin"]))
+        eigene.sort(key=lambda z: (klassen.index(z["konfiguration"]), -z["margin"]))
         plan.append(("name", f"{f['kurz']}, {jahre_text(*f['jahre'])}", y)); y += 0.9
         for z in eigene:
             plan.append(("topic", z, y)); y += 1.0
@@ -1061,7 +1195,6 @@ def figB1_membership_bands(bel: dict, tabelle: Path = PHASENTABELLE, daten: Path
     fig.subplots_adjust(left=30.0 / B, right=1.0 - 17.0 / B, top=1.0 - kopf_mm / H, bottom=fuss_mm / H, wspace=0.10)
     punkt, breite = 3.6, 2.4
     for ax, k in zip(axes, klassen):
-        en = name_en[k]
         ax.set_xlim(-0.03, 1.03); ax.set_ylim(hoehe_einheiten - 0.4, -0.6)
         for art, was, yy in plan:
             if art == "name":
@@ -1069,16 +1202,16 @@ def figB1_membership_bands(bel: dict, tabelle: Path = PHASENTABELLE, daten: Path
                     ax.text(-0.03 - (30.0 - 1.5) / (ax.get_position().width * B) * 1.06, yy, was, ha="left", va="center", fontsize=rp.FS["label"], fontweight="bold",
                             color=rp.TEXT, clip_on=False)
                 continue
-            lo, med, hi = was["band"][en]
-            eigen = was["konfiguration"] == en
+            lo, med, hi = was["band"][k]
+            eigen = was["konfiguration"] == k
             ax.plot([lo, hi], [yy, yy], color=hell(rp.CLASS_COLOR[k], 0.45 if eigen else 0.72), lw=breite, solid_capstyle="butt", zorder=2)
             ax.plot([med, med], [yy - 0.30, yy + 0.30], color=rp.CLASS_EDGE[k] if eigen else rp.TEXT_MUTED, lw=0.8, zorder=3)
-            ax.scatter([was["lauf"][en]], [yy], s=punkt ** 2, marker="D", facecolor=rp.TEXT if eigen else "white", edgecolor=rp.TEXT, linewidth=0.5, zorder=5)
+            ax.scatter([was["lauf"][k]], [yy], s=punkt ** 2, marker="D", facecolor=rp.TEXT if eigen else "white", edgecolor=rp.TEXT, linewidth=0.5, zorder=5)
         ax.xaxis.set_major_locator(FixedLocator([0, 0.5, 1.0]))
         ax.set_xticklabels(["0", "0.5", "1"])
         ax.tick_params(axis="y", length=0, pad=3)
         rp.grid(ax, "x")
-        feldname(ax, en)
+        feldname(ax, rp.CLASS_EN[k])
         ax.spines["left"].set_visible(False)
     axes[0].set_yticks([yy for art, _, yy in plan if art == "topic"])
     axes[0].set_yticklabels([f"T{was['topic']}" for art, was, _ in plan if art == "topic"])
@@ -1312,6 +1445,9 @@ def main() -> None:
     if will("FigC1"):
         assert a.wiederkehr, "FigC1 braucht --wiederkehr"
         zeichne("FigC1", lambda: figC1_stability(lade_wiederkehr(Path(a.wiederkehr), tabelle), out))
+        if a.grenze and a.gruppe:                             # mit den Ergebnissen anderer Einstellungen und verschobener Grenzen
+            zeichne("FigC1_einstellungen", lambda: figC1_stability_and_settings(
+                lade_wiederkehr(Path(a.wiederkehr), tabelle), lade_einstellungen(lade_gruppe(a.gruppe, tabelle, Path(a.daten) if a.daten else BASE_DIR), lade_grenzverschiebung(Path(a.grenze), felder, tabelle)), out))
     if will("FigM"):
         assert a.gruppe, "FigM braucht --gruppe"
         satz = {"haupttext": HAUPTTEXT, "anhang": ANHANG, "alle": HAUPTTEXT + ANHANG}[a.satz]

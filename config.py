@@ -159,6 +159,8 @@ MEMBERSHIP_LAMBDA_WP = 0.5
 # "Emerging Concept") und "Complement" (frueher "Latent" oder "Latent/Mixed"), in Abbildungen,
 # Tabellen, Berichten und Ausgaben. Die Spalten der Datendateien heissen weiter m_ws, m_trend,
 # m_ec, m_latent (so schreibt sie Schritt 2).
+# Seit dem 29.12.2026 heisst die vierte Konfiguration im Paper "Settled". Abbildungen (rp_style.CLASS_EN), Datendateien
+# und Tabellen des Supplements zeigen diesen Namen; in den Ergebnisdateien der Laeufe bleibt der Schluessel "Complement".
 # ---------------------------------------------------------------------------
 SIGNAL_NAMES = {"m_ws": "Weak Signal", "m_trend": "Trend", "m_ec": "Emergent", "m_latent": "Complement"}
 # Kurzformen fuer die Uebergangsmatrix zwischen zwei Phasen (step06)

@@ -187,7 +187,7 @@ def main():
            and t["period"].tolist() == ["1991-2002", "2003-2026"], "E6 KMO je Phase, mit Vermerk, ob Ladungen berichtet sind")
         z = pd.read_csv(tmp / "sup" / "topic_citation_indicators_without_2026.csv")
         ok(len(z) == 120 and z["phase"].unique().tolist() == [2] and (z["configuration_changed"] == "yes").sum() == 7
-           and z["configuration_without"].value_counts().to_dict() == {"Weak Signal": 113, "Complement": 7}
+           and z["configuration_without"].value_counts().to_dict() == {"Weak Signal": 113, "Settled": 7}
            and list(z.columns[:3]) == ["topic", "phase", "period"], "E6 Zitationsindikatoren ohne 2026 je Topic, Namen wie im Manuskript")
         ok("| `factor_analysis_suitability.csv` |" in text and "from a KMO of 0.6 | 2 |" in text
            and "Phase 2: 180 of 1000 publications left out, rank correlation DI4 0.97, IP2 0.88, dominant configuration changed for 7 of 120 "
