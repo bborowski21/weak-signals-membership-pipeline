@@ -101,6 +101,9 @@ def pruefe_feld(w, bsp, feld, n_phasen, n_publ, r):
     s = pd.read_csv(R / "supplement_rp" / "topic_memberships.csv")
     ok({p: set(g["topic"]) for p, g in s.groupby("phase")} == topics and len(s) == sum(map(len, topics.values()))
        and len(list((R / "supplement_rp").glob("indicator_correlations_phase*.csv"))) == n_phasen, f"C5 {feld}: Supplement mit allen {len(s)} Topics")
+    p = subprocess.run([sys.executable, "-I", "-B", str(R / "supplement_rp" / "check_data_files.py")], capture_output=True, text=True)
+    ok(p.returncode == 0 and f"{len(s)} topics checked, all values agree." in p.stdout and "keywords_top3" not in s.columns,
+       f"C5 {feld}: Datendateien ohne Begriffe, ihr Pruefskript rechnet alle Werte nach")
     if VOLL:
         noetig = ["perturbation_topics.csv", "nullmodel_replicates.csv", "standardisation_variants.csv"]
         da = {f.name for f in R.rglob("*.csv")}

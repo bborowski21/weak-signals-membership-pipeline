@@ -166,8 +166,8 @@ def main():
         text = supplement(["ohne", "ohne"], tmp / "sup_alt")
         ok(dateien(tmp / "sup_alt") == {"indicator_correlations_phase1.csv", "indicator_correlations_phase2.csv", "topic_indicators.csv",
                                         "topic_dimension_scores.csv", "topic_memberships.csv", "README_supplement.md"}
-           and "factor" not in text and "| 240 |\n\nColumns common" in text and text.endswith("topics.\n"),
-           "E6 nach den Regeln des berichteten Laufs: Dateien und README wie bisher")
+           and "factor" not in text and text.count("| 240 |\n") == 3 and "`publications`" not in text and "## Notes" not in text,
+           "E6 nach den Regeln des berichteten Laufs: Dateien wie bisher, README ohne die Zusaetze")
         je = pd.DataFrame({"DI4": gut["DI4"], "DI4_without": gut["DI4"] + 0.1, "IP2": gut["IP2"], "IP2_without": gut["IP2"] * 0.9,
                            "argmax_baseline": "m_ws", "argmax_without": ["m_latent"] * 7 + ["m_ws"] * 113,
                            "changed": [True] * 7 + [False] * 113, "margin": 0.2, "margin_without": 0.1})
@@ -190,8 +190,8 @@ def main():
            and z["configuration_without"].value_counts().to_dict() == {"Weak Signal": 113, "Settled": 7}
            and list(z.columns[:3]) == ["topic", "phase", "period"], "E6 Zitationsindikatoren ohne 2026 je Topic, Namen wie im Manuskript")
         ok("| `factor_analysis_suitability.csv` |" in text and "from a KMO of 0.6 | 2 |" in text
-           and "Phase 2: 180 of 1000 publications left out, rank correlation DI4 0.97, IP2 0.88, dominant configuration changed for 7 of 120 "
-               "topics." in text and "| 120 |\n\nColumns common" in text and "\u2014" not in text,
+           and "Phase 2 (2003-2026): 180 of 1,000 publications are left out. The rank correlation between the values with and without them is 0.97 for DI4 and "
+               "0.88 for IP2. The dominant configuration changes for 7 of 120 topics.\n" in text and "2026.csv` |" in text and "| 120 |\n" in text and "\n## Notes\n" in text and "\u2014" not in text,
            "E6 README nennt beide Tabellen und fasst die Wirkung zusammen")
 
         # E7: eine und vier Phasen; Tabellen ueber die Nummer des Topics verbunden; ersetzte Werte und ausgelassene Indikatoren im README
@@ -202,7 +202,7 @@ def main():
             (tmp / "gemischt" / f).write_text(z_[0] + "".join(reversed(z_[1:])), encoding="utf-8")
         supplement(["ohne"], tmp / "sup_eins")
         text = supplement(["gemischt"], tmp / "sup_gemischt")
-        ok(inhalt("sup_eins") == inhalt("sup_gemischt") and len(inhalt("sup_eins")) == 4 and "| 120 |" in text and "all phases" in text,
+        ok(inhalt("sup_eins") == inhalt("sup_gemischt") and len(inhalt("sup_eins")) == 4 and "| 1 | 1991-2002 | 120 |" in text and "| `indicator_correlations_phase1.csv` |" in text,
            "E7 eine Phase; andere Reihenfolge der Zeilen in zwei Dateien aendert nichts")
         shutil.copytree(tmp / "ohne", tmp / "luecke")
         z_ = (tmp / "luecke" / "dimension_scores.csv").read_text(encoding="utf-8").splitlines(keepends=True)
@@ -220,11 +220,10 @@ def main():
         text = supplement(["ohne", "klein", "mit", "gemischt"], tmp / "sup_vier")
         t = pd.read_csv(tmp / "sup_vier" / "topic_indicators.csv")
         ok(t.groupby("phase").size().tolist() == [120, 21, 120, 120] and len(list((tmp / "sup_vier").glob("indicator_correlations_phase*.csv"))) == 4
-           and "| 381 |" in text and "all phases" in text, "E7 vier Phasen: jede Phase mit allen Topics, eine Korrelationstabelle je Phase")
-        ok("Indicator values in `topic_indicators.csv` that are not measurements. Phase 2 (2003-2010), not used in the memberships because they "
-           "could not be computed or hardly vary: DS1; missing values replaced by the median of the phase (out of 21 topics): IP2 for 2. "
-           "Phase 3 (2011-2018), missing values replaced by the median of the phase (out of 120 topics): EO1 for 3, EO5 for 1.\n" in text
-           and "Phase 1 (1991-2002)," not in text and "Phase 4 (" not in text.split("that are not measurements", 1)[1],
+           and "| 381 |" in text and "`indicator_correlations_phase1.csv` to `indicator_correlations_phase4.csv`" in text and "| 4 | 2019-2026 | 120 |" in text, "E7 vier Phasen: jede Phase mit allen Topics, eine Korrelationstabelle je Phase")
+        ok("filled in with the median of the phase. Phase 2 (2003-2010): DS1 left out; IP2 filled in for 2 of 21 topics. "
+           "Phase 3 (2011-2018): EO1 filled in for 3, EO5 filled in for 1 of 120 topics.\n" in text
+           and "Phase 1 (1991-2002):" not in text and "Phase 4 (" not in text.split("left out or filled in", 1)[1],
            "E7 README nennt ausgelassene Indikatoren und ersetzte Werte je Phase, sonst nichts")
 
         # E8: Rangkorrelationen mit den zwei Breitenmassen je Phase
@@ -239,7 +238,7 @@ def main():
         w = t.set_index(["phase", "breadth_of", "indicator"])["spearman_rho"]
         ok(len(t) == 72 and t["phase"].unique().tolist() == [3, 4] and t["period"].unique().tolist() == ["2011-2018", "2019-2026"]
            and abs(w[3, "references", bs.IND_ORDER[4]] - 0.104) < 1e-9 and abs(w[4, "citing literature", bs.IND_ORDER[17]] - 0.717) < 1e-9
-           and t["ci_low"].eq(-0.1235).all() and "| `indicator_breadth_correlations.csv` |" in text and "| 72 |\n\nColumns common" in text,
+           and t["ci_low"].eq(-0.1235).all() and "| `indicator_breadth_correlations.csv` |" in text and "| 72 |\n" in text,
            "E8 je Phase 18 Indikatoren mal zwei Breitenmasse, Werte an ihrem Platz")
         z_ = (tmp / "mit" / "external_validation_corr_bootstrap.csv").read_text(encoding="utf-8").splitlines(keepends=True)
         (tmp / "mit" / "external_validation_corr_bootstrap.csv").write_text("".join(z_[:-1]), encoding="utf-8")

@@ -1255,10 +1255,11 @@ def stufe_supplement(ctx):
     """Datendateien des Supplements, einmal je Feld ueber alle Phasen (wie S im berichteten Lauf)."""
     F = ctx.F
     vorher = ("m.PHASES = {" + ", ".join(f"{ph.nr}: R / {ph.ausgabe!r}" for ph in F.phasen) + "}\n"
-              "m.PHASE_YEARS = {" + ", ".join(f"{ph.nr}: '{ph.jahr_min}-{ph.jahr_max}'" for ph in F.phasen) + "}\n")
+              "m.PHASE_YEARS = {" + ", ".join(f"{ph.nr}: '{ph.jahr_min}-{ph.jahr_max}'" for ph in F.phasen) + "}\n"
+              + (f"m.FELD = {F.kurz!r}\n" if F.kurz else ""))
     versuche(ctx, f"[{F.variante}] S", "Datendateien des Supplements (build_supplement.py)",
              spec(ctx, "build_supplement", ["--out", ctx.R / "supplement_rp"], vorher=vorher,
-                  eingaben=aus_ergebnis(ctx, F.phasen, ["topic_keywords.csv", "signal_memberships.csv", "dimension_scores.csv",
+                  eingaben=aus_ergebnis(ctx, F.phasen, ["signal_memberships.csv", "dimension_scores.csv", "zugehoerigkeiten.csv",
                                                         indikator_datei(ctx)] + (["efa_summary.json", "sensitivity_latency_topics.csv",
                                                                                   "sensitivity_latency_indicators.csv",
                                                                                   "schritt2_18_ergebnis.json",
