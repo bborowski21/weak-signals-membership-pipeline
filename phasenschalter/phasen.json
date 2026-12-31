@@ -1,7 +1,7 @@
 {
  "version": 1,
- "stand": "2026-12-22",
- "hinweis": "Phasentabelle fuer den Phasenschalter (Fahrplan Rang 8). Pfade relativ zum Pipelineordner. Der Eintrag quantum_bisher gibt die zwei festen Phasen des berichteten Laufs v2.5.2 wieder. Die Felder quantum und pic gehoeren zum Lauf H-20261222 auf der Lieferung vom Dezember 2026; ihre Werte stehen in Teil 2b und Nachtrag 1. pic_ohne_gemeinsame ist die Kontrollrechnung K-20261222 dazu. Die Felder mit _frueher und _spaeter im Namen gehoeren zum Lauf G-20261223: dieselben Daten wie quantum und pic, alle Phasengrenzen ein Jahr frueher oder spaeter (Robustheit gegenueber der Phasengrenze, grenzverschiebung.py). Die Eintraege mit _test im Namen gehoeren zu den Funktionstests T-20261217 und T-20261218 auf der Lieferung vom 16.12.2026 und sind kein Teil des Papers.",
+ "stand": "2026-12-31",
+ "hinweis": "Phasentabelle fuer den Phasenschalter (Fahrplan Rang 8). Pfade relativ zum Pipelineordner. Der Eintrag quantum_bisher gibt die zwei festen Phasen des berichteten Laufs v2.5.2 wieder. Die Felder quantum und pic gehoeren zum Lauf H-20261222 auf der Lieferung vom Dezember 2026; ihre Werte stehen in Teil 2b und Nachtrag 1. pic_ohne_gemeinsame ist die Kontrollrechnung K-20261222 dazu. Die Felder mit _frueher und _spaeter im Namen gehoeren zum Lauf G-20261223: dieselben Daten wie quantum und pic, alle Phasengrenzen ein Jahr frueher oder spaeter (Robustheit gegenueber der Phasengrenze, grenzverschiebung.py). Das Feld quantum_fenster gehoert zum Lauf FE-20261231: dieselben Daten wie quantum, geschnitten in feste Fuenfjahresfenster (zweiter Schnitt der Zeit); Daten, Einheiten und Abgleich stammen aus dem Tor F-20261231. Die Eintraege mit _test im Namen gehoeren zu den Funktionstests T-20261217 und T-20261218 auf der Lieferung vom 16.12.2026 und sind kein Teil des Papers.",
  "felder": {
   "quantum_bisher": {
    "beschreibung": "Quantum Computing, berichteter Lauf v2.5.2 mit den Fenstern 2000 bis 2015 und 2016 bis 2025",
@@ -175,6 +175,36 @@
      "ausgabe": "output_phase1", "v26": {"neu_ab": 2005, "kohorte_ab": 2022}}
    ],
    "paare": []
+  },
+  "quantum_fenster": {
+   "kurz": "QC",
+   "beschreibung": "Lauf FE-20261231 (feste Fuenfjahresfenster als zweiter Schnitt der Zeit), kein eigenes Feld: dieselben Daten wie im Eintrag quantum, aber in Fenstern von je fuenf Jahren (2003 bis 2007, 2008 bis 2012, 2013 bis 2017, 2018 bis 2022). Das Fenster 2003 bis 2007 ist die Phase 2 des Laufs H-20261222. Alles andere gleich. Daten, Einheiten und Abgleich stammen aus dem Tor F-20261231, das mit einer eigenen Tabelle neben seinem Startskript gerechnet hat; mit diesem Eintrag kommen die Zugehoerigkeiten und die Uebergaenge dazu",
+   "synthetisch": false,
+   "wurzel": "output_lauf_F-20261231_quantum_fenster",
+   "variante": "prior",
+   "jahre_feld": {"y_min": 1991, "y_max": 2026, "y_cutoff": 2026, "current_year": 2026,
+                  "grund": "Jahre des Feldes wie im Eintrag quantum, damit alles andere gleich bleibt. Die Jahre bis 2002 und ab 2023 gehoeren zu keinem Fenster"},
+   "kati": {"art": "je_feld", "ordner": "Lieferung_2026-12/quantum", "tag": "quantum", "refs": "QC_quantum References.csv",
+            "beleg": "Lieferung_2026-12/quantum/beleg.json"},
+   "phasen": [
+    {"nr": 1, "jahre": [2003, 2007], "label": "QC Fenster 1 (2003-2007)", "publikationen": 4995,
+     "daten_roh": "wos_qc_fenster1_2003_2007.csv", "daten_bereinigt": "wos_qc_fenster1_2003_2007_clean.csv",
+     "ausgabe": "output_phase1", "v26": {"neu_ab": 2006, "kohorte_ab": 2003}},
+    {"nr": 2, "jahre": [2008, 2012], "label": "QC Fenster 2 (2008-2012)", "publikationen": 8163,
+     "daten_roh": "wos_qc_fenster2_2008_2012.csv", "daten_bereinigt": "wos_qc_fenster2_2008_2012_clean.csv",
+     "ausgabe": "output_phase2", "v26": {"neu_ab": 2011, "kohorte_ab": 2008}},
+    {"nr": 3, "jahre": [2013, 2017], "label": "QC Fenster 3 (2013-2017)", "publikationen": 11234,
+     "daten_roh": "wos_qc_fenster3_2013_2017.csv", "daten_bereinigt": "wos_qc_fenster3_2013_2017_clean.csv",
+     "ausgabe": "output_phase3", "v26": {"neu_ab": 2016, "kohorte_ab": 2013}},
+    {"nr": 4, "jahre": [2018, 2022], "label": "QC Fenster 4 (2018-2022)",
+     "daten_roh": "wos_qc_fenster4_2018_2022.csv", "daten_bereinigt": "wos_qc_fenster4_2018_2022_clean.csv",
+     "ausgabe": "output_phase4", "v26": {"neu_ab": 2021, "kohorte_ab": 2018}}
+   ],
+   "paare": [
+    {"von": 1, "nach": 2, "ausgabe": "output_cross_phase_12"},
+    {"von": 2, "nach": 3, "ausgabe": "output_cross_phase_23"},
+    {"von": 3, "nach": 4, "ausgabe": "output_cross_phase_34"}
+   ]
   },
   "pic_test": {
    "beschreibung": "Funktionstest T-20261217 (17.12.2026), kein Teil des Papers: PIC, Lieferung vom 16.12.2026, nur Zeitschriftenbeitraege bis 2026. Phasen nach den Bruchpunkten vom 27.11. (2002, 2011, 2023; Bruchjahr in der frueheren Phase); 2012 bis 2023 und 2024 bis 2026 zusammengelegt, weil DS2 A3 Dokumente ab dem vierten Jahr einer Phase zaehlt und eine Phase mit drei Jahren keines hat. Beginn mit dem ersten Jahr mit Abstract (1988)",
