@@ -7,6 +7,10 @@ Prior der Review-Abwesenheit (DS3), Einstellungen der Einheitenbildung, alternat
 UMAP, Indexierungslatenz, Wachstum am rechten Rand (IP1); dazu je Paar benachbarter Phasen das Gewicht im Abgleich
 (step05c_cross_phase_sensitivity). Entfallen sind die Parameter der Zugehoerigkeiten und das Weglassen einzelner
 Indikatoren (beides im Multiversum von Schritt 2) sowie die Zaehlung alternativer Phasengrenzen.
+
+Since V2.8 the analyses wiederkehr and uebergaenge share their clusterings (class Clusterungen): each UMAP seed is computed
+once, and the 18 indicator values per topic are kept for every clustering, so that another label can be counted later without
+a new run.
 """
 
 import pandas as pd
@@ -495,7 +499,45 @@ def random_seed_stability(embeddings_sbert: np.ndarray,
 
 
 
-def wiederkehr(rechner, seeds, melde=print) -> tuple:
+class Clusterungen:
+    """Further clusterings of a phase: one per UMAP seed, with the settings of the run and all indicators computed anew.
+    wiederkehr() and uebergaenge() take them from here, so that each is computed once.
+
+    With output_dir, every clustering leaves two files in output_dir/clusterungen/:
+      werte_<seed>.csv      one row per topic: number of publications, the 18 indicator values, memberships, margin and
+                            dominant configuration (rechner.tabelle); werte_lauf.csv holds the same for the run itself
+      zuordnung_<seed>.npz  topic of every publication, in the order of the phase file (-1: no topic)
+    A calculator without neu_mit_werten() (the fakes of the tests, for instance) gives memberships only; then no files."""
+
+    def __init__(self, rechner, output_dir=None):
+        self.rechner, self.speicher, self.ordner = rechner, {}, None
+        if output_dir is not None and hasattr(rechner, "neu_mit_werten"):
+            self.ordner = Path(output_dir) / "clusterungen"
+            self.ordner.mkdir(parents=True, exist_ok=True)
+            self._schreibe("lauf", rechner.labels, rechner.indikatoren(), rechner.gueltige_plaetze(), rechner.basis())
+
+    def _schreibe(self, name, labels, X, gueltig, memb):
+        self.rechner.tabelle(labels, X, gueltig, memb).to_csv(self.ordner / f"werte_{name}.csv")
+        np.savez_compressed(self.ordner / f"zuordnung_{name}.npz", topic=np.asarray(labels, dtype=np.int32))
+
+    def hole(self, seed):
+        """Assignment of the publications and memberships of the new topics for a seed; memberships None without topics."""
+        if seed not in self.speicher:
+            import hdbscan
+            from config import UMAP_N_NEIGHBORS, HDBSCAN_CLUSTER_METHOD
+            red, memb = umap_reduktion(self.rechner.emb, UMAP_N_NEIGHBORS, seed), None
+            b = hdbscan.HDBSCAN(min_cluster_size=HDBSCAN_MIN_CLUSTER_SIZE, min_samples=HDBSCAN_MIN_SAMPLES,
+                                cluster_selection_method=HDBSCAN_CLUSTER_METHOD).fit_predict(red)
+            if (b >= 0).any() and self.ordner is None:
+                memb = self.rechner.neu(b, red)
+            elif (b >= 0).any():
+                X, gueltig, memb = self.rechner.neu_mit_werten(b, red)
+                self._schreibe(seed, b, X, gueltig, memb)
+            self.speicher[seed] = (b, memb)
+        return self.speicher[seed]
+
+
+def wiederkehr(rechner, seeds, melde=print, clusterungen=None) -> tuple:
     """Wie oft entsteht jedes Topic des Laufs mit anderen Startwerten von UMAP wieder, und mit welcher staerksten
     Konfiguration? Je Startwert neue Einheiten mit den Einstellungen des Laufs und alle Indikatoren neu (rechner.neu).
     Wieder entstanden ist ein Topic, wenn ein neues Topic mit ihm eine Ueberlappung (Jaccard) ab
@@ -506,9 +548,7 @@ def wiederkehr(rechner, seeds, melde=print) -> tuple:
       n_same_configuration   davon mit derselben staerksten Konfiguration wie im Lauf
       n_m_ws ... n_m_latent  davon mit dieser staerksten Konfiguration
       share_m_ws ...         je Startwert: Anteil der neuen Topics mit dieser staerksten Konfiguration"""
-    import hdbscan
-    from config import UMAP_N_NEIGHBORS, HDBSCAN_CLUSTER_METHOD
-
+    clusterungen = Clusterungen(rechner) if clusterungen is None else clusterungen
     a, basis, seeds = np.asarray(rechner.labels), rechner.basis(), list(seeds)
     ta = np.unique(a[a >= 0])
     if ta.tolist() != list(basis.index):
@@ -519,13 +559,11 @@ def wiederkehr(rechner, seeds, melde=print) -> tuple:
     neu = np.full((len(ta), len(seeds)), "", dtype=object)
     laeufe = []
     for k, seed in enumerate(seeds):
-        red = umap_reduktion(rechner.emb, UMAP_N_NEIGHBORS, seed)
-        b = hdbscan.HDBSCAN(min_cluster_size=HDBSCAN_MIN_CLUSTER_SIZE, min_samples=HDBSCAN_MIN_SAMPLES,
-                            cluster_selection_method=HDBSCAN_CLUSTER_METHOD).fit_predict(red)
+        b, memb = clusterungen.hole(seed)
         z = {"seed": seed, "n_topics": len(set(b[b >= 0])), "n_noise": int((b == -1).sum()), "ari": float(adjusted_rand_score(a, b)),
              **{n: w for n, w in wiederfinden(a, b, False).items() if n != "control"}}
-        if (b >= 0).any():
-            memb, tb, beide = rechner.neu(b, red), np.unique(b[b >= 0]), (a >= 0) & (b >= 0)
+        if memb is not None:
+            tb, beide = np.unique(b[b >= 0]), (a >= 0) & (b >= 0)
             neu_art = memb[MEMBERSHIP_COLS].idxmax(axis=1).reindex(tb).to_numpy()
             schnitt = np.zeros((len(ta), len(tb)))
             np.add.at(schnitt, (np.searchsorted(ta, a[beide]), np.searchsorted(tb, b[beide])), 1)
@@ -558,7 +596,7 @@ def _digest_schreiben(pfad: Path, werte: dict, memb: pd.DataFrame, topk: int):
                         zentroide=np.asarray(werte["zentroide"], dtype=np.float64), begriffe=begriffe)
 
 
-def uebergaenge(rechner, seeds, output_dir: Path, melde=print) -> pd.DataFrame:
+def uebergaenge(rechner, seeds, output_dir: Path, melde=print, clusterungen=None) -> pd.DataFrame:
     """Kennwerte fuer die Uebergaenge ueber mehrere Clusterungen (Rechnung R2): je Startwert von UMAP neue Einheiten mit
     den Einstellungen des Laufs wie in wiederkehr(), alle Indikatoren neu (rechner.neu), dazu Begriffe und Zentroide je
     Topic (rechner.abgleichswerte). Je Clusterung entsteht output_dir/uebergaenge/clusterung_<Startwert>.npz, fuer die
@@ -567,9 +605,9 @@ def uebergaenge(rechner, seeds, output_dir: Path, melde=print) -> pd.DataFrame:
     Abbruch vor der ersten Clusterung.
 
     Rueckgabe: Tabelle je Clusterung mit der Zahl der Topics und den Anteilen der Konfigurationen."""
-    import hdbscan
-    from config import UMAP_N_NEIGHBORS, HDBSCAN_CLUSTER_METHOD, CTFIDF_TOP_N_WORDS
+    from config import CTFIDF_TOP_N_WORDS
 
+    clusterungen = Clusterungen(rechner) if clusterungen is None else clusterungen
     probe = rechner.abgleichswerte_selbsttest()
     if not probe["bestanden"]:
         raise SystemExit("uebergaenge: Die Begriffe fuer die Zuordnung des Laufs geben topic_keywords.csv des Laufs nicht wieder ("
@@ -591,14 +629,12 @@ def uebergaenge(rechner, seeds, output_dir: Path, melde=print) -> pd.DataFrame:
 
     eine("lauf", a, rechner.basis())
     for seed in seeds:
-        red = umap_reduktion(rechner.emb, UMAP_N_NEIGHBORS, seed)
-        b = hdbscan.HDBSCAN(min_cluster_size=HDBSCAN_MIN_CLUSTER_SIZE, min_samples=HDBSCAN_MIN_SAMPLES,
-                            cluster_selection_method=HDBSCAN_CLUSTER_METHOD).fit_predict(red)
-        if not (b >= 0).any():
+        b, memb = clusterungen.hole(seed)
+        if memb is None:
             zeilen.append({"clustering": str(seed), "n_topics": 0, "n_noise": int(len(b))})
             melde(f"  Startwert {seed}: keine Topics, keine Kennwerte")
             continue
-        eine(seed, b, rechner.neu(b, red))
+        eine(seed, b, memb)
         melde(f"  Startwert {seed}: {zeilen[-1]['n_topics']} Topics, Kennwerte geschrieben")
     return pd.DataFrame(zeilen)
 
@@ -868,10 +904,10 @@ def _tabelle(df: pd.DataFrame) -> str:
 
 def write_report(output_dir: Path, results: dict, rechner=None):
     name = getattr(rechner, "name", "")
-    md = ["# Sensitivitätsanalyse: Bericht (Pipeline V2.7)\n",
+    md = [f"# Sensitivitätsanalyse: Bericht (Pipeline V{config.PIPELINE_VERSION})\n",
           f"Ausgabeordner: `{output_dir}`\n"]
     if name:
-        md.append(f"Indikatoren: {name}.\n")
+        md.append(f"Indikatoren: {name}. Regel des Etiketts: {config.LABEL_RULE}.\n")
     md.append("Stabilitätsmaß: Spearman-ρ je Zugehörigkeit (m_ws, m_trend, m_ec, m_latent) und Verschiebung der Margin. "
               "ρ über 0,9 gilt als robust, ρ unter 0,7 braucht eine Einordnung. Die Parameter der Zugehörigkeiten und das "
               "Weglassen einzelner Plätze stehen im Multiversum von Schritt 2.\n")
@@ -891,7 +927,8 @@ def write_report(output_dir: Path, results: dict, rechner=None):
          "entstandene Topics mit derselben stärksten Konfiguration; share_m_ws bis share_m_latent: Anteile der Konfigurationen an "
          "den neuen Topics. Übrige Spalten wie bei den Startwerten (Überlappung ab "
          f"{config.SENSITIVITAET_JACCARD_MIN}). Je Topic steht in sensitivity_topic_recurrence.csv, wie oft es wieder entsteht und "
-         "mit welcher Konfiguration.\n"),
+         "mit welcher Konfiguration. Die 18 Indikatorwerte je Topic und die Zuordnung der Publikationen stehen je Startwert im "
+         "Unterordner clusterungen.\n"),
         ("transition_clusterings", "## Kennwerte für die Übergänge über mehrere Clusterungen\n",
          "Je Startwert von UMAP neue Topics und alle Indikatoren neu wie bei der Wiederkehr; dazu je Topic die Begriffe und der "
          "Zentroid der Einbettungen wie in Schritt 1 (Unterordner uebergaenge, eine Datei je Clusterung; clusterung_lauf ist die "
@@ -959,6 +996,7 @@ def analysen(rechner, output_dir, nur=None, raster=None, melde=print) -> dict:
         return nur is None or n in nur
 
     reduktionen = {}                             # UMAP-Laeufe, von Einheitenbildung und Startwerten geteilt
+    weitere = Clusterungen(rechner, output_dir) if nur is not None and {"wiederkehr", "uebergaenge"} & set(nur) else None
     results = {}
     if will("alpha"):
         melde("Prior der Review-Abwesenheit ...")
@@ -980,12 +1018,12 @@ def analysen(rechner, output_dir, nur=None, raster=None, melde=print) -> dict:
         results["seeds"].to_csv(output_dir / "sensitivity_seeds.csv", index=False)
     if nur is not None and "wiederkehr" in nur:
         melde("Wiederkehr der Topics (alle Indikatoren je Startwert neu) ...")
-        je_topic, results["recurrence"] = wiederkehr(rechner, g["wiederkehr"], melde)
+        je_topic, results["recurrence"] = wiederkehr(rechner, g["wiederkehr"], melde, weitere)
         je_topic.to_csv(output_dir / "sensitivity_topic_recurrence.csv", index=False)
         results["recurrence"].to_csv(output_dir / "sensitivity_topic_recurrence_runs.csv", index=False)
     if nur is not None and "uebergaenge" in nur:
         melde("Kennwerte fuer die Uebergaenge ueber mehrere Clusterungen (alle Indikatoren je Startwert neu) ...")
-        results["transition_clusterings"] = uebergaenge(rechner, g["wiederkehr"], output_dir, melde)
+        results["transition_clusterings"] = uebergaenge(rechner, g["wiederkehr"], output_dir, melde, weitere)
         results["transition_clusterings"].to_csv(output_dir / "sensitivity_transition_clusterings.csv", index=False)
     if nur is not None and "halbierung" in nur:
         melde("Zuverlaessigkeit von IP1 und PE1 auf zwei Haelften ...")

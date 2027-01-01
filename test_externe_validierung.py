@@ -85,7 +85,8 @@ def erfinde_phase(o, daten, n_topics, rng, je_topic=12, ohne_extern=False, plaet
     """Phasendatei mit RTW und CTW je Dokument, Zuordnung und Indikatormatrix; RTW haengt am ersten konvergenten Platz."""
     import config
     o.mkdir(parents=True)
-    P = plaetze or [p for ps in config.INDICATOR_DIMENSIONS.values() for p in ps]
+    import indikatoren
+    P = plaetze or indikatoren.namen()
     X = pd.DataFrame(rng.normal(size=(n_topics, len(P))), index=pd.Index(range(n_topics), name="topic"), columns=P)
     X.to_csv(o / config.INDICATOR_FILE)
     konv = {e: [p for p, a in config.EXTVAL_EXPECTED_PROFILE.get(e, {}).items() if a == "convergent"] for e in ("RTW", "CTW")}

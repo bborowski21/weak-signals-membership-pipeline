@@ -4,8 +4,9 @@
 Rechnet im Modus rechnung des Phasenschalters die 18 Fassungen und die Zugehoerigkeiten einer Phase fuer eine beliebige
 Zuordnung der Dokumente zu Topics, mit den Bausteinen von Schritt 2 (schritt2_18.py): die sieben bestehenden Indikatoren
 (bestehende), die zehn Kandidaten (kandidaten), EO4 R3B aus den Satzwerten je Dokument (ak.topicwerte), danach
-fassungswerte, gueltige und zugehoerigkeit aus entblinden.py. Die Tabellen gehen wie in schritt2_18.teil_rechnen einmal
-durch das CSV-Format; so bleiben die Werte bis in die letzte Stelle dieselben wie in den Ausgaben von Schritt 2.
+fassungswerte aus entblinden.py and, since V2.8, the memberships from schicht18.py (label rule: config.LABEL_RULE). Die
+Tabellen gehen wie in schritt2_18.teil_rechnen einmal durch das CSV-Format; so bleiben die Werte bis in die letzte Stelle
+dieselben wie in den Ausgaben von Schritt 2.
 
 Der Rechner ist die Schnittstelle, mit der step05_sensitivity.py arbeitet:
   df, labels, emb, red            Dokumente, Zuordnung, Einbettungen und reduzierter Raum der Phase (bt.lade)
@@ -13,6 +14,8 @@ Der Rechner ist die Schnittstelle, mit der step05_sensitivity.py arbeitet:
   basis()                         Zugehoerigkeiten und Margin des Laufs
   zugehoerigkeiten(ind)           Zugehoerigkeiten fuer eine geaenderte Tabelle derselben Topics (gueltige Plaetze des Laufs)
   neu(labels, reduziert)          Zugehoerigkeiten fuer eine neue Zuordnung (gueltige Plaetze an der neuen Tabelle bestimmt)
+  neu_mit_werten(labels, reduziert)  the same together with the 18 indicator values and the indicators that count
+  tabelle(labels, X, gueltig, memb)  these values as one table per topic (files clusterungen/werte_<seed>.csv)
   review_absence(alpha)           DS3 je Topic mit anderem Prior
   feld_alternativen()             EO2 und IP3 mit alternativen Datenfeldern
   ohne_laufendes_jahr(jahr)       DI4 und IP2 ohne die Publikationen ab diesem Jahr; None, wenn die Phase keine hat
@@ -39,7 +42,8 @@ HIER = Path(__file__).resolve().parent
 sys.path.insert(0, str(HIER))
 import schritt2_18 as s18  # noqa: E402
 
-KONFIG = ["m_ws", "m_trend", "m_ec", "m_latent"]
+schicht18 = s18.etikett()
+KONFIG = schicht18.KONFIG
 
 
 def _rundreise(t):
@@ -97,8 +101,8 @@ class Rechner18:
         tids = sorted(set(labels[labels >= 0].tolist()))
         D = {"tids": tids, "n": pd.Series(labels[labels >= 0]).value_counts().reindex(tids), "ref": ref}
         X, _ = self.eb.fassungswerte(D)
-        g = self.eb.gueltige(X) if gueltig is None else gueltig
-        return X, g, self.eb.zugehoerigkeit(X, g)[KONFIG + ["margin"]]
+        g = schicht18.gueltige(X) if gueltig is None else gueltig
+        return X, g, schicht18.memberships(X, g)
 
     # ------------------------------------------------------------ Schnittstelle fuer step05_sensitivity
 
@@ -110,11 +114,28 @@ class Rechner18:
 
     def zugehoerigkeiten(self, ind):
         """Zugehoerigkeiten fuer eine geaenderte Tabelle derselben Topics; die gueltigen Plaetze sind die des Laufs."""
-        return self.eb.zugehoerigkeit(ind[list(self.X0.columns)], self.gueltig0)[KONFIG + ["margin"]]
+        return schicht18.memberships(ind[list(self.X0.columns)], self.gueltig0)
 
     def neu(self, labels, reduziert):
         """Zugehoerigkeiten fuer eine neue Zuordnung: alle 18 Fassungen neu, gueltige Plaetze an der neuen Tabelle."""
-        return self._schicht(self.fassungen(labels, reduziert), labels)[2]
+        return self.neu_mit_werten(labels, reduziert)[2]
+
+    def neu_mit_werten(self, labels, reduziert):
+        """For a new assignment: the 18 values per topic (after replacement of missing ones), the indicators that count, and
+        the memberships with the margin."""
+        return self._schicht(self.fassungen(labels, reduziert), labels)
+
+    @staticmethod
+    def tabelle(labels, X, gueltig, memb):
+        """One row per topic: number of publications, the 18 values, the four memberships, the margin and the dominant
+        configuration. Indicators that do not count are still listed; the set that counts follows from schicht18.gueltige()."""
+        labels = np.asarray(labels)
+        n = pd.Series(labels[labels >= 0]).value_counts().reindex(X.index)
+        t = pd.concat([n.rename("n"), X.add_prefix("wert_"), memb], axis=1)
+        t["dominant"] = memb[KONFIG].idxmax(axis=1)
+        if schicht18.gueltige(X) != list(gueltig):
+            raise SystemExit("tabelle: another set of indicators counts than the values imply")
+        return t.rename_axis("topic")
 
     def review_absence(self, alpha):
         tids = list(self.X0.index)
@@ -318,7 +339,7 @@ class Rechner18:
         median = feld_werte.median()
         ersetzt = int(feld_werte.isna().sum())
         X["DS2"] = feld_werte.fillna(0.5 if median != median else median).reindex(X.index).to_numpy()
-        memb = self.eb.zugehoerigkeit(X[list(self.X0.columns)], self.gueltig0)[KONFIG + ["margin"]]
+        memb = schicht18.memberships(X[list(self.X0.columns)], self.gueltig0)
         return {"phase_werte": phase_werte, "feld_werte": feld_werte, "zugehoerigkeiten": memb,
                 "fruehere_phasen": [ph.nr for ph in frueher], "dokumente_frueher": dokumente,
                 "phrasen_im_vokabular": int(len(vok)), "phrasen_mit_frueherem_jahr": int((erst_frueher < erst).sum()),

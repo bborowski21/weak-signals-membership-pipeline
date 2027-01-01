@@ -3,6 +3,7 @@ from pathlib import Path
 
 
 BASE_DIR = Path(__file__).parent
+PIPELINE_VERSION = "2.8"
 
 DATA_PATH = BASE_DIR.parent / "wos_qc_phase2_2016_2025.csv"
 
@@ -115,13 +116,36 @@ INDICATOR_FASSUNG = {
     "IP1": "IP1_BEST", "IP2": "IP2_A4", "IP3": "IP3_A1",
 }
 
+# ---------------------------------------------------------------------------
+# Label rule (since V2.8): which indicators decide a topic's dominant configuration. All eighteen indicators are computed
+# and reported for every topic under both rules.
+#   "2.8"  Twelve indicators. Epistemic openness (EO1 to EO5) and the diversity of Keywords Plus (IP3) stay out of the
+#          memberships, because the paper examines whether weak signals are open; IP3 correlates with openness and would
+#          let it in through the back door. IP3 also leaves the dimension impact potential and is reported on its own.
+#   "2.7"  All eighteen indicators, openness as a fourth core dimension. Reproduces pipeline V2.7 digit for digit.
+# The rule was changed after the results of V2.7 were known; the paper says so and reports both versions.
+# ---------------------------------------------------------------------------
+LABEL_RULE = "2.8"
+LABEL_RULES = {
+    "2.8": {"core": ["Wahrnehmbarkeit", "Entwicklungsphase", "Diffusion"],
+            "impact": ["IP1", "IP2"], "emergent": ["DS1", "IP1", "IP2"]},
+    "2.7": {"core": ["Epistemische Offenheit", "Wahrnehmbarkeit", "Entwicklungsphase", "Diffusion"],
+            "impact": ["IP1", "IP2", "IP3"], "emergent": ["DS1", "IP1", "IP2", "IP3"]},
+}
+if LABEL_RULE not in LABEL_RULES:
+    raise ValueError(f"LABEL_RULE {LABEL_RULE!r} is unknown; choose one of {', '.join(LABEL_RULES)}")
+
 INDICATOR_DIMENSIONS = {
     "Epistemische Offenheit": ["EO1", "EO2", "EO3", "EO4", "EO5"],
     "Wahrnehmbarkeit":        ["PE1", "PE2", "PE3"],
     "Entwicklungsphase":      ["DS1", "DS2", "DS3"],
     "Diffusion":              ["DI1", "DI2", "DI3", "DI4"],
-    "Wirkungspotenzial":      ["IP1", "IP2", "IP3"],
+    "Wirkungspotenzial":      list(LABEL_RULES[LABEL_RULE]["impact"]),
 }
+# Indicators that are computed and reported but belong to no dimension (IP3 under rule 2.8, none under rule 2.7)
+INDICATORS_WITHOUT_DIMENSION = [p for p in ("IP1", "IP2", "IP3") if p not in INDICATOR_DIMENSIONS["Wirkungspotenzial"]]
+# Dimensions whose mean is the core of the memberships (schicht18.KERN)
+LABEL_CORE = list(LABEL_RULES[LABEL_RULE]["core"])
 
 # Welche Plaetze ausser der Zuordnung der Publikationen auch die Repraesentation selbst nutzen (fuer das Schema der
 # Pipeline, FigS1): EO3 und EO5 rechnen mit den Einbettungen der Dokumente, PE2 mit dem reduzierten Raum
@@ -129,8 +153,8 @@ INDICATOR_DIMENSIONS = {
 INDICATOR_AUS_EINBETTUNGEN = ["EO3", "EO5"]
 INDICATOR_AUS_REDUZIERTEM_RAUM = ["PE2"]
 
-# Zugehoerigkeit zur Konfiguration Emergent (Spalte m_ec): DS1, IP1, IP2, IP3 (wie entblinden.EC)
-EC_SUBINDICATORS = ["DS1", "IP1", "IP2", "IP3"]
+# Indicators of the membership in Emergent (column m_ec); under rule 2.7 the same four as entblinden.EC
+EC_SUBINDICATORS = list(LABEL_RULES[LABEL_RULE]["emergent"])
 
 DIM_NAMES = list(INDICATOR_DIMENSIONS.keys())
 

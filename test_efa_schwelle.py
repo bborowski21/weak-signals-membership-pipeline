@@ -166,7 +166,8 @@ def main():
         text = supplement(["ohne", "ohne"], tmp / "sup_alt")
         ok(dateien(tmp / "sup_alt") == {"indicator_correlations_phase1.csv", "indicator_correlations_phase2.csv", "topic_indicators.csv",
                                         "topic_dimension_scores.csv", "topic_memberships.csv", "README_supplement.md"}
-           and "factor" not in text and text.count("| 240 |\n") == 3 and "`publications`" not in text and "## Notes" not in text,
+           and "factor" not in text and text.count("| 240 |\n") == 3 and "`publications`" not in text
+           and text.split("## Notes\n\n")[1:] == [x.strip("\n") + "\n" for x in [bs.zum_etikett()] if x],       # only the label paragraph (rule 2.8), nothing under rule 2.7
            "E6 nach den Regeln des berichteten Laufs: Dateien wie bisher, README ohne die Zusaetze")
         je = pd.DataFrame({"DI4": gut["DI4"], "DI4_without": gut["DI4"] + 0.1, "IP2": gut["IP2"], "IP2_without": gut["IP2"] * 0.9,
                            "argmax_baseline": "m_ws", "argmax_without": ["m_latent"] * 7 + ["m_ws"] * 113,

@@ -19,20 +19,24 @@ Funktionen aus step02_indicators.py wie in backtest_phase1.indikatoren, die zehn
 backtest_kandidaten.kandidaten (unveraendert uebernommen, ohne die uebrigen Kandidaten), EO4 R3B aus den bereinigten
 Fassungen A1B und A2B wie in auswertung_eo4_k3.mit_r3. Die Zwischendateien liegen wie in der V2.6-Batterie
 (backtest/referenz.csv, kandidaten/referenz.csv, kandidaten/eo4/referenz.csv, jeweils nur mit den benoetigten Spalten); die
-18 Werte werden wie dort aus diesen Dateien gelesen. Zugehoerigkeiten mit den Funktionen aus entblinden.py: Grundfassung
-(k = 1, lambda = 0,5) und Multiversum mit 30 Varianten. Monte-Carlo-Baender, EFA und der Zusatz zur Offenheit gehoeren zu
-den Auswertungen danach.
+18 Werte werden wie dort aus diesen Dateien gelesen. Monte-Carlo-Baender, EFA und der Zusatz zur Offenheit gehoeren zu den
+Auswertungen danach.
+
+Since V2.8 the memberships come from schicht18.py (until V2.7: entblinden.py, which stays frozen). Which of the 18 indicators
+enter them is set by config.LABEL_RULE; all 18 are computed and written under both rules. Main analysis: k = 1, lambda = 0.5;
+the variants are listed in schicht18.varianten() (20 under rule 2.8, 30 under rule 2.7).
 
 Ausgaben je Phase unter <Wurzel>/phase<N>/ (Wurzel: --ausgabe oder <Basis>/<variante>/v26/<Laufkennung>):
   indicators_18.csv          Topic mal 18 Fassungen, Rohwerte so, wie V2.6 sie fuer die Zugehoerigkeiten aus den
                              Zwischendateien liest (fehlende Werte leer; genau wieder einlesen mit float_precision="round_trip")
-  dimension_scores.csv       fuenf Dimensionen der Grundfassung (Mittel der z-Werte der gueltigen Fassungen)
+  dimension_scores.csv       fuenf Dimensionen der Grundfassung (Mittel der z-Werte der gueltigen Fassungen); under rule 2.8
+                             impact potential is the mean of IP1 and IP2, IP3 belongs to no dimension
   signal_memberships.csv     m_ws, m_trend, m_ec, m_latent und margin der Grundfassung (Spalten wie in v2.5.2)
   zugehoerigkeiten.csv       wie entblinden.py: n, Werte nach Ersetzung, Ersetzungen, Zugehoerigkeiten, Margin, dominante
                              Konfiguration, Stabilitaet im Multiversum; ohne die Spalten zum Wechsel gegenueber v2.5
-  multiversum_dominant.csv, multiversum_varianten.csv   wie entblinden.py
-  schritt2_18_ergebnis.json  Kennzahlen, Pruefsummen der Ausgaben, Schalter; ausgefallene_plaetze nennt die Fassungen, die in
-                             keine Zugehoerigkeit eingehen, mit Grund
+  multiversum_dominant.csv, multiversum_varianten.csv   dominant configuration in every variant, one row per variant
+  schritt2_18_ergebnis.json  Kennzahlen, Pruefsummen der Ausgaben, Schalter; etikett names the label rule and its indicators,
+                             ausgefallene_plaetze the indicators that do not count in this phase, with the reason
 Jeder Lesezugriff auf die Eingaben steht vorher mit Laufkennung und Feld im Zugriffsprotokoll der explorativen
 Auswertungen (ueber phase.py; die Uebernahme eingefrorener Satzwerte ueber dieses Skript).
 
@@ -127,6 +131,17 @@ def protokolliere(pfad, zweck, lauf, feld, phase):
 
 
 # ---------------------------------------------------------------- Rechnung (laeuft im Modus rechnung des Schalters)
+
+def etikett():
+    """The label layer schicht18.py from the pipeline folder (rule in force: config.LABEL_RULE)."""
+    if str(V26) not in sys.path:
+        sys.path.append(str(V26))
+    import indikatoren
+    import schicht18
+    if indikatoren.namen() != [c.split("_")[0] for c in FASSUNGEN]:
+        raise SystemExit("config names other indicators, or the 18 in another order, than this script")
+    return schicht18
+
 
 def pruefe_auswahl(eb, opt, bt, bk):
     """Die 18 Fassungen dieses Skripts gleichen der eingefrorenen Auswahl; sonst Abbruch vor jeder Rechnung."""
@@ -317,22 +332,9 @@ def tabelle_18(bt, bk, ak):
     return pd.concat([best, kand, e4], axis=1)[FASSUNGEN]
 
 
-def dimensionswerte(eb, X, gueltig):
-    """Die fuenf Dimensionen der Grundfassung wie in entblinden.zugehoerigkeit (gleiche Gewichte, klassische z-Werte der
-    gueltigen Fassungen, Mittel je Dimension), vor der robusten Standardisierung, aus der die Zugehoerigkeiten entstehen."""
-    import pandas as pd
-    w = pd.Series(1.0, index=X.columns)
-    Z = X.apply(eb.klassisch_z, axis=0)
-    dims = pd.DataFrame(index=X.index)
-    for d, ps in eb.DIMENSIONEN.items():
-        ps = [p for p in ps if p in gueltig]
-        dims[d] = (Z[ps] * w[ps]).sum(axis=1) / w[ps].sum() if ps else 0.0
-    return dims
-
-
 def ausgefallene(X, fehlt, gueltig, plaetze):
-    """Plaetze, die in keine Zugehoerigkeit eingehen, mit Grund: ohne Werte (etwa weil ein Datenfeld fehlt) oder mit einer
-    Standardabweichung unter 0,01 ueber die Topics (Regel von V2.6)."""
+    """Indicators that do not count in this phase, with the reason: no values (a data field is missing, for instance) or a
+    standard deviation below 0.01 across the topics (rule of V2.6). Independent of the label rule."""
     aus = {}
     for p in plaetze:
         if p not in gueltig:
@@ -357,6 +359,7 @@ def teil_rechnen():
         raise SystemExit("_rechnen nur im Modus rechnung des Phasenschalters")
     phs.aktiver_lauf()
     pruefe_auswahl(eb, opt, bt, bk)
+    schicht18 = etikett()
     t0 = time.time()
     W = phs.WURZEL / phs.P
     # 1. die sieben bestehenden Indikatoren
@@ -385,25 +388,26 @@ def teil_rechnen():
     uhr(t0, "EO4 A1B und A2B je Topic")
     # 4. die 18 Fassungen, gelesen wie in der V2.6-Batterie
     ref = tabelle_18(bt, bk, ak)
-    # 5. Zugehoerigkeiten (Schritte von entblinden.rechnen bis zu den drei Dateien, ohne den Wechsel gegenueber v2.5)
+    # 5. memberships, margin and label (schicht18.py), then the variants
     tids = sorted(set(labels[labels >= 0].tolist()))
     D = {"tids": tids, "n": pd.Series(labels[labels >= 0]).value_counts().reindex(tids), "ref": ref}
     X, fehlt = eb.fassungswerte(D)
-    gueltig = eb.gueltige(X)
+    gueltig = schicht18.gueltige(X)
     n = D["n"].loc[X.index]
     logn = np.log(n.astype(float))
-    basis = eb.zugehoerigkeit(X, gueltig)
-    dom, tab_mv, stabil, zus_mv = eb.multiversum(X, gueltig, logn, basis)
-    uhr(t0, f"Zugehoerigkeiten: {len(X)} Topics, gueltige Fassungen {len(gueltig)} von {len(eb.PLAETZE)}, Multiversum")
+    basis = schicht18.zugehoerigkeit(X, gueltig)
+    dom, tab_mv, stabil, zus_mv = schicht18.multiversum(X, gueltig, logn, basis)
+    uhr(t0, f"Zugehoerigkeiten nach Regel {schicht18.config.LABEL_RULE}: {len(X)} Topics, gueltige Fassungen {len(gueltig)} von "
+            f"{len(eb.PLAETZE)}, {len(tab_mv)} Varianten")
     ausfall = ausgefallene(X, fehlt, gueltig, eb.PLAETZE)
     for p, grund in ausfall.items():
-        print(f"ACHTUNG Phase {phs.PHASE}: {p} zaehlt in keiner Zugehoerigkeit mit ({grund})", flush=True)
+        print(f"ACHTUNG Phase {phs.PHASE}: {p} zaehlt nicht mit ({grund})", flush=True)
     zt = pd.concat([n.rename("n"), X.add_prefix("wert_"), fehlt.add_prefix("ersetzt_").astype(int), basis], axis=1)
     zt["stabil_im_multiversum"] = stabil.astype(int)
     W.mkdir(parents=True, exist_ok=True)
     ref.rename_axis("topic").to_csv(W / "indicators_18.csv")
-    dimensionswerte(eb, X, gueltig).rename_axis("topic").to_csv(W / "dimension_scores.csv")
-    basis[eb.KONFIG + ["margin"]].rename_axis("topic").to_csv(W / "signal_memberships.csv")
+    schicht18.dimensionswerte(X, gueltig).rename_axis("topic").to_csv(W / "dimension_scores.csv")
+    basis[schicht18.KONFIG + ["margin"]].rename_axis("topic").to_csv(W / "signal_memberships.csv")
     zt.rename_axis("topic").to_csv(W / "zugehoerigkeiten.csv")
     dom.rename_axis("topic").to_csv(W / "multiversum_dominant.csv")
     tab_mv.to_csv(W / "multiversum_varianten.csv", index=False)
@@ -412,9 +416,9 @@ def teil_rechnen():
            "dokumente": int(len(df)), "zugeordnet": int((labels >= 0).sum()), "topics": int(len(X)),
            "gueltige_fassungen": gueltig, "ausgefallene_plaetze": ausfall, "ersetzt_durch_median": {p: int(fehlt[p].sum()) for p in eb.PLAETZE if fehlt[p].any()},
            "fehlend_roh": {c: int(ref[c].isna().sum()) for c in FASSUNGEN if ref[c].isna().any()},
-           "parameter": {"k": eb.K_BASIS, "lambda": eb.L_BASIS},
-           "besetzung": {c: int((basis["dominant"] == c).sum()) for c in eb.KONFIG},
-           "anteile": {c: runde((basis["dominant"] == c).mean()) for c in eb.KONFIG},
+           "etikett": schicht18.beschreibung(), "parameter": {"k": schicht18.K_BASIS, "lambda": schicht18.L_BASIS},
+           "besetzung": {c: int((basis["dominant"] == c).sum()) for c in schicht18.KONFIG},
+           "anteile": {c: runde((basis["dominant"] == c).mean()) for c in schicht18.KONFIG},
            "margin": {"median": runde(basis["margin"].median()), "anteil_unter_0_10": runde((basis["margin"] < 0.10).mean())},
            "multiversum": zus_mv,
            "eo4": {k: info[k] for k in ("saetze", "dokumente_mit_satz", "dokumente", "anteil_befundsaetze", "vermerke")

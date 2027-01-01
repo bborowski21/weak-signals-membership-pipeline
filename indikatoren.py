@@ -32,13 +32,20 @@ def begriffe(ordner) -> pd.DataFrame:
 
 
 def namen() -> list:
-    """Alle Indikatoren in der Reihenfolge der Dimensionen."""
-    return [ind for inds in config.INDICATOR_DIMENSIONS.values() for ind in inds]
+    """All eighteen indicators: first by dimension, then those without a dimension (IP3 under label rule 2.8). The order is
+    the same under both rules, EO1 to IP3."""
+    return [ind for inds in config.INDICATOR_DIMENSIONS.values() for ind in inds] + list(config.INDICATORS_WITHOUT_DIMENSION)
 
 
 def dimension_von() -> dict:
-    """Indikator -> Dimension, in der Reihenfolge von config.INDICATOR_DIMENSIONS."""
+    """Indicator -> dimension, in the order of config.INDICATOR_DIMENSIONS; indicators without a dimension are missing."""
     return {ind: dim for dim, inds in config.INDICATOR_DIMENSIONS.items() for ind in inds}
+
+
+def gruppen() -> list:
+    """The indicators in groups for tables, block permutations and figures: one group per dimension, then one group for
+    each indicator without a dimension. Under label rule 2.7 these are the five dimensions."""
+    return [list(inds) for inds in config.INDICATOR_DIMENSIONS.values()] + [[p] for p in config.INDICATORS_WITHOUT_DIMENSION]
 
 
 def aus_zugehoerigkeiten(zug: pd.DataFrame) -> pd.DataFrame:

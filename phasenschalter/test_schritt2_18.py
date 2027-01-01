@@ -41,6 +41,11 @@ mit schritt2_18.py im Modus rechnung.
       Zugriffsprotokoll; Abbruch vor der ersten Clusterung, wenn die Begriffe des Laufs nicht wiedergegeben werden oder
       die bereinigte Datei andere Dokumente behaelt). Der Prior nennt, ob DS3 zaehlt; die Uebernahme verweigert eine
       Tabelle ohne diese Angabe, wenn DS3 nicht zaehlt.
+  S10 Label rule (since V2.8). S1 to S9 run under rule 2.7, the rule of the V2.6 battery. Under rule 2.8 the 18 values stay
+      bytewise the same, the memberships follow the new formula (recalculated here with numpy alone), impact potential is the
+      mean of IP1 and IP2, 20 variants are computed, among them the label of rule 2.7, and the result names the rule.
+      Every further clustering leaves its 18 values per topic and the assignment of the publications; the analyses wiederkehr and
+      uebergaenge computed together give the same files as computed one by one.
 
 Aufruf (im Pipelineordner, braucht numpy, pandas, scipy, scikit-learn):
   python3 -I -B phasenschalter/test_schritt2_18.py [--skripte <V2.6-Skripte>] [--protokoll D]
@@ -194,6 +199,17 @@ def korpus(nr, j0, j1, seed):
     return df, labels, np.array(emb, dtype=np.float32), np.array(red, dtype=np.float64)
 
 
+def regel(w, name):
+    """Sets the label rule in the copy of config.py."""
+    f = w / "config.py"
+    zeilen = f.read_text(encoding="utf-8").splitlines(keepends=True)
+    stellen = [i for i, z in enumerate(zeilen) if z.startswith("LABEL_RULE = ")]
+    if len(stellen) != 1:
+        raise SystemExit("config.py sets LABEL_RULE not exactly once")
+    zeilen[stellen[0]] = f'LABEL_RULE = "{name}"\n'
+    f.write_text("".join(zeilen), encoding="utf-8")
+
+
 def baue_baum(w, skripte):
     import pandas as pd
     (w / "v26_entwicklung").mkdir(parents=True)
@@ -206,8 +222,9 @@ def baue_baum(w, skripte):
               "rechner18.py"):
         shutil.copy2(HIER / f, w / "phasenschalter" / f)
     for f in ("config.py", "step02_indicators.py", "step05_sensitivity.py", "step01c_tem_robustness.py",
-              "step01_topic_modeling.py"):
+              "step01_topic_modeling.py", "schicht18.py", "indikatoren.py"):
         shutil.copy2(V26_ECHT / f, w / f)
+    regel(w, "2.7")
     tab = json.loads((HIER / "phasen.json").read_text(encoding="utf-8"))
     f5 = json.loads(json.dumps(FELD_JSON))
     f5.update({"variante": "alpha5"})
@@ -421,7 +438,7 @@ def teil_s3(w):
         leer = {p for p in aus if all(z[kz.index("ersetzt_" + p)] == "1" for z in zz)}
         ok(set(aus) == set(plaetze) - set(gueltig) and leer == {p for p, g in aus.items() if g == "ohne Werte"}
            and all(g == "ohne Werte" or g.startswith("streut zu wenig") for g in aus.values())
-           and all(f"ACHTUNG Phase {nr}: {p} zaehlt in keiner Zugehoerigkeit mit" in log for p in aus),
+           and all(f"ACHTUNG Phase {nr}: {p} zaehlt nicht mit" in log for p in aus),
            f"S3 Phase {nr}: ausgefallene Plaetze genannt, mit Grund ({aus})")
         ok(e["schalter"]["regeln"] == "berichtet" and len(e["schalter"]["jahre_feld"]) == 4,
            f"S3 Phase {nr}: Ergebnis nennt Rechenregeln und Jahresgrenzen ({e['schalter']['jahre_feld']})")
@@ -868,7 +885,7 @@ def teil_s9(w):
     namen = {p.name for p in P2.iterdir()}
     ok(namen == {"sensitivity_parameter_alpha.csv", "sensitivity_splithalf.csv", "sensitivity_splithalf_runs.csv", "sensitivity_ds2_field.csv",
                  "sensitivity_ds2_field_topics.csv", "sensitivity_transition_clusterings.csv", "sensitivity_report.md", "sensitivitaet_ergebnis.json",
-                 "uebergaenge"} and {p.name for p in P1.iterdir()} == namen - {"sensitivity_ds2_field_topics.csv"},
+                 "uebergaenge", "clusterungen"} and {p.name for p in P1.iterdir()} == namen - {"sensitivity_ds2_field_topics.csv"},
        f"S9 Dateien der vier Analysen; in der ersten Phase keine Tabelle je Topic zu DS2 ({sorted(namen)})")
     # Halbierung: Selbsttest bestanden (sonst waere der Lauf abgebrochen), Tabellen in der richtigen Form
     sh = pd.read_csv(P2 / "sensitivity_splithalf.csv", keep_default_na=False, na_values=[""])
@@ -999,6 +1016,96 @@ def teil_s9(w):
        "S9 Uebernahme: Tabelle ohne die Angabe wird verweigert, wenn DS3 nicht zaehlt; mit der Angabe oder mit gueltigem DS3 uebernommen")
 
 
+def hand28(X, gueltig):
+    """Memberships of rule 2.8 from the 18 values alone: numpy, no module of the pipeline."""
+    import numpy as np
+
+    def z1(v):
+        sd = v.std()
+        return (v - v.mean()) / (sd if sd > 0 else 1.0)
+
+    def z2(v):
+        q = np.percentile(v, [25, 50, 75])
+        return (v - q[1]) / max((q[2] - q[0]) / 2, 1e-9)
+
+    def dim(ps):
+        ps = [p for p in ps if p in gueltig]
+        return np.mean([z1(X[p].to_numpy(float)) for p in ps], axis=0) if ps else np.zeros(len(X))
+    d = {"PE": dim(["PE1", "PE2", "PE3"]), "DS": dim(["DS1", "DS2", "DS3"]), "DI": dim(["DI1", "DI2", "DI3", "DI4"]), "IP": dim(["IP1", "IP2"])}
+    q, ip = np.mean([z2(d[k]) for k in ("PE", "DS", "DI")], axis=0), z2(d["IP"])
+    ec = np.mean([z2(X[p].to_numpy(float)) for p in ("DS1", "IP1", "IP2")], axis=0)
+    s = lambda x: 1 / (1 + np.exp(-x))
+    return np.column_stack([s(q), s(-q + 0.5 * ip), s(ec), s(-(3 * q + ip) / 4)]), d
+
+
+def teil_s10(w):
+    """Label rule 2.8 on the same corpus (basis, sentence values and clusterings of S7 and S9)."""
+    import numpy as np
+    import pandas as pd
+    ersatz, basis, A = w.parent / "ersatz", w / "output_s7_basis", "R-20991231-S7A"
+    lies = lambda p: pd.read_csv(p, index_col="topic", float_precision="round_trip")
+    K = ["m_ws", "m_trend", "m_ec", "m_latent"]
+    g = ["alles", "--feld", "s18", "--basis", "output_s7_basis", "--satzwerte-von", A, "--sensitivitaet", "--sens-raster", "klein"]
+    # the analyses together and one by one, still under rule 2.7
+    laeufe = {"R-20991231-S10a": "wiederkehr,uebergaenge", "R-20991231-S10b": "wiederkehr", "R-20991231-S10c": "uebergaenge"}
+    r = [s18(w, g + ["--lauf", lauf, "--sens-nur", nur], pythonpath=ersatz) for lauf, nur in laeufe.items()]
+    if not ok(all(x.returncode == 0 for x in r), "S10 wiederkehr and uebergaenge, together and one by one" + "".join(f" ({(x.stdout + x.stderr)[-700:]})" for x in r if x.returncode)):
+        return
+    O = [basis / "prior" / "v26" / lauf for lauf in laeufe]
+    for nr in (1, 2):
+        a, b, c = (o / f"phase{nr}" / "sensitivitaet" for o in O)
+        gleich = [(a / n).read_bytes() == (b / n).read_bytes() for n in ("sensitivity_topic_recurrence.csv", "sensitivity_topic_recurrence_runs.csv")]
+        gleich += [(a / n).read_bytes() == (c / n).read_bytes() for n in ("sensitivity_transition_clusterings.csv",)]
+        for n in ("lauf", "101", "102"):
+            with np.load(a / "uebergaenge" / f"clusterung_{n}.npz", allow_pickle=False) as x, np.load(c / "uebergaenge" / f"clusterung_{n}.npz", allow_pickle=False) as y:
+                gleich.append(set(x.files) == set(y.files) and all(np.array_equal(x[k], y[k]) for k in x.files))
+            gleich += [(a / "clusterungen" / f"werte_{n}.csv").read_bytes() == (z / "clusterungen" / f"werte_{n}.csv").read_bytes() for z in (b, c)]
+        ok(all(gleich), f"S10 phase {nr}: computed together they give the same files as one by one ({sum(gleich)} of {len(gleich)})")
+        P = a.parent
+        wl, zt = lies(a / "clusterungen" / "werte_lauf.csv"), lies(P / "zugehoerigkeiten.csv")
+        ok(list(wl.columns) == ["n"] + [x for x in zt.columns if x.startswith("wert_")] + K + ["margin", "dominant"] and wl.equals(zt[list(wl.columns)]),
+           f"S10 phase {nr}: werte_lauf.csv like zugehoerigkeiten.csv")
+        je = []
+        for n in ("101", "102"):
+            t_ = lies(a / "clusterungen" / f"werte_{n}.csv")
+            lab = np.load(a / "clusterungen" / f"zuordnung_{n}.npz")["topic"]
+            with np.load(a / "uebergaenge" / f"clusterung_{n}.npz", allow_pickle=False) as x:
+                je.append(t_.index.tolist() == x["topics"].tolist() == sorted(set(lab[lab >= 0].tolist())) and t_["dominant"].tolist() == x["art"].tolist()
+                          and t_["n"].tolist() == [int((lab == u).sum()) for u in t_.index] and np.array_equal(t_["margin"], x["margin"]))
+        ok(all(je), f"S10 phase {nr}: values per clustering, assignment of the publications and the digest name the same topics, sizes and labels")
+    # rule 2.8
+    regel(w, "2.8")
+    r = s18(w, g + ["--lauf", "R-20991231-S10d", "--sens-nur", "wiederkehr,uebergaenge"], pythonpath=ersatz)
+    if not ok(r.returncode == 0, "S10 run under rule 2.8" + ("" if r.returncode == 0 else f" ({(r.stdout + r.stderr)[-900:]})")):
+        return
+    D = basis / "prior" / "v26" / "R-20991231-S10d"
+    for nr in (1, 2):
+        alt, neu = O[0] / f"phase{nr}", D / f"phase{nr}"
+        ok((alt / "indicators_18.csv").read_bytes() == (neu / "indicators_18.csv").read_bytes(), f"S10 phase {nr}: the 18 values are bytewise those of rule 2.7")
+        z0, z1, e_ = lies(alt / "zugehoerigkeiten.csv"), lies(neu / "zugehoerigkeiten.csv"), json.loads((neu / "schritt2_18_ergebnis.json").read_text(encoding="utf-8"))
+        X = z1[[x for x in z1.columns if x.startswith("wert_")]].copy()
+        X.columns = [x[5:] for x in X.columns]
+        h, d = hand28(X, e_["gueltige_fassungen"])
+        ds = lies(neu / "dimension_scores.csv")
+        ok(np.abs(h - z1[K].to_numpy()).max() < 1e-12 and [K[i] for i in h.argmax(axis=1)] == z1["dominant"].tolist()
+           and np.abs(ds["Wirkungspotenzial"].to_numpy() - d["IP"]).max() < 1e-12 and ds.shape[1] == 5, f"S10 phase {nr}: memberships and impact potential recalculated by hand")
+        mv, mv0 = lies(neu / "multiversum_dominant.csv"), lies(alt / "multiversum_dominant.csv")
+        ok(mv.shape[1] == 20 and mv0.shape[1] == 30 and mv["Regel V2.7"].tolist() == z0["dominant"].tolist() and e_["multiversum"]["varianten"] == 20,
+           f"S10 phase {nr}: 20 variants, one of them the label of rule 2.7")
+        ok(e_["etikett"] == {"regel": "2.8", "kern": ["Wahrnehmbarkeit", "Entwicklungsphase", "Diffusion"], "wirkung": ["IP1", "IP2"], "emergent": ["DS1", "IP1", "IP2"],
+                             "indikatoren": ["PE1", "PE2", "PE3", "DS1", "DS2", "DS3", "DI1", "DI2", "DI3", "DI4", "IP1", "IP2"], "ohne_dimension": ["IP3"]}
+           and json.loads((alt / "schritt2_18_ergebnis.json").read_text(encoding="utf-8"))["etikett"]["regel"] == "2.7", f"S10 phase {nr}: the result names the rule")
+        for n in ("101", "102"):
+            a, b = (x / "sensitivitaet" / "clusterungen" / f"werte_{n}.csv" for x in (alt, neu))
+            a, b = lies(a), lies(b)
+            werte = [x for x in a.columns if x == "n" or x.startswith("wert_")]
+            Xn = b[[x for x in werte if x != "n"]].copy()
+            Xn.columns = [x[5:] for x in Xn.columns]
+            hn, _ = hand28(Xn, [p_ for p_ in Xn.columns if Xn[p_].std() > 0.01])
+            ok(a[werte].equals(b[werte]) and np.abs(hn - b[K].to_numpy()).max() < 1e-12, f"S10 phase {nr}, seed {n}: same clustering and values, memberships of rule 2.8")
+    regel(w, "2.7")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--skripte", default=str(HIER.parent / "v26_entwicklung"), help="Ordner mit den V2.6-Skripten (v26_entwicklung, phase.py wird ersetzt)")
@@ -1029,6 +1136,7 @@ def main():
             teil_s7(w)
             teil_s8(w)
             teil_s9(w)
+            teil_s10(w)
     fehler = [t for b, t in ERGEBNIS if not b]
     zeilen = [f"T1 Schritt 2 mit 18 Fassungen: {len(ERGEBNIS)} Pruefungen, {len(fehler)} Fehler"]
     zeilen += [("ok     " if b else "FEHLER ") + t for b, t in ERGEBNIS]

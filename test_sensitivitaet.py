@@ -837,7 +837,7 @@ def main():
         # S8: Bericht
         b = (tmp / "klein" / "sensitivity_report.md").read_text(encoding="utf-8")
         koepfe = [z for z in b.splitlines() if z.startswith("## ")]
-        ok(b.startswith("# Sensitivitätsanalyse: Bericht (Pipeline V2.7)") and "Indikatoren: Testrechner (synthetisch)."
+        ok(b.startswith(f"# Sensitivitätsanalyse: Bericht (Pipeline V{config.PIPELINE_VERSION})") and f"Indikatoren: Testrechner (synthetisch). Regel des Etiketts: {config.LABEL_RULE}."
            in b and "Multiversum von Schritt 2" in b, "S8 Bericht: Kopf, Name der Indikatoren, Hinweis auf Schritt 2")
         ok(koepfe == ["## Prior der Review-Abwesenheit", "## Einstellungen der Einheitenbildung",
                       "## Alternative Datenfelder", "## Startwerte von UMAP", "## Indexierungslatenz",
