@@ -7,7 +7,10 @@ mit kleinem Rauschen versehen werden, und wie stark verschieben sich dabei die M
 
 Design
   Rauschen  : je Indikator j additiv normalverteilt, Standardabweichung s * SD_j (SD über die Topics der Phase),
-              Stufen s in NOISE_LEVELS; Rauschen unabhängig je Topic, Indikator und Replikat.
+              Stufen s in NOISE_LEVELS; Rauschen unabhängig je Topic, Indikator und Replikat. Since V2.8 the last
+              level is half a standard deviation, about the standard error of share growth; the levels are drawn one
+              after the other, so the numbers of the other levels do not depend on it. Under label rule 2.7 it is left
+              out, as in V2.7.
   Replikate : R = 1000 je Stufe und Phase, Seed 20260903.
   Rechnung  : Zugehörigkeiten mit der Schicht von V2.6 (schicht18.memberships): klassisches z je Platz auf den
               gestörten Werten, robust-z auf Dimensionsebene, Sigmoid k = 1,0, λ = 0,5. Die Menge der gültigen Plätze
@@ -28,7 +31,8 @@ import argparse, sys, warnings
 from pathlib import Path
 import numpy as np, pandas as pd
 
-NOISE_LEVELS = [0.02, 0.05, 0.10, 0.20]
+NOISE_LEVELS = [0.02, 0.05, 0.10, 0.20]        # run_phase adds LARGE_ERROR unless the label rule is 2.7
+LARGE_ERROR = 0.50
 MEMB = ["m_ws", "m_trend", "m_ec", "m_latent"]
 LABEL = {"m_ws": "Weak Signal", "m_trend": "Trend", "m_ec": "Emergent", "m_latent": "Complement"}
 
@@ -38,6 +42,7 @@ def margin_class(m):
 
 
 def run_phase(root: Path, phase: int, reps: int, seed: int):
+    import config
     import indikatoren
     import schicht18
     from scipy.stats import spearmanr
@@ -56,7 +61,7 @@ def run_phase(root: Path, phase: int, reps: int, seed: int):
     summary, per_topic = [], pd.DataFrame({"topic": ind.index, "baseline_argmax": [MEMB[i] for i in base_arg],
                                            "baseline_margin": base_margin, "margin_class": cls})
     transitions = []
-    for s in NOISE_LEVELS:
+    for s in NOISE_LEVELS + ([LARGE_ERROR] if config.LABEL_RULE != "2.7" else []):
         flips = np.zeros((reps, n), dtype=bool)
         absdiff = np.zeros((reps, n))
         rho = {m: [] for m in MEMB}

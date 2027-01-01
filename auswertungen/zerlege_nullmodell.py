@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""zerlege_nullmodell.py (Lauf Z-20261226 zum Lauf H-20261222)
+"""zerlege_nullmodell.py (Lauf Z-20261226 zum Lauf H-20261222, Lauf Z-20270101 zum Lauf H-20270101)
 
 Frage: Die Anteile der vier dominanten Konfigurationen weichen in den Daten von dem ab, was die Konstruktion der
 Zugehoerigkeiten allein ergibt (Nullmodelle des Laufs). Welche Beziehungen zwischen den Dimensionen verschieben sie?
@@ -12,6 +12,10 @@ Dimensionen bleibt nichts. Dieses Skript rechnet Zwischenmodelle zwischen Nullmo
   block        jede Dimension fuer sich (Bezug; rechnerisch dasselbe Verfahren wie Nullmodell 2)
   paar_A_B     die Dimensionen A und B gemeinsam, die drei uebrigen je fuer sich (10 Modelle)
   ohne_A       die vier uebrigen Dimensionen gemeinsam, A fuer sich (5 Modelle)
+
+These numbers hold for label rule 2.7, where all five dimensions enter the memberships. Since V2.8 only dimensions that enter a
+membership under the rule in force are paired (rule 2.8: PE, DS, DI, IP; 6 pairs, 4 models without one dimension). The other
+indicators (openness, IP3) cannot move a share; they are permuted on their own in every model, as in null model 2.
 
 "Gemeinsam" heisst: Alle Indikatoren der Gruppe bekommen dieselbe Permutation. Innerhalb der Gruppe bleibt jede Beziehung
 so, wie sie in den Daten ist; zwischen den Gruppen bleibt keine. Die Randverteilung jedes Indikators bleibt exakt.
@@ -40,7 +44,8 @@ Aufruf (im Ordner der Pipeline V2.7, mit dem Python der Pipeline):
   python -I -B zerlege_nullmodell.py rechnen --wurzel . --feld quantum --phasen 1,2,3,4 --aus <Ordner>/ergebnisse
   python -I -B zerlege_nullmodell.py rechnen --wurzel . --feld pic --phasen 1 --aus <Ordner>/ergebnisse
   python -I -B zerlege_nullmodell.py sammeln --aus <Ordner>/ergebnisse
-  (--code <Ordner>: die Module der Pipeline liegen woanders als die Ausgaben; nur fuer die Tests)
+  (--code <Ordner>: die Module der Pipeline liegen woanders als die Ausgaben; nur fuer die Tests. --lauf <run id>: the run id
+  of the decomposition, part of the file name of the key figures)
 Liest  : output_lauf_H-20261222_<feld>/prior/output_phase<N>/indicators_18.csv, signal_memberships.csv, nullmodel_summary.csv
 Schreibt: <aus>/zerlegung_<feld>.json, zerlegung_replikate_<feld>.csv; sammeln: kennzahlen_Z-20261226.json, zerlegung_tabelle.csv
 Aendert keine Ausgabe des Laufs H-20261222. Keine Rohdaten beteiligt, nur abgeleitete Indikatorwerte je Topic.
@@ -58,8 +63,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-LAUF = "Z-20261226"
-HAUPT = "H-20261222"
+LAUF = "Z-20270101"             # Laufkennung dieser Zerlegung (--lauf)
+HAUPT = "H-20261222"            # folder name of the main run: output_lauf_<HAUPT>_<field>; the run id of its labels: hauptlauf()
 SAAT = 20261226
 MEMB = ["m_ws", "m_trend", "m_ec", "m_latent"]
 NAME = {"m_ws": "Weak Signal", "m_trend": "Trend", "m_ec": "Emergent", "m_latent": "Complement"}
@@ -90,18 +95,35 @@ def kuerzel(dimensionen):
     return aus
 
 
-def modelle(codes):
+def aufteilung():
+    """Groups of indicators in the order of config (as in nullmodel_experiment: the five dimensions, then each indicator without a
+    dimension): code -> indicators, and the codes of the dimensions that enter a membership under the label rule in force."""
+    import config
+    import schicht18
+    kz = kuerzel(config.INDICATOR_DIMENSIONS)
+    gruppen = {kz[d]: list(inds) for d, inds in config.INDICATOR_DIMENSIONS.items()}
+    gruppen.update({p: [p] for p in config.INDICATORS_WITHOUT_DIMENSION})
+    drin = [kz[d] for d in config.INDICATOR_DIMENSIONS if d in schicht18.KERN + [schicht18.WP]]
+    fremd = [p for p in schicht18.EC if p not in [x for c in drin for x in gruppen[c]]]
+    if fremd:
+        raise SystemExit(f"Emergent uses indicators outside the dimensions of the label: {fremd}")
+    return gruppen, drin
+
+
+def modelle(codes, alle=None):
     """Liste (Name, Gruppen). Gruppen: Zerlegung der Dimensionskuerzel; jede Gruppe bekommt eine Permutation.
-    Im Modell block stehen die Dimensionen einzeln in der Reihenfolge von config, wie in nullmodel_experiment.permute."""
+    Im Modell block stehen die Dimensionen einzeln in der Reihenfolge von config, wie in nullmodel_experiment.permute.
+    alle: all groups in the order of config; those outside codes enter no membership and stay on their own in every model."""
     codes = list(codes)
-    aus = [("block", [[c] for c in codes])]
+    alle = codes if alle is None else list(alle)
+    aus = [("block", [[c] for c in alle])]
     for a, b in itertools.combinations(codes, 2):
-        aus.append((f"paar_{a}_{b}", [[a, b]] + [[c] for c in codes if c not in (a, b)]))
+        aus.append((f"paar_{a}_{b}", [[a, b]] + [[c] for c in alle if c not in (a, b)]))
     for a in codes:
-        aus.append((f"ohne_{a}", [[c for c in codes if c != a], [a]]))
+        aus.append((f"ohne_{a}", [[c for c in codes if c != a], [a]] + [[c] for c in alle if c not in codes]))
     for name, gr in aus:                                  # jede Dimension genau einmal
         flach = [c for g in gr for c in g]
-        if sorted(flach) != sorted(codes):
+        if sorted(flach) != sorted(alle):
             raise SystemExit(f"Modell {name}: keine Zerlegung der Dimensionen")
     return aus
 
@@ -182,14 +204,14 @@ def kennwerte_schnell(m, margin):
     return k, int((margin >= KLAR_AB).sum()), float(np.corrcoef(m[:, 0], m[:, 2])[0, 1])
 
 
-def abgleich(ind, gueltig, spalten, codes, saat_folge, zahl=24):
+def abgleich(ind, gueltig, spalten, codes, saat_folge, zahl=24):          # codes: those of modelle()
     """Groesster Abstand zwischen schnell() und schicht18.memberships an der unveraenderten Matrix und an verschobenen;
     dazu, ob die dominante Konfiguration bei jedem Topic dieselbe ist. Eigener Zufallsstrom, die Replikate bleiben unberuehrt."""
     import schicht18
     pl = plan(list(ind.columns), gueltig)
     werte = ind.values.copy()
     rng = np.random.default_rng(saat_folge)
-    mod = modelle(codes)
+    mod = modelle(codes, list(spalten))
     groesst, gleich = 0.0, True
     for i in range(zahl + 1):
         if i == 0:
@@ -207,8 +229,13 @@ def abgleich(ind, gueltig, spalten, codes, saat_folge, zahl=24):
     return groesst, gleich, zahl + 1
 
 
+def hauptlauf(ordner):
+    """Run id of step 2 whose labels lie in the result folder; None for folders without a record (tests)."""
+    f = Path(ordner) / "schritt2_18_ergebnis.json"
+    return json.loads(f.read_text(encoding="utf-8")).get("lauf") if f.is_file() else None
+
+
 def rechne_phase(wurzel, feld, phase, reps, saat=SAAT, nur_pruefen=False, melde=print):
-    import config
     import indikatoren
     import schicht18
 
@@ -218,9 +245,9 @@ def rechne_phase(wurzel, feld, phase, reps, saat=SAAT, nur_pruefen=False, melde=
     n = len(ind)
     if (feld, phase) in ERWARTET and ERWARTET[(feld, phase)][1] != n:
         raise SystemExit(f"{feld} Phase {phase}: {n} Topics statt {ERWARTET[(feld, phase)][1]}; falscher Lauf?")
-    kz = kuerzel(config.INDICATOR_DIMENSIONS)
+    gr, codes = aufteilung()
     cols = list(ind.columns)
-    spalten = {kz[d]: [cols.index(c) for c in inds] for d, inds in config.INDICATOR_DIMENSIONS.items()}
+    spalten = {k: [cols.index(c) for c in inds] for k, inds in gr.items()}
     if sorted(c for g in spalten.values() for c in g) != list(range(len(cols))):
         raise SystemExit(f"{feld} Phase {phase}: Die Dimensionen decken die Spalten der Indikatoren nicht genau einmal ab")
     gueltig = schicht18.gueltige(ind)
@@ -230,6 +257,7 @@ def rechne_phase(wurzel, feld, phase, reps, saat=SAAT, nur_pruefen=False, melde=
         raise SystemExit(f"{feld} Phase {phase}: Zugehoerigkeiten weichen vom Lauf ab (groesster Abstand {abw:.2e})")
     k_b, klar_b, r_b = kennwerte(basis)
     aus = {"feld": feld, "phase": phase, "fenster": ERWARTET.get((feld, phase), ("", n))[0], "n_topics": n,
+           "hauptlauf": hauptlauf(ordner), "etikett": schicht18.beschreibung(),
            "gueltige_plaetze": list(gueltig), "abstand_zum_lauf": abw,
            "eingaben": {f: s16(ordner / f) for f in ("indicators_18.csv", "signal_memberships.csv")},
            "beobachtet": {"topics": {c: int(k_b[i]) for i, c in enumerate(MEMB)}, "klar": klar_b, "r_ws_ec": r_b},
@@ -240,7 +268,7 @@ def rechne_phase(wurzel, feld, phase, reps, saat=SAAT, nur_pruefen=False, melde=
     if not np.isfinite(np.asarray(werte, dtype=float)).all():
         raise SystemExit(f"{feld} Phase {phase}: fehlende oder unendliche Indikatorwerte; dafuer ist der Rechenweg nicht gebaut")
     werte = np.asarray(werte, dtype=float)
-    ab, gleich, zahl = abgleich(ind, gueltig, spalten, list(kz.values()), [saat, FELD_NR[feld], phase, 999])
+    ab, gleich, zahl = abgleich(ind, gueltig, spalten, codes, [saat, FELD_NR[feld], phase, 999])
     aus["abgleich_schnell"] = {"matrizen": zahl, "groesster_abstand": ab, "dominante_konfiguration_gleich": gleich}
     melde(f"      Rechenweg: schnell() gegen schicht18.memberships an {zahl} Matrizen, groesster Abstand {ab:.1e}, "
           f"dominante Konfiguration {'ueberall gleich' if gleich else 'NICHT gleich'}")
@@ -250,7 +278,7 @@ def rechne_phase(wurzel, feld, phase, reps, saat=SAAT, nur_pruefen=False, melde=
         return aus, None
     pl = plan(cols, gueltig)
     zeilen = []
-    for mi, (name, gruppen) in enumerate(modelle(list(kz.values()))):
+    for mi, (name, gruppen) in enumerate(modelle(codes, list(spalten))):
         rng = np.random.default_rng([saat, FELD_NR[feld], phase, mi])
         sp = [[j for c in g for j in spalten[c]] for g in gruppen]
         K = np.empty((reps, 4), dtype=np.int64)
@@ -294,17 +322,17 @@ def rechne_phase(wurzel, feld, phase, reps, saat=SAAT, nur_pruefen=False, melde=
 
 def selbsttest(wurzel, melde=print):
     """Das Modell block verschiebt mit denselben Zufallszahlen genau wie nullmodel_experiment.permute(..., 'block')."""
-    import config
+    import indikatoren
     import nullmodel_experiment as ne
-    kz = kuerzel(config.INDICATOR_DIMENSIONS)
-    cols = [c for inds in config.INDICATOR_DIMENSIONS.values() for c in inds]
+    gr, codes = aufteilung()
+    cols = indikatoren.namen()
     rng0 = np.random.default_rng(1)
     ind = pd.DataFrame(rng0.normal(size=(37, len(cols))), columns=cols)
-    spalten = {kz[d]: [cols.index(c) for c in inds] for d, inds in config.INDICATOR_DIMENSIONS.items()}
-    name, gruppen = modelle(list(kz.values()))[0]
+    spalten = {k: [cols.index(c) for c in inds] for k, inds in gr.items()}
+    name, gruppen = modelle(codes, list(spalten))[0]
     sp = [[j for c in g for j in spalten[c]] for g in gruppen]
     a = verschiebe(ind.values.copy(), sp, np.random.default_rng(7))
-    groups = [[cols.index(c) for c in inds] for inds in config.INDICATOR_DIMENSIONS.values()]
+    groups = [[cols.index(c) for c in inds] for inds in indikatoren.gruppen()]
     b = ne.permute(ind, "block", groups, np.random.default_rng(7)).values
     gleich = bool(name == "block" and np.array_equal(a, b))
     melde(f"   Selbsttest: Modell block verschiebt wie Nullmodell 2 des Laufs: {'ja' if gleich else 'NEIN'}")
@@ -364,7 +392,8 @@ def sammle(aus_ordner, melde=print):
         if not p.exists():
             raise SystemExit(f"Es fehlt {p.name}; erst den Teil rechnen fuer {feld}")
         teile[feld] = json.loads(p.read_text(encoding="utf-8"))
-    erg = {"lauf": LAUF, "hauptlauf": HAUPT, "saat": SAAT, "schwelle_geschlossen": SCHWELLE_GESCHLOSSEN, "klar_ab": KLAR_AB,
+    haupt = sorted({str(e.get("hauptlauf")) for t in teile.values() for e in t["phasen"].values()})
+    erg = {"lauf": LAUF, "hauptlauf": ", ".join(haupt), "saat": SAAT, "schwelle_geschlossen": SCHWELLE_GESCHLOSSEN, "klar_ab": KLAR_AB,
            "felder": {f: {k: v for k, v in t.items() if k != "phasen"} for f, t in teile.items()}, "phasen": {}, "leseregel": {}}
     zeilen = []
     for feld, t in teile.items():
@@ -424,6 +453,7 @@ def sammle(aus_ordner, melde=print):
 
 
 def main(argv=None):
+    global LAUF
     ap = argparse.ArgumentParser()
     ap.add_argument("teil", choices=["rechnen", "sammeln"])
     ap.add_argument("--wurzel", default=".", help="Ordner mit den Ausgaben des Laufs (output_lauf_...)")
@@ -433,7 +463,9 @@ def main(argv=None):
     ap.add_argument("--aus", required=True)
     ap.add_argument("--reps", type=int, default=1000)
     ap.add_argument("--nur-pruefen", action="store_true")
+    ap.add_argument("--lauf", default=LAUF, help="run id of this decomposition")
     a = ap.parse_args(argv)
+    LAUF = a.lauf
     aus_ordner = Path(a.aus)
     aus_ordner.mkdir(parents=True, exist_ok=True)
     if a.teil == "sammeln":
@@ -451,7 +483,7 @@ def main(argv=None):
     if ziel.exists() and not a.nur_pruefen:
         print(f"   {ziel.name} liegt schon vor; dieser Teil wird nicht noch einmal gerechnet")
         return 0
-    erg = {"lauf": LAUF, "hauptlauf": HAUPT, "feld": a.feld, "saat": SAAT, "replikate": a.reps,
+    erg = {"lauf": LAUF, "feld": a.feld, "saat": SAAT, "replikate": a.reps,
            "umgebung": {"python": platform.python_version(), "numpy": np.__version__, "pandas": pd.__version__},
            "code": {f: s16(code / f) for f in ("config.py", "indikatoren.py", "schicht18.py", "nullmodel_experiment.py")},
            "skript": s16(Path(__file__).resolve()), "phasen": {}}

@@ -79,7 +79,7 @@ def main():
     import monte_carlo_baender as mc
     s = mc.lade_schicht()
     P = mc.PLAETZE
-    ok(len(P) == 18 and P == [p for ps in config.INDICATOR_DIMENSIONS.values() for p in ps], "die 18 Plaetze in der Reihenfolge der Dimensionen")
+    ok(len(P) == 18 and P == [p for ps in config.INDICATOR_DIMENSIONS.values() for p in ps] + config.INDICATORS_WITHOUT_DIMENSION, "die 18 Plaetze in der Reihenfolge der Dimensionen")
 
     # M1: Wortlaut und Konstanten
     quelle = (HIER / "v26_entwicklung" / "entblinden.py").read_text(encoding="utf-8")

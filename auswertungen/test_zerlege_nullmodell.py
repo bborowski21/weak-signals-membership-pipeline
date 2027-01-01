@@ -2,7 +2,8 @@
 # -*- coding: utf-8 -*-
 """test_zerlege_nullmodell.py: Tests fuer zerlege_nullmodell.py an erfundenen Daten (keine Daten des Laufs).
 
-Aufruf:  python -I -B test_zerlege_nullmodell.py --wurzel <Ordner der Pipeline V2.7> [--reps 300]
+Aufruf:  python -I -B test_zerlege_nullmodell.py --wurzel <Ordner der Pipeline> [--reps 300] [--regel 2.7]
+--regel tests the other label rule than the one in force (config.LABEL_RULE); the numbers of models follow from the rule.
 Braucht aus der Pipeline nur die Module config, indikatoren, schicht18 und nullmodel_experiment. Die erfundenen Tabellen
 liegen in einem temporaeren Ordner. Das Skript bricht nie ab: Jede Pruefung meldet in Ordnung oder FEHLER, am Ende die Bilanz.
 """
@@ -21,8 +22,17 @@ ap = argparse.ArgumentParser()
 ap.add_argument("--wurzel", required=True)
 ap.add_argument("--reps", type=int, default=1000)
 ap.add_argument("--skript", default=str(Path(__file__).resolve().parent / "zerlege_nullmodell.py"))
+ap.add_argument("--regel", default=None)
 A = ap.parse_args()
 sys.path.insert(0, str(Path(A.wurzel).resolve()))
+if A.regel:                                     # config with another label rule, before any module of the pipeline is imported
+    import types
+    _q = (Path(A.wurzel) / "config.py").read_text(encoding="utf-8").splitlines()
+    assert sum(z.startswith("LABEL_RULE = ") for z in _q) == 1
+    _c = types.ModuleType("config")
+    _c.__file__ = str(Path(A.wurzel).resolve() / "config.py")
+    exec(compile("\n".join(f'LABEL_RULE = "{A.regel}"' if z.startswith("LABEL_RULE = ") else z for z in _q), "config.py", "exec"), _c.__dict__)
+    sys.modules["config"] = _c
 spec = importlib.util.spec_from_file_location("zerlege_nullmodell", A.skript)
 Z = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(Z)
@@ -46,20 +56,24 @@ def versuche(name, f):
 
 
 DIM = config.INDICATOR_DIMENSIONS
-KZ = Z.kuerzel(DIM)
-CODES = list(KZ.values())
-COLS = [c for inds in DIM.values() for c in inds]
+GR, CODES = Z.aufteilung()                       # groups of indicators; codes of the dimensions in the label
+ALLE = list(GR)
+COLS = [c for inds in GR.values() for c in inds]
+N_PAARE, N_OHNE = len(CODES) * (len(CODES) - 1) // 2, len(CODES)
+N_MOD = 1 + N_PAARE + N_OHNE
+EP = "EO" if "EO" in CODES else "DI"             # second planted relation: EO and IP, or DI and IP if openness is not in the label
+PAAR2 = f"paar_{EP}_IP"
+KNAPP = "paar_EO_PE" if EP == "EO" else "paar_PE_DI"
 
 
 def erfinde(n, saat, bindung=None, staerke=0.9):
     """Tabelle Topics mal 18 Indikatoren. Innerhalb jeder Dimension ein gemeinsamer Anteil. bindung: Paar von Dimensionskuerzeln,
     deren Indikatoren einen weiteren gemeinsamen Anteil bekommen (eine Beziehung zwischen genau diesen zwei Dimensionen)."""
     rng = np.random.default_rng(saat)
-    f = {k: rng.normal(size=n) for k in CODES}
+    f = {k: rng.normal(size=n) for k in ALLE}
     g = rng.normal(size=n)
     d = {}
-    for dim, inds in DIM.items():
-        k = KZ[dim]
+    for k, inds in GR.items():
         for c in inds:
             x = 0.6 * f[k] + 0.8 * rng.normal(size=n)
             if bindung and k in bindung:
@@ -81,23 +95,27 @@ def lege_an(wurzel, feld, phase, ind, reps_nm=120):
 
 
 def t1_modelle():
-    mod = Z.modelle(CODES)
+    mod = Z.modelle(CODES, ALLE)
     namen = [m[0] for m in mod]
-    pruefe("T1 sechzehn Modelle: block, zehn Paare, fuenf ohne", len(mod) == 16 and namen[0] == "block"
-           and sum(n.startswith("paar_") for n in namen) == 10 and sum(n.startswith("ohne_") for n in namen) == 5, str(len(mod)))
-    ok = all(sorted(c for g in gr for c in g) == sorted(CODES) for _, gr in mod)
-    pruefe("T1 jedes Modell zerlegt die fuenf Dimensionen genau einmal", ok)
+    soll = {"2.7": (16, 10, 5, 5), "2.8": (11, 6, 4, 6)}[config.LABEL_RULE]
+    pruefe(f"T1 rule {config.LABEL_RULE}: {soll[0]} models, {soll[1]} pairs, {soll[2]} without one dimension, {soll[3]} groups",
+           (len(mod), sum(n.startswith("paar_") for n in namen), sum(n.startswith("ohne_") for n in namen), len(ALLE)) == soll
+           and namen[0] == "block" and (N_MOD, N_PAARE, N_OHNE) == soll[:3], str(len(mod)))
+    ok = all(sorted(c for g in gr for c in g) == sorted(ALLE) for _, gr in mod)
+    pruefe("T1 jedes Modell zerlegt die Gruppen genau einmal", ok)
     gr = dict(mod)
-    pruefe("T1 Gruppen: block fuenf, Paar vier, ohne zwei", len(gr["block"]) == 5 and all(len(gr[n]) == 4 for n in namen if n.startswith("paar_"))
-           and all(len(gr[n]) == 2 for n in namen if n.startswith("ohne_")))
-    pruefe("T1 block in der Reihenfolge von config", gr["block"] == [[c] for c in CODES], str(gr["block"]))
+    rest = [c for c in ALLE if c not in CODES]
+    pruefe("T1 groups: block all, a pair one less, without one dimension two and the rest", len(gr["block"]) == len(ALLE)
+           and all(len(gr[n]) == len(ALLE) - 1 for n in namen if n.startswith("paar_")) and all(len(gr[n]) == 2 + len(rest) for n in namen if n.startswith("ohne_")))
+    pruefe("T1 indicators outside the label stay on their own in every model", all([c] in g for _, g in mod for c in rest), str(rest))
+    pruefe("T1 block in der Reihenfolge von config", gr["block"] == [[c] for c in ALLE], str(gr["block"]))
 
 
 def t2_verschieben():
     ind = erfinde(60, 11)
     w = ind.values.copy()
-    sp_dim = {KZ[d]: [COLS.index(c) for c in inds] for d, inds in DIM.items()}
-    for name, gruppen in Z.modelle(CODES):
+    sp_dim = {k: [COLS.index(c) for c in inds] for k, inds in GR.items()}
+    for name, gruppen in Z.modelle(CODES, ALLE):
         sp = [[j for c in g for j in sp_dim[c]] for g in gruppen]
         v = Z.verschiebe(w, sp, np.random.default_rng(5))
         rand = all(np.array_equal(np.sort(v[:, j]), np.sort(w[:, j])) for j in range(w.shape[1]))
@@ -111,7 +129,7 @@ def t2_verschieben():
             return
     pruefe("T2 alle Modelle: Randverteilung jedes Indikators exakt, Zeilen jeder Gruppe bleiben beisammen", True)
     # zwischen den Gruppen: Im Modell paar_DS_IP bleiben DS und IP zeilengleich, EO loest sich
-    gruppen = dict(Z.modelle(CODES))["paar_DS_IP"]
+    gruppen = dict(Z.modelle(CODES, ALLE))["paar_DS_IP"]
     sp = [[j for c in g for j in sp_dim[c]] for g in gruppen]
     v = Z.verschiebe(w, sp, np.random.default_rng(5))
     zus = sp_dim["DS"] + sp_dim["IP"]
@@ -125,10 +143,11 @@ def t2_verschieben():
 
 def t3_wie_nullmodell2():
     ind = erfinde(83, 3)
-    sp_dim = {KZ[d]: [COLS.index(c) for c in inds] for d, inds in DIM.items()}
-    gruppen = Z.modelle(CODES)[0][1]
+    sp_dim = {k: [COLS.index(c) for c in inds] for k, inds in GR.items()}
+    gruppen = Z.modelle(CODES, ALLE)[0][1]
     sp = [[j for c in g for j in sp_dim[c]] for g in gruppen]
-    groups = [[COLS.index(c) for c in inds] for inds in DIM.values()]
+    import indikatoren
+    groups = [[COLS.index(c) for c in inds] for inds in indikatoren.gruppen()]
     gleich = True
     r1, r2 = np.random.default_rng(99), np.random.default_rng(99)
     for _ in range(5):                               # fuenf Replikate nacheinander aus demselben Strom
@@ -160,8 +179,8 @@ def t5_kennwerte():
 def t11_rechenweg():
     """schnell() gegen schicht18.memberships, auch mit einem ungueltigen Platz, einer Dimension ohne gueltigen Platz und
     einem konstanten Platz der Zugehoerigkeit Emergent."""
-    sp_dim = {KZ[d]: [COLS.index(c) for c in inds] for d, inds in DIM.items()}
-    faelle = {"gewoehnlich": erfinde(120, 4, bindung=("EO", "IP")), "ein Platz ungueltig": erfinde(90, 6), "Dimension ohne gueltigen Platz": erfinde(70, 8),
+    sp_dim = {k: [COLS.index(c) for c in inds] for k, inds in GR.items()}
+    faelle = {"gewoehnlich": erfinde(120, 4, bindung=(EP, "IP")), "ein Platz ungueltig": erfinde(90, 6), "Dimension ohne gueltigen Platz": erfinde(70, 8),
               "Platz von Emergent konstant": erfinde(64, 10), "wenige Topics": erfinde(19, 12)}
     faelle["ein Platz ungueltig"]["EO2"] = 0.5 + 0.001 * faelle["ein Platz ungueltig"]["EO2"]
     for c in DIM["Wahrnehmbarkeit"]:
@@ -205,7 +224,7 @@ def _topics(beob, mittel, lo, hi, n):
 def _phase(feld, phase, n, beob, block, paare=None, ohne=None):
     """Von Hand gebaute Phase: beob und block als Topic-Zahlen in der Reihenfolge MEMB; paare und ohne: Modell -> Mittel."""
     mod = {}
-    for name, gruppen in Z.modelle(CODES):
+    for name, gruppen in Z.modelle(CODES, ALLE):
         if name == "block":
             mittel = block
         elif paare and name in paare:
@@ -226,8 +245,8 @@ def t12_auswertung():
     # Phase 4 (271 Topics): Emergent beobachtet 80, block 60 (Abstand +20); Weak Signal 60 gegen 80 (Abstand -20); Trend und Complement ohne Abstand
     beob, block = [60, 55, 80, 76], [80, 58, 60, 73]
     paare = {"paar_DS_IP": [80, 58, 72, 61],      # schliesst 12 von 20 bei Emergent = 0,6; Weak Signal 0
-             "paar_EO_IP": [69, 58, 65, 79],      # Weak Signal 11 von 20 = 0,55; Emergent 5 von 20 = 0,25
-             "paar_EO_PE": [70.5, 58, 60, 82.5]}  # Weak Signal 9,5 von 20 = 0,475: knapp unter der Schwelle
+             PAAR2: [69, 58, 65, 79],             # Weak Signal 11 von 20 = 0,55; Emergent 5 von 20 = 0,25
+             KNAPP: [70.5, 58, 60, 82.5]}         # Weak Signal 9,5 von 20 = 0,475: knapp unter der Schwelle
     ohne = {"ohne_DS": [62, 55, 62, 92]}          # Emergent: Rest (80 - 62) / 20 = 0,9
     e4 = _phase("quantum", 4, 271, beob, block, paare, ohne)
     w = Z.werte_phase(e4)
@@ -235,9 +254,9 @@ def t12_auswertung():
     pruefe("T12 Abstand in Prozentpunkten und hat_abstand", abs(k["m_ec"]["abstand_prozentpunkte"] - 100 * 20 / 271) < 1e-9 and k["m_ec"]["hat_abstand"]
            and k["m_ws"]["hat_abstand"] and not k["m_trend"]["hat_abstand"] and not k["m_latent"]["hat_abstand"])
     pruefe("T12 geschlossen: 0,6 und 0,25 bei Emergent, 0,55 und 0,475 bei Weak Signal", abs(k["m_ec"]["paare"]["paar_DS_IP"]["geschlossen"] - 0.6) < 1e-9
-           and abs(k["m_ec"]["paare"]["paar_EO_IP"]["geschlossen"] - 0.25) < 1e-9 and abs(k["m_ws"]["paare"]["paar_EO_IP"]["geschlossen"] - 0.55) < 1e-9
-           and abs(k["m_ws"]["paare"]["paar_EO_PE"]["geschlossen"] - 0.475) < 1e-9)
-    pruefe("T12 Schwelle 0,5: genau die Paare ab der Schwelle", k["m_ec"]["paare_ab_schwelle"] == ["paar_DS_IP"] and k["m_ws"]["paare_ab_schwelle"] == ["paar_EO_IP"],
+           and abs(k["m_ec"]["paare"][PAAR2]["geschlossen"] - 0.25) < 1e-9 and abs(k["m_ws"]["paare"][PAAR2]["geschlossen"] - 0.55) < 1e-9
+           and abs(k["m_ws"]["paare"][KNAPP]["geschlossen"] - 0.475) < 1e-9)
+    pruefe("T12 Schwelle 0,5: genau die Paare ab der Schwelle", k["m_ec"]["paare_ab_schwelle"] == ["paar_DS_IP"] and k["m_ws"]["paare_ab_schwelle"] == [PAAR2],
            f"{k['m_ec']['paare_ab_schwelle']}, {k['m_ws']['paare_ab_schwelle']}")
     pruefe("T12 staerkstes Paar und ohne Abstand kein Wert", k["m_ec"]["staerkstes_paar"] == "paar_DS_IP" and k["m_trend"]["staerkstes_paar"] is None
            and k["m_trend"]["paare"]["paar_DS_IP"]["geschlossen"] is None)
@@ -248,7 +267,7 @@ def t12_auswertung():
     pruefe("T12 gesamt: Abstand im Modell block und Anteil geschlossen", abs(g["abstand_block_prozentpunkte"] - 100 * t_blk) < 1e-9
            and abs(g["modelle"]["paar_DS_IP"]["geschlossen"] - (1 - t_p / t_blk)) < 1e-9)
     # Leseregel ueber zwei Phasen: Phase 3 (146 Topics) mit Abstand bei Emergent und demselben Paar, bei Weak Signal ohne Abstand
-    e3 = _phase("quantum", 3, 146, [40, 30, 45, 31], [43, 31, 30, 42], {"paar_DS_IP": [43, 31, 39, 33], "paar_EO_IP": [43, 31, 31, 41]})
+    e3 = _phase("quantum", 3, 146, [40, 30, 45, 31], [43, 31, 30, 42], {"paar_DS_IP": [43, 31, 39, 33], PAAR2: [43, 31, 31, 41]})
     ep = _phase("pic", 1, 101, [27, 23, 24, 27], [27, 23, 24, 27])
     with tempfile.TemporaryDirectory() as t:
         t = Path(t)
@@ -257,7 +276,7 @@ def t12_auswertung():
         erg = Z.sammle(t, melde=lambda s: None)
     r = erg["leseregel"]
     pruefe("T12 Leseregel Emergent: Abstand in beiden Phasen, genannt wird paar_DS_IP", r["m_ec"]["phasen_mit_abstand"] == 2 and r["m_ec"]["paare"] == ["paar_DS_IP"], r["m_ec"]["urteil"])
-    pruefe("T12 Leseregel Weak Signal: nur eine Phase mit Abstand, genannt wird paar_EO_IP", r["m_ws"]["phasen_mit_abstand"] == 1 and r["m_ws"]["paare"] == ["paar_EO_IP"], r["m_ws"]["urteil"])
+    pruefe(f"T12 Leseregel Weak Signal: nur eine Phase mit Abstand, genannt wird {PAAR2}", r["m_ws"]["phasen_mit_abstand"] == 1 and r["m_ws"]["paare"] == [PAAR2], r["m_ws"]["urteil"])
     pruefe("T12 Leseregel Trend: kein Abstand, nichts genannt", r["m_trend"]["phasen_mit_abstand"] == 0 and r["m_trend"]["paare"] == [], r["m_trend"]["urteil"])
     # ein Paar, das nur in einer der zwei Phasen die Schwelle erreicht, wird nicht genannt
     e3b = _phase("quantum", 3, 146, [40, 30, 45, 31], [43, 31, 30, 42], {"paar_DS_IP": [43, 31, 36, 36]})     # 6 von 15 = 0,4
@@ -285,8 +304,9 @@ def t6_gepflanzt(tmp):
     pruefe("T6 gesamt: kein anderes Paar schliesst mehr als 30 Prozent", gr <= 0.30, f"hoechstens {gr:.2f}")
     pruefe("T6 gesamt: ohne_DS und ohne_IP schliessen hoechstens 30 Prozent", max(g["ohne_DS"]["geschlossen"], g["ohne_IP"]["geschlossen"]) <= 0.30,
            f"{g['ohne_DS']['geschlossen']:.2f}, {g['ohne_IP']['geschlossen']:.2f}")
-    pruefe("T6 gesamt: ohne_EO, ohne_PE, ohne_DI schliessen mindestens 70 Prozent", min(g[n]["geschlossen"] for n in ("ohne_EO", "ohne_PE", "ohne_DI")) >= 0.70,
-           ", ".join(f"{g[n]['geschlossen']:.2f}" for n in ("ohne_EO", "ohne_PE", "ohne_DI")))
+    frei = [f"ohne_{c}" for c in CODES if c not in ("DS", "IP")]
+    pruefe(f"T6 gesamt: {', '.join(frei)} schliessen mindestens 70 Prozent", min(g[n]["geschlossen"] for n in frei) >= 0.70,
+           ", ".join(f"{g[n]['geschlossen']:.2f}" for n in frei))
     ok = True
     for c in mit:
         k = w["konfigurationen"][c]
@@ -295,8 +315,8 @@ def t6_gepflanzt(tmp):
     pruefe("T6 je Konfiguration mit Abstand: staerkstes Paar ist paar_DS_IP, beobachtet liegt in seinem Bereich, ohne DS oder IP bleibt der Abstand", ok)
     z = e["vergleich_nullmodell2_groesstes_z"]
     pruefe("T6 Bezug zum gespeicherten Nullmodell 2: Mittel im Rahmen des Zufallsfehlers gleich", z < 4.0, f"{z:.2f} Standardfehler")
-    pruefe("T6 Replikate: 16 Modelle mal Replikate Zeilen, Summen je Zeile gleich der Topic-Zahl",
-           len(rep) == 16 * A.reps and bool((rep[["k_ws", "k_trend", "k_ec", "k_latent"]].sum(axis=1) == 271).all()))
+    pruefe(f"T6 Replikate: {N_MOD} Modelle mal Replikate Zeilen, Summen je Zeile gleich der Topic-Zahl",
+           len(rep) == N_MOD * A.reps and bool((rep[["k_ws", "k_trend", "k_ec", "k_latent"]].sum(axis=1) == 271).all()))
     return e
 
 
@@ -344,7 +364,7 @@ def t9_abbrueche(tmp):
 def t10_sammeln(tmp):
     aus = Path(tmp) / "ergebnisse"
     aus.mkdir(exist_ok=True)
-    ind = erfinde(101, 9, bindung=("EO", "IP"))
+    ind = erfinde(101, 9, bindung=(EP, "IP"))
     lege_an(tmp, "pic", 1, ind, reps_nm=60)
     for feld, phasen in (("quantum", "3,4"), ("pic", "1")):
         rc = Z.main(["rechnen", "--wurzel", str(tmp), "--code", str(Path(A.wurzel).resolve()), "--feld", feld, "--phasen", phasen, "--aus", str(aus), "--reps", str(A.reps)])
@@ -354,7 +374,7 @@ def t10_sammeln(tmp):
     erg = Z.sammle(aus, melde=lambda s: None)
     pruefe("T10 sammeln: drei Phasen, Leseregel fuer vier Konfigurationen", len(erg["phasen"]) == 3 and len(erg["leseregel"]) == 4)
     tab = pd.read_csv(aus / "zerlegung_tabelle.csv")
-    pruefe("T10 Tabelle: 3 Phasen mal 16 Modelle mal 4 Konfigurationen", len(tab) == 3 * 16 * 4, str(len(tab)))
+    pruefe(f"T10 Tabelle: 3 Phasen mal {N_MOD} Modelle mal 4 Konfigurationen", len(tab) == 3 * N_MOD * 4, str(len(tab)))
     # Nachrechnen eines Eintrags aus den Replikaten
     rep = pd.read_csv(aus / "zerlegung_replikate_quantum.csv")
     sub = rep[(rep["phase"] == 4) & (rep["modell"] == "paar_DS_IP")]
@@ -381,11 +401,11 @@ def t10_sammeln(tmp):
     Z.main(["rechnen", "--wurzel", str(tmp), "--code", str(Path(A.wurzel).resolve()), "--feld", "quantum", "--phasen", "3,4", "--aus", str(aus), "--reps", "7"])
     pruefe("T10 zweiter Aufruf laesst das Ergebnis stehen", (aus / "zerlegung_quantum.json").read_bytes() == vor)
     pic = erg["phasen"]["pic_1"]["gesamt"]["modelle"]
-    pruefe("T10 PIC mit gepflanzter Beziehung EO und IP: paar_EO_IP schliesst am meisten", max(pic, key=lambda n: pic[n]["geschlossen"] if n.startswith("paar_") else -9) == "paar_EO_IP",
-           f"{pic['paar_EO_IP']['geschlossen']:.2f}")
+    pruefe(f"T10 PIC mit gepflanzter Beziehung {EP} und IP: {PAAR2} schliesst am meisten", max(pic, key=lambda n: pic[n]["geschlossen"] if n.startswith("paar_") else -9) == PAAR2,
+           f"{pic[PAAR2]['geschlossen']:.2f}")
 
 
-print(f"Tests fuer zerlege_nullmodell.py ({Z.s16(A.skript)}), {A.reps} Replikate je Modell, numpy {np.__version__}, pandas {pd.__version__}")
+print(f"Tests fuer zerlege_nullmodell.py ({Z.s16(A.skript)}), label rule {config.LABEL_RULE}, {A.reps} Replikate je Modell, numpy {np.__version__}, pandas {pd.__version__}")
 versuche("T1", t1_modelle)
 versuche("T2", t2_verschieben)
 versuche("T3", t3_wie_nullmodell2)

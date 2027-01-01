@@ -212,7 +212,8 @@ def main():
 
         # N6 nullmodel_experiment nach beiden Regeln
         import schicht18
-        P = [p_ for ps in config.INDICATOR_DIMENSIONS.values() for p_ in ps]
+        import indikatoren
+        P = indikatoren.namen()
         je = {}
         for regel in ("anteil", "mit_beobachtung", None):
             r6 = root / f"exp_{regel}"

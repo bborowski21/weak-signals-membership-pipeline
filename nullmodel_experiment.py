@@ -10,7 +10,8 @@ Zwei Nullmodelle, beide erhalten die Randverteilung jedes Indikators exakt:
   N1 "independent"  Jede Indikatorspalte (ab V2.7 die 18 Plaetze) wird unabhaengig ueber die Topics permutiert.
                     Zerstoert jede Kovarianz, auch innerhalb einer Dimension.
                     Test: Gibt es ueberhaupt Struktur, die das Framework aufgreift?
-  N2 "block"        Alle Indikatoren einer Dimension werden mit derselben Permutation verschoben.
+  N2 "block"        Alle Indikatoren einer Dimension werden mit derselben Permutation verschoben (an indicator without a
+                    dimension, IP3 under label rule 2.8, gets a permutation of its own).
                     Erhaelt die Kovarianz innerhalb jeder Dimension, zerstoert die Ausrichtung
                     zwischen den Dimensionen. Test: Traegt das Konfigurationsmuster ueber die
                     einzelnen Dimensionen hinaus Information?
@@ -108,7 +109,6 @@ def run_phase(root: Path, phase: int, reps: int, seed: int):
     import config
     import indikatoren
     import schicht18
-    from config import INDICATOR_DIMENSIONS
 
     mit = getattr(config, "NULLMODELL_P", "anteil") == "mit_beobachtung"
     out_dir = root / f"output_phase{phase}"
@@ -118,10 +118,11 @@ def run_phase(root: Path, phase: int, reps: int, seed: int):
     base = schicht18.memberships(ind, gueltig)
     assert np.abs(base[MEMB].values - ref.loc[base.index, MEMB].values).max() < 1e-6, "Baseline weicht ab"
     cols = list(ind.columns)
-    groups = [[cols.index(c) for c in inds if c in cols] for inds in INDICATOR_DIMENSIONS.values()]
+    gruppen = indikatoren.gruppen()                   # the five dimensions, then indicators without a dimension
+    groups = [[cols.index(c) for c in inds if c in cols] for inds in gruppen]
     # Strukturmasse nur ueber die gueltigen Plaetze (permutiert werden alle Spalten)
     cols_g = [c for c in cols if c in gueltig]
-    groups_g = [[cols_g.index(c) for c in inds if c in cols_g] for inds in INDICATOR_DIMENSIONS.values()]
+    groups_g = [[cols_g.index(c) for c in inds if c in cols_g] for inds in gruppen]
     real = stats(base, ind[cols_g], groups_g)
 
     rows, summary = [], []

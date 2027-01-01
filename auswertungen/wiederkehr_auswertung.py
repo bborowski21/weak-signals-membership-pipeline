@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-# wiederkehr_auswertung.py: fasst die Clusterungen C-20261222 zusammen. Liest nur Ergebnisdateien je Topic und Clusterung (keine Titel,
+# wiederkehr_auswertung.py: fasst die weiteren Clusterungen eines Laufs zusammen (C-20261222, C-20270101). Liest nur Ergebnisdateien je Topic und Clusterung (keine Titel,
 # Abstracts, Schlagwoerter oder Kennungen) und schreibt
-#   wiederkehr_je_topic.csv         je Topic: Konfiguration, Margin, stabil in 30 Varianten, Wiederkehr in 20 Clusterungen, belastbar
+#   wiederkehr_je_topic.csv         je Topic: Konfiguration, Margin, stabil in allen Varianten der Regel, Wiederkehr in 20 Clusterungen, belastbar
 #   wiederkehr_zusammenfassung.json je Phase: Spannen ueber die Clusterungen, Lage des Hauptlaufs darin, Wiederkehr nach Konfiguration, Margin und Groesse
-# Belastbar (Regel vom 22.12.2026, vor dem Rechnen): Margin ab 0,10, in allen 30 Varianten stabil, in mindestens 16 von 20 Clusterungen
-# mit derselben Konfiguration wieder entstanden, kein Fehltreffer der Suche.
+# Belastbar (Regel vom 22.12.2026, vor dem Rechnen): Margin ab 0,10, in allen Varianten stabil, in mindestens 16 von 20 Clusterungen
+# mit derselben Konfiguration wieder entstanden, kein Fehltreffer der Suche. The number of variants follows from the label rule of the run
+# (30 under rule 2.7, 20 under rule 2.8, among them the label of V2.7); it stands in the column varianten.
 #   python3 -I -B wiederkehr_auswertung.py <V2.7> --lauf C-20261222 --feld quantum=<Ordner> --feld pic=<Ordner> --fehltreffer <json> --aus <Ordner>
 import argparse
 import json
@@ -48,7 +49,7 @@ def main():
             bel = klar & stabil & wieder & ~f
             for i in je.index:
                 zeilen.append({"feld": feld, "phase": nr, "topic": i, "konfiguration": M[art[i]], "margin": round(float(t.at[i, "margin"]), 4), "publikationen": int(je.at[i, "n_publications"]),
-                               "klar": int(klar[i]), "stabil_30_varianten": int(stabil[i]), "clusterungen": n, "wieder_entstanden": int(je.at[i, "n_recovered"]),
+                               "klar": int(klar[i]), "varianten": mv.shape[1], "stabil_in_allen_varianten": int(stabil[i]), "clusterungen": n, "wieder_entstanden": int(je.at[i, "n_recovered"]),
                                "davon_gleiche_konfiguration": int(je.at[i, "n_same_configuration"]), "fehltreffer_der_suche": int(f[i]), "belastbar": int(bel[i])})
             anteile = {}
             for c, name in M.items():
@@ -60,7 +61,7 @@ def main():
             ws, rang = art == "m_ws", lambda s: s.rank()
             mittel = {"alle": round(float(je["n_recovered"].mean() / n), 4), "Weak Signals": round(float(je.loc[ws, "n_recovered"].mean() / n), 4),
                       "uebrige Topics": round(float(je.loc[~ws, "n_recovered"].mean() / n), 4), **{f"davon {name}": round(float(je.loc[art == c, "n_recovered"].mean() / n), 4) for c, name in M.items() if c != "m_ws"}}
-            erg.append({"feld": feld, "phase": nr, "topics": len(je), "clusterungen": n, "topics_je_clusterung": spanne(lf["n_topics"]), "wieder_entstanden": spanne(lf["share_topics_recovered"]),
+            erg.append({"feld": feld, "phase": nr, "topics": len(je), "varianten": mv.shape[1], "clusterungen": n, "topics_je_clusterung": spanne(lf["n_topics"]), "wieder_entstanden": spanne(lf["share_topics_recovered"]),
                         "davon_gleiche_konfiguration": spanne(lf["share_recovered_same_configuration"]), "ari": spanne(lf["ari"]), "anteile": anteile, "alle_vier_ab_10_prozent_und_8_topics": int(b1.sum()), "margin_unter_0_10": spanne(lf["share_margin_below_0_10"]),
                         "nie_wieder_entstanden": int((je["n_recovered"] == 0).sum()), "ab_16_wieder_entstanden": int((je["n_recovered"] >= .8 * n).sum()), "ab_16_gleiche_konfiguration": int(wieder.sum()),
                         "klar_und_stabil": int((klar & stabil).sum()), "davon_ab_16_gleiche_konfiguration": int((klar & stabil & wieder).sum()), "belastbar": {name: int((bel & (art == c)).sum()) for c, name in M.items()},
@@ -81,7 +82,7 @@ def main():
         if e["topics"] >= 100:
             print(f"{e['feld']} {e['phase']}: mittlere Wiederkehr {e['mittlere_wiederkehr']}; alle vier ab 10 % und 8 Topics in {e['alle_vier_ab_10_prozent_und_8_topics']} von {e['clusterungen']}; "
                   f"gleiche Konfiguration klar {e['gleiche_konfiguration_klare_topics']}, knapp {e['gleiche_konfiguration_knappe_topics']}; Groesse {e['rangkorrelation_groesse_wiederkehr']}")
-    w = d[(d["konfiguration"] == "Weak Signal") & (d["klar"] == 1) & (d["stabil_30_varianten"] == 1)].sort_values(["feld", "phase", "davon_gleiche_konfiguration"], ascending=[True, True, False])
+    w = d[(d["konfiguration"] == "Weak Signal") & (d["klar"] == 1) & (d["stabil_in_allen_varianten"] == 1)].sort_values(["feld", "phase", "davon_gleiche_konfiguration"], ascending=[True, True, False])
     print("Klare, stabile Weak Signals (Feld, Phase, Topic: gleiche Konfiguration in x von 20)")
     for (f, ph), g in w.groupby(["feld", "phase"]):
         print(f"  {f} {ph}: " + ", ".join(f"T{r.topic} {r.davon_gleiche_konfiguration}{'*' if r.fehltreffer_der_suche else ''}" for r in g.itertuples()))
