@@ -4,7 +4,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Python 3.12](https://img.shields.io/badge/python-3.12-blue.svg)](https://www.python.org/downloads/)
 
-Analysis code for measuring weak signals in the scientific literature. The pipeline takes the publications of a research field, groups them into topics, and measures every topic with eighteen indicators on five dimensions: perceptibility, diffusion, developmental stage, epistemic openness and impact potential. From these it derives, for every topic, a membership between 0 and 1 in four configurations: Weak Signal, Emergent, Trend and Complement. The margin between the two highest memberships shows how clearly one configuration prevails.
+Analysis code for measuring weak signals in the scientific literature. The pipeline takes the publications of a research field, groups them into topics, and measures every topic with eighteen indicators on five dimensions: perceptibility, diffusion, developmental stage, epistemic openness and impact potential. From these it derives, for every topic, a membership between 0 and 1 in four configurations: Weak Signal, Emergent, Trend and Settled. The margin between the two highest memberships shows how clearly one configuration prevails.
 
 The results describe topics within a given period. They do not predict which topics will grow.
 
@@ -12,11 +12,20 @@ The results describe topics within a given period. They do not predict which top
 
 | Used in | Version | Indicators | DOI |
 |---|---|---|---|
-| Paper (in preparation) | `v2.7.0` | 18 | see the Zenodo record |
+| Paper (in preparation) | `v2.8.0` | 18, twelve of them in the label | see the Zenodo record |
+| Earlier draft of the paper | `v2.7.0` | 18, all of them in the label | see the Zenodo record |
 | Earlier analysis for the paper | `v2.5.2` | 16 | [10.5281/zenodo.23325501](https://doi.org/10.5281/zenodo.23325501) |
 | Master's thesis | `v2.2` | 16 | see the Zenodo record |
 
 All versions share the concept DOI [10.5281/zenodo.20283613](https://doi.org/10.5281/zenodo.20283613), which always leads to the newest one. The README of each version describes its own state; `CHANGELOG.md` lists the changes (in German).
+
+Up to `v2.7.0` the fourth configuration was called Complement. Result files of the runs keep this key.
+
+## The label
+
+Every topic is measured with all eighteen indicators. Since `v2.8.0` only twelve of them decide which configuration dominates: the indicators of perceptibility, developmental stage and diffusion, and two of the three indicators of impact potential (IP1, IP2). Epistemic openness (EO1 to EO5) is measured and reported but does not enter the label, because the paper asks whether weak signals are open to interpretation. The diversity of Keywords Plus (IP3) stays out as well: it correlates with openness. It belongs to no dimension and is reported on its own.
+
+`LABEL_RULE` in `config.py` sets the rule: `"2.8"` is the one above, `"2.7"` the label of `v2.7.0` from all eighteen indicators, reproduced digit for digit. The rule was changed after the results of `v2.7.0` were known. Both versions of the label are computed in every run; the older one is among the 20 variants.
 
 ## What the repository contains
 
@@ -59,7 +68,7 @@ The driver records the settings, inputs and checksums of every step. A second ca
 | `daten` | reads the exports, cleans the texts, assigns the publications to phases | `prepare_kati_data.py`, `clean_pipeline_data.py` |
 | `einheiten` | forms topics per phase (sentence embeddings, UMAP, HDBSCAN), links topics of consecutive phases, computes reference coherence and topic quality | `step01_topic_modeling.py`, `step01b_cross_phase_matching.py`, `step02b_run_with_kati.py`, `step03c_topic_quality.py` |
 | `saat` | copies the topics into the results folder and verifies their checksums | `phasenschalter/felder_lauf.py` |
-| `schritt2` | computes the eighteen indicators, the five dimension scores, the four memberships and their 30 variants | `phasenschalter/schritt2_18.py` |
+| `schritt2` | computes the eighteen indicators, the five dimension scores, the four memberships and their 20 variants | `phasenschalter/schritt2_18.py` |
 | `ergebnis` | writes one table per phase for indicators, dimensions and memberships | `ergebnis18.py` |
 | `efa` | exploratory factor analysis of the indicators | `step03_efa_pca.py` |
 | `validierung` | relates the indicators to two measures of disciplinary breadth | `step03b_external_validation.py` |
@@ -74,7 +83,20 @@ The driver records the settings, inputs and checksums of every step. A second ca
 
 ## The runs behind the paper
 
-All runs use the two fields quantum computing (`quantum`, four phases from 1991 to 2026) and photonic integrated circuits (`pic`, one phase from 2001 to 2026). The run ids appear in the names of the output folders.
+All runs use the two fields quantum computing (`quantum`, four phases from 1991 to 2026) and photonic integrated circuits (`pic`, one phase from 2001 to 2026).
+
+The topics and the values of the eighteen indicators come from the runs of December 2026 with `v2.7.0` (second table). `v2.8` takes them over unchanged and computes everything that depends on the label again. The names of the output folders keep the run ids of December; the new runs lie in `prior/v26/<run id>/` within them.
+
+| Run | Content | Script |
+|---|---|---|
+| H-20270101 | label, margin, 20 variants, noise, null models, Monte Carlo runs, transitions and sensitivity of both fields | `phasenschalter/felder_lauf.py` (`--satzwerte-von H-20261222`) |
+| Z-20270101 | relations between the dimensions that move the shares of the configurations | `auswertungen/zerlege_nullmodell.py` |
+| C-20270101 | 20 further clusterings per phase: recurrence of the topics, transitions between phases, robust topics; the indicator values of every clustering are kept | `phasenschalter/schritt2_18.py` (`--sens-nur wiederkehr,uebergaenge`), `auswertungen/wiederkehr_auswertung.py`, `uebergaenge_clusterungen.py` |
+| G-20270101 | all phase boundaries one year earlier or later | `phasenschalter/felder_lauf.py`, `grenzverschiebung.py` |
+| K-20270101 | photonic integrated circuits without the publications that also belong to quantum computing | `phasenschalter/felder_lauf.py`, `auswertungen/kontrolle.py` |
+| F-20270101, F-20270101-C | fixed windows of five years in quantum computing, with 20 further clusterings per window | `phasenschalter/felder_lauf.py`, `phasenschalter/schritt2_18.py`, `uebergaenge_clusterungen.py` |
+
+Runs of December 2026 with `v2.7.0`:
 
 | Run | Content | Script |
 |---|---|---|
@@ -86,7 +108,9 @@ All runs use the two fields quantum computing (`quantum`, four phases from 1991 
 | Z-20261226 | relations between the dimensions that move the shares of the configurations | `auswertungen/zerlege_nullmodell.py` |
 | V-20261228 | transitions between phases under shifted boundaries | `auswertungen/zaehle_uebergaenge_verschoben.py` |
 
-The figures of the paper and its supplement come from `paper_figures_felder.py`, which draws both fields side by side, and from `paper_figures_rp.py`. Every script explains its input, output and options in its header.
+`auswertungen/main_findings.py` computes the numbers behind the main findings from the tables of runs H-20270101, C-20270101 and G-20270101: the profiles of the configurations, openness, the stability of topics and labels, and the robust Weak Signal topics.
+
+Figures 2 to 5 of the paper come from `paper_figures_core.py`, which draws these numbers. The figures of the supplement come from `paper_figures_felder.py`, which draws both fields side by side, and from `paper_figures_rp.py`. Every script explains its input, output and options in its header.
 
 ## Input
 
@@ -115,6 +139,7 @@ Lists within a cell are separated by `|`. The example writes exactly these files
 | UMAP | 15 dimensions, 15 neighbours, cosine distance, seed 42 | `config.py`, `step01_topic_modeling.py` |
 | HDBSCAN | at least 25 publications per topic, `min_samples` 8 | `config.py` |
 | Linking of topics | similarity of the embeddings (weight 0.6) and overlap of the 15 leading terms (weight 0.4), mutually best matches | `step01b_cross_phase_matching.py` |
+| Label | `LABEL_RULE` "2.8": twelve indicators | `config.py` |
 | Memberships | sigmoid with slope 1, weight 0.5 for impact potential in Trend | `config.py`, `schicht18.py` |
 | Fields and phases | one entry per field | `phasenschalter/phasen.json` |
 
@@ -123,18 +148,20 @@ Lists within a cell are separated by `|`. The example writes exactly these files
 The tests use invented data only. For example:
 
 ```bash
-python -I -B test_schicht18.py                       # memberships
+python -I -B test_schicht18.py                       # memberships, both label rules
 python -I -B phasenschalter/test_schritt2_18.py      # indicators and memberships of step 2
 python -I -B phasenschalter/test_phasenwahl.py       # choice of phases
 python -I -B phasenschalter/test_kette.py            # whole chain on the invented fields
 python -I -B test_datendateien.py                    # data files of the supplement and their check script
+python -I -B auswertungen/test_main_findings.py      # numbers behind the main findings
+python -I -B test_paper_figures_core.py              # Figures 2 to 5 of the paper
 ```
 
 All tests follow the pattern `test_*.py`; `phasenschalter/LIESMICH.md` lists the calls. `phasenschalter/eingebaute_fehler.py` builds errors into two modules and checks that the tests notice every one of them.
 
 ## Environment
 
-`requirements.lock.txt` holds the exact versions of the runs behind the paper (Python 3.12.7 on macOS, arm64), `requirements.txt` the ranges. UMAP and HDBSCAN can give slightly different topics on other systems. The 20 clusterings with other random seeds (run C-20261222) give an idea of how much such differences matter.
+`requirements.lock.txt` holds the exact versions of the runs behind the paper (Python 3.12.7 on macOS, arm64), `requirements.txt` the ranges. UMAP and HDBSCAN can give slightly different topics on other systems. The 20 clusterings with other random seeds (run C-20270101) give an idea of how much such differences matter.
 
 ## Structure
 
@@ -146,17 +173,17 @@ All tests follow the pattern `test_*.py`; `phasenschalter/LIESMICH.md` lists the
 | `v26_entwicklung/`, `v26_explorativ/`, `v26_zweitumsetzung/` | development of the eighteen indicators and its independent second implementation |
 | `berichteter_lauf/`, `archiv_v25/` | records and older scripts of the earlier analysis with sixteen indicators |
 
-File names of results, their columns, the figures and this README are in English. Comments, messages and the detailed documentation (`LIESMICH_V2.7.md`, `phasenschalter/LIESMICH.md`) are in German.
+File names of results, their columns, the figures and this README are in English. Messages, older comments and the detailed documentation (`LIESMICH_V2.7.md`, `phasenschalter/LIESMICH.md`) are in German, comments written since `v2.8.0` in English.
 
 ## Citation
 
 ```bibtex
-@misc{borowski_weak_2026,
+@misc{borowski_weak_2027,
   author    = {Borowski, Ben-Nicholas},
   title     = {Weak-signal membership pipeline: topic model, eighteen indicators
                and four configurational memberships},
-  version   = {v2.7.0},
-  year      = {2026},
+  version   = {v2.8.0},
+  year      = {2027},
   publisher = {Zenodo},
   doi       = {10.5281/zenodo.20283613},
   url       = {https://doi.org/10.5281/zenodo.20283613}

@@ -1,6 +1,7 @@
 # Der im Manuskript berichtete Lauf (Stand v2.5)
 
-Seit v2.7.0 berichtet das Paper den Lauf H-20261222 mit achtzehn Indikatoren, gerechnet mit `phasenschalter/felder_lauf.py`. Dieser Ordner
+Seit v2.7.0 berichtet das Paper Läufe mit achtzehn Indikatoren, gerechnet mit `phasenschalter/felder_lauf.py`: in v2.7.0 den Lauf
+H-20261222, in v2.8.0 den Lauf H-20270101. Dieser Ordner
 dokumentiert den früheren Lauf mit sechzehn Indikatoren; „Manuskript“ meint hier die Fassung bis v2.5.2.
 
 `neulauf_voll.py` ist der Treiber, mit dem der im Manuskript berichtete Lauf gerechnet ist, in zwei Varianten

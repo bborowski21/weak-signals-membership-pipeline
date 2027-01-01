@@ -2,7 +2,43 @@
 
 Ältere Versionen sind über die Git-Tags `v1.2` bis `v2.2` dokumentiert.
 
-## Nach v2.7.0
+## v2.8.0
+
+Stand des Papers (in Vorbereitung). Es berichtet den Lauf H-20270101 für zwei Felder, Quantum Computing und photonische integrierte
+Schaltungen, dazu die Läufe Z-20270101, C-20270101, G-20270101, K-20270101, F-20270101 und F-20270101-C. Topics und Indikatorwerte
+stammen aus den Läufen vom Dezember 2026 mit v2.7.0.
+
+Das Etikett der Topics entsteht aus zwölf statt achtzehn Indikatoren. Die epistemische Offenheit (EO1 bis EO5) und IP3 zählen nicht
+mehr mit, weil das Paper prüft, ob Weak Signals offen sind. Alle achtzehn Indikatoren werden weiter gerechnet und berichtet. Die
+Änderung fiel, nachdem die Ergebnisse von v2.7.0 bekannt waren. Daten, Phasen, Topics und Indikatorwerte bleiben gleich.
+
+### Neu
+
+- **`config.LABEL_RULE`**: „2.8“ (Standard) oder „2.7“. Mit „2.7“ liefert der Code jede Zahl von v2.7.0. Die Regel steht in jedem
+  Ergebnis von Schritt 2 und im Stand der Schritte; Ergebnisse nach einer anderen Regel weist der Treiber zurück.
+- **Eine Stelle für das Etikett:** `schicht18.py` rechnet Zugehörigkeiten, Margin und Varianten für Schritt 2, die Sensitivität und
+  alle Auswertungen. Vorher stand die Regel auch in `v26_entwicklung/entblinden.py`; der Test vergleicht beide.
+- **IP3 ohne Dimension:** `config.INDICATORS_WITHOUT_DIMENSION`, `indikatoren.namen()` nennt immer alle achtzehn.
+- **Zwanzig Varianten**, die jede ein Etikett ändern können: zwei andere Gewichte des Wirkungspotenzials, zwölfmal ein Indikator
+  weniger, ohne die eingeschränkt geprüften, auf die Topicgröße bereinigt, mit Offenheit, mit IP3, die Regel von v2.7.0 und das
+  geometrische Mittel (kein Ausgleich zwischen den Merkmalen). Die Steilheit k gehört nicht mehr dazu, weil sie kein Etikett ändert.
+- **Clusterungen mit Werten:** Die Analysen `wiederkehr` und `uebergaenge` teilen sich ihre Clusterungen. Je Startwert bleiben die
+  achtzehn Indikatorwerte je Topic und die Zuordnung gespeichert (`sensitivitaet/clusterungen/`), damit sich ein anderes Etikett
+  ohne neuen Lauf zählen lässt.
+- **`felder_lauf.py --satzwerte-von <Lauf>`**: Schritt 2 übernimmt die Satzwerte von EO4 aus einem fertigen Lauf.
+- **Messfehler von einer halben Standardabweichung** als weitere Stufe in `perturbation_experiment.py`.
+- **`auswertungen/zerlege_nullmodell.py`** paart nur Dimensionen, die in das Etikett eingehen (Regel 2.8: elf Modelle statt sechzehn).
+- **`auswertungen/main_findings.py`**: die Zahlen hinter den Hauptbefunden aus den Tabellen fertiger Läufe: Profile der
+  Konfigurationen, Offenheit, Stabilität von Topics und Etikett, robuste Weak Signals. Der Plan des Papers liegt daneben
+  (`main_findings_paper.json`). Test: `auswertungen/test_main_findings.py`.
+- **`paper_figures_core.py`** zeichnet daraus die Abbildungen 2 bis 5 des Papers. Die Namen der robusten Topics liest es aus einer
+  eigenen Datei, die nicht zum Repo gehört. Test: `test_paper_figures_core.py`.
+- **Fünfjahresfenster:** das Feld `quantum_fenster` in `phasenschalter/phasen.json`.
+- **Datendateien des Supplements:** `check_data_files.py` rechnet das neue Etikett nach und trägt die Regel im Kopf; IP3 steht dort
+  ohne Dimension. Indikatorwerte stehen dort mit neun statt sechs Nachkommastellen: Mit sechs kippte in PIC ein fast gleicher Rang in
+  einer Variante.
+
+### Geändert
 
 - Die vierte Konfiguration heißt in Abbildungen, Datendateien und Tabellen Settled (vorher Complement), ihre Spalte in den
   Datendateien des Supplements `m_settled`. In den Ergebnisdateien der Läufe bleibt der Schlüssel Complement, intern `m_latent`.
@@ -11,8 +47,8 @@
   `Fig2_margin_and_noise` den Anteil unter den Nullmodellen. Kein Ergebnis ändert sich.
 - **Datendateien des Supplements:** ohne die führenden Begriffe der Topics (nur noch mit `build_supplement.py --begriffe`), mit
   der Zahl der Publikationen je Topic und mit einer README, die jede Spalte erklärt. Neu liegt ihnen `check_data_files.py` bei:
-  Es rechnet Dimensionswerte, Zugehörigkeiten und Margin aus den Indikatorwerten nach, mit `--variants` auch die 30 Varianten,
-  und braucht nur die Standardbibliothek. Die Werte der Dateien bleiben gleich. Test: `test_datendateien.py`.
+  Es rechnet Dimensionswerte, Zugehörigkeiten und Margin aus den Indikatorwerten nach, mit `--variants` auch die Varianten des
+  Etiketts, und braucht nur die Standardbibliothek. Die Werte der Dateien bleiben gleich. Test: `test_datendateien.py`.
 
 ## v2.7.0
 

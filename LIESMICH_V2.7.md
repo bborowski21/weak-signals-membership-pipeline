@@ -1,5 +1,7 @@
 # Pipeline V2.7: Auswertung mit den 18 Indikatoren
 
+**Diese Datei beschreibt den Stand v2.7.0.** Was v2.8.0 ändert, vor allem das Etikett aus zwölf Indikatoren, steht in `CHANGELOG.md` und in `phasenschalter/LIESMICH.md`.
+
 Stand 28.12.2026, Version v2.7.0. Einstieg für Lesende des Papers ist `README.md` (englisch); diese Datei dokumentiert die Umstellung im Einzelnen. Der Ordner begann als Kopie des Codes von V2.6 (115 Dateien, ohne Ausgaben und ohne Git-Verlauf). V2.6 bleibt unter den Tags `v2.6-plan` und `v2.6-frozen` erhalten. In V2.7 wird die Auswertung ab Schritt 3 auf die 18 Indikatoren von V2.6 umgestellt. Umgestellt und geprüft sind acht Stufen der Auswertung (die Sensitivität seit dem 18.12.); Phasengrenze und Citation-Topic-Profil stehen noch aus (siehe unten).
 
 ## Was sich gegenüber V2.6 ändert
