@@ -26,6 +26,9 @@ ganze Kette in Sekunden, und jede Entscheidung des Treibers (rechnen, uebersprin
   K18 Rechenregeln vom 23.12.2026 (p-Werte der Nullmodelle, Urteil der externen Validierung, Zufallsvergleich der
       Uebergaenge): Jede steht nur im Stand ihrer Schritte; ein Lauf aus der Zeit davor rechnet unter derselben
       Laufkennung nur diese Schritte nach
+  K19 Label rule and sentence values (since V2.8): the rule stands in the state of step 2; results of step 2 after another
+      rule, or from the time before rules were named (rule 2.7), stop the evaluation; --satzwerte-von goes to step 2 and is
+      refused without the stage schritt2, with the run id itself or in the wrong form
 
 Aufruf (im Pipelineordner):  python3 -I -B phasenschalter/test_treiber_stand.py [--protokoll D]
 """
@@ -230,6 +233,7 @@ F = phasen.lade().feld(h.wert(a, "--feld"))
 lauf, basis = h.wert(a, "--lauf"), Path(h.wert(a, "--basis"))
 h.zaehle("2:" + lauf)
 sha = lambda p: hashlib.sha256(Path(p).read_bytes()).hexdigest()[:16] if Path(p).is_file() else None
+regel = next(z.split('"')[1] for z in (V26 / "config.py").read_text(encoding="utf-8").splitlines() if z.startswith("LABEL_RULE = "))
 for ph in F.phasen:
     aus = basis / F.variante / "v26" / lauf / ph.p
     kern = f"topic,v\n0,{ph.neu_ab}-{sha(basis / F.variante / ph.ausgabe / 'model_results.pkl')}\n"
@@ -237,7 +241,7 @@ for ph in F.phasen:
               "multiversum_dominant.csv", "multiversum_varianten.csv"):
         h.schreibe(aus / n, kern)
     h.schreibe(aus / "schritt2_18_ergebnis.json", json.dumps(
-        {**json.loads(os.environ.get("STUB_PLAETZE", "{}")), "lauf": lauf, "quellen": {"daten_sha16": sha(basis / ph.daten_roh),
+        {**json.loads(os.environ.get("STUB_PLAETZE", "{}")), "lauf": lauf, "etikett": {"regel": regel}, "quellen": {"daten_sha16": sha(basis / ph.daten_roh),
                                    "model_results_sha16": sha(basis / F.variante / ph.ausgabe / "model_results.pkl")},
          "schalter": {"fenster": [ph.jahr_min, ph.jahr_max], "neu_ab": ph.neu_ab, "kohorte_ab": ph.kohorte_ab,
                       "ds3_prior": "phase_share", "regeln": F.regeln,
@@ -948,6 +952,45 @@ def teil_k18(tmp):
        "K18 betrifft: Gruppe oder Kennung; nicht genannte Einstellungen betreffen jeden Schritt")
 
 
+def teil_k19(tmp):
+    b = Baum(tmp, "k19")
+    r = b.lauf()
+    s2 = [x for x in b.herkunft()["schritte"] if x["schritt"] == "[prior] 2"][-1]
+    ok(r.returncode == 0 and s2["stand"]["config"] == {"LABEL_RULE": "2.8"} and "Regel des Etiketts 2.8" in r.stdout,
+       f"K19 the state of step 2 and the log name the label rule ({s2['stand'].get('config')})")
+    b.zaehler()
+    f = b.w / "config.py"
+    neu = f.read_text(encoding="utf-8")
+    f.write_text(neu.replace('LABEL_RULE = "2.8"', 'LABEL_RULE = "2.7"'), encoding="utf-8")
+    r = b.lauf("--nur", "efa")
+    ok(r.returncode != 0 and "Phase 1: labels after rule 2.8, now 2.7" in r.alles and "Phase 2: labels after rule 2.8, now 2.7" in r.alles and not b.zaehler(),
+       f"K19 another rule in config.py: the evaluation stops before it computes ({r.alles[-160:]})")
+    r = b.lauf("--nur", "schritt2")
+    ok(r.returncode != 0 and "Einstellung LABEL_RULE" in r.alles and not b.zaehler(), "K19 the same run id after another rule is refused")
+    r = b.lauf("--nur", "schritt2,ergebnis,efa", lauf="R-20991230")
+    ok(r.returncode == 0 and b.zaehler() == Counter({"2:R-20991230": 1, "2e.1": 1, "2e.2": 1, "3.1": 1, "3.2": 1}), "K19 a new run id computes step 2 and the evaluation after the rule in force")
+    for nr in (1, 2):                            # results from the time before V2.8 name no rule: they count as rule 2.7
+        g = b.ziel / "prior" / f"output_phase{nr}" / "schritt2_18_ergebnis.json"
+        d = json.loads(g.read_text(encoding="utf-8"))
+        d.pop("etikett")
+        g.write_text(json.dumps(d), encoding="utf-8")
+    ok(b.lauf("--nur", "efa", lauf="R-20991230").returncode == 0, "K19 results without a rule count as rule 2.7")
+    f.write_text(neu, encoding="utf-8")
+    r = b.lauf("--nur", "efa", lauf="R-20991230")
+    ok(r.returncode != 0 and "labels after rule 2.7, now 2.8" in r.alles, "K19 and stop the evaluation under rule 2.8")
+    b.zaehler()
+    r = b.lauf("--nur", "schritt2,ergebnis", "--satzwerte-von", "R-20991231", lauf="R-20991229")
+    s2 = [x for x in b.herkunft()["schritte"] if x["schritt"] == "[prior] 2"][-1]
+    av = s2["argv"]
+    ok(r.returncode == 0 and av[av.index("--satzwerte-von") + 1] == "R-20991231" and "--satzwerte-von" not in s2["stand"]["argumente"],
+       f"K19 --satzwerte-von goes to step 2 and is not part of its state ({av[-2:]})")
+    ok(b.lauf("--nur", "schritt2", lauf="R-20991229").returncode == 0 and b.zaehler()["2:R-20991229"] == 1, "K19 the same run without the option counts as done")
+    for argv, lauf in ((["--nur", "efa", "--satzwerte-von", "R-20991231"], "R-20991229"), (["--nur", "schritt2", "--satzwerte-von", "R-20991228"], "R-20991228"),
+                       (["--nur", "schritt2", "--satzwerte-von", "irgendwas"], "R-20991228")):
+        r = b.lauf(*argv, lauf=lauf)
+        ok(r.returncode != 0 and "--satzwerte-von names another, finished run" in r.alles and not b.zaehler(), f"K19 refused: {' '.join(argv[1:])} in run {lauf}")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--protokoll", default=None)
@@ -969,6 +1012,7 @@ def main():
         teil_k16(tmp)
         teil_k17(tmp)
         teil_k18(tmp)
+        teil_k19(tmp)
     teil_k14()
     fehler = [t for b, t in ERGEBNIS if not b]
     text = "\n".join([f"T1 Stand der Schritte im Treiber: {len(ERGEBNIS)} Pruefungen, {len(fehler)} Fehler"]

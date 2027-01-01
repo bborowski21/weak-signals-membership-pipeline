@@ -1,6 +1,12 @@
-# Phasenschalter (Fahrplan Rang 8, Stufe 1) und Schritt 2 mit den 18 Fassungen, Stand 23.12.2026
+# Phasenschalter (Fahrplan Rang 8, Stufe 1) und Schritt 2 mit den 18 Fassungen, Stand 01.01.2027
 
 Feld und Phase sind Einträge der Tabelle `phasen.json` statt zweier fest eingebauter Phasen. Mit dem Eintrag `quantum_bisher` läuft alles wie im berichteten Lauf v2.5.2 und in V2.6. Seit dem 22.12. stehen die Felder `quantum` und `pic` der Lieferung vom Dezember 2026 in der Tabelle, mit den Phasen aus `phasenwahl.py` (Lauf H-20261222). Der Eintrag `pic_ohne_gemeinsame` ist die Kontrollrechnung K-20261222: PIC ohne die Publikationen, die auch bei Quantum Computing stehen. Die Einträge `quantum_frueher`, `quantum_spaeter`, `pic_frueher` und `pic_spaeter` gehören zum Lauf G-20261223: dieselben Daten wie `quantum` und `pic`, alle Phasengrenzen ein Jahr früher oder später; den Vergleich rechnet `grenzverschiebung.py` im Pipelineordner. Bauplan: `Publikation/Analysen/Phasenschalter/Bauplan_Phasenschalter.md`.
+
+## Seit V2.8 (01.01.2027)
+
+- **Regel des Etiketts:** `config.LABEL_RULE` legt fest, welche Indikatoren in die Zugehörigkeiten eingehen („2.8“: zwölf, ohne Offenheit und IP3; „2.7“: alle achtzehn wie in V2.7). Schritt 2 und die Sensitivität rechnen das Etikett über `schicht18.py` im Pipelineordner und nicht mehr über `v26_entwicklung/entblinden.py`. Die Regel steht in `schritt2_18_ergebnis.json` (`etikett`) und im Stand des Schritts. Der Treiber weist Ergebnisse zurück, die nach einer anderen Regel gerechnet sind; Ergebnisse ohne Angabe zählen als Regel 2.7.
+- **`felder_lauf.py --satzwerte-von <Lauf>`** (Stufe `schritt2`): übernimmt die Satzwerte von EO4 aus einem abgeschlossenen Lauf desselben Feldes, statt das Sprachmodell noch einmal zu rechnen.
+- **Gemeinsame Clusterungen:** `wiederkehr` und `uebergaenge` rechnen jeden Startwert nur einmal, wenn beide genannt sind. Je Clusterung bleiben `sensitivitaet/clusterungen/werte_<Startwert>.csv` (Zahl der Publikationen, achtzehn Indikatorwerte, Zugehörigkeiten, Margin, Etikett je Topic) und `zuordnung_<Startwert>.npz` (Topic je Publikation in der Folge der Phasendatei). So lässt sich ein anderes Etikett ohne neuen Lauf zählen.
 
 ## Dateien in diesem Ordner
 

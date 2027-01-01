@@ -16,7 +16,9 @@ Stufen je Feld:
   schritt2   Schritt 2 mit den 18 Fassungen von V2.6 fuer alle Phasen (schritt2_18.py im Modus rechnung des Phasenschalters:
              EO4-Modelllauf, 18 Fassungen, Zugehoerigkeiten; Bauplan 18 Indikatoren vom 4.12.2026). Eingaben aus dem Ziel,
              Ausgaben unter <Ziel>/<variante>/v26/<Laufkennung>/; Laufkennung wie --lauf; DS3 nach der Variante.
-             Der bisherige Schritt 2 von v2.5.2 (run_phase_indicators, 16 Indikatoren) entfaellt.
+             Der bisherige Schritt 2 von v2.5.2 (run_phase_indicators, 16 Indikatoren) entfaellt. With --satzwerte-von
+             <run id> step 2 takes the sentence values of EO4 from a finished run of the same field in the same folder instead
+             of running the language model again (since V2.8; they depend neither on the topics nor on the label rule)
 Stufen der Auswertung (Pipeline V2.7, Umstellung der Schritte ab 3 auf die 18 Plaetze):
   ergebnis     Ergebnisse von Schritt 2 in den Ergebnisordner jeder Phase (ergebnis18.py): Indikatormatrix
                indicators_18.csv (Topics mal 18 Plaetze, Werte nach Ersetzung), Dimensionswerte, Zugehoerigkeiten
@@ -79,7 +81,7 @@ so rechnet die Wiedergabe in einen neuen Ordner; der Vergleich mit dem berichtet
 Aufruf (Pipeline-Umgebung, im Pipelineordner):
   python3 -I -B phasenschalter/felder_lauf.py --feld <Feld> --lauf <Laufkennung> --kati <KATI-Ordner> [--ziel <Ordner>]
           [--nur daten,einheiten,saat,schritt2] [--ohne-schwer] [--trocken] [--erneut [--schritte <Schritte>]]
-          [--sens-lauf <neue Laufkennung>] [--sens-raster klein] [--sens-nur <Analysen>]
+          [--sens-lauf <neue Laufkennung>] [--sens-raster klein] [--sens-nur <Analysen>] [--satzwerte-von <Laufkennung>]
   python3 -I -B phasenschalter/felder_lauf.py --feld quantum_bisher --lauf <Laufkennung> --ziel <Ordner> --vergleich
           [--gegen <Ordner von alter_lauf.py>]
           Datenausgaben (CSV, JSON, TXT) des Ziels gegen den berichteten Lauf (output_neulauf_v2.5) und, mit --gegen,
@@ -103,6 +105,15 @@ HIER = Path(__file__).resolve().parent
 V26 = HIER.parent
 sys.path.insert(0, str(HIER))
 import phasen  # noqa: E402
+
+def etikett_regel():
+    """Label rule in force (config.LABEL_RULE of the pipeline folder), read without changing the module search path."""
+    import types
+    m = types.ModuleType("config_des_treibers")
+    m.__file__ = str(V26 / "config.py")
+    exec(compile((V26 / "config.py").read_text(encoding="utf-8"), m.__file__, "exec"), m.__dict__)
+    return m.LABEL_RULE
+
 
 VARIANTEN = {"alpha5": "symmetric", "prior": "phase_share"}
 STUFEN = ("daten", "einheiten", "saat", "schritt2", "ergebnis", "efa", "validierung", "abbildungen", "kreuz",
@@ -285,6 +296,11 @@ class Ctx:
                           "schritt2 dann nicht zusammen damit aufrufen")
         if self.sens_raster not in (None, "voll", "klein"):
             raise Abbruch("--sens-raster ist voll oder klein")
+        # step 2 with the sentence values of a finished run
+        self.satzwerte_von = (getattr(a, "satzwerte_von", None) or "").strip() or None
+        if self.satzwerte_von and ("schritt2" not in self.nur or self.satzwerte_von == self.lauf
+                                   or not re.fullmatch(LAUF_MUSTER, self.satzwerte_von)):
+            raise Abbruch("--satzwerte-von names another, finished run (like --lauf) and holds for the stage schritt2 only")
         self.pruefe_ziel()
         self.D, self.E, self.R = self.ziel, self.ziel / "einheiten", self.ziel / self.F.variante
         self.logs = self.ziel / "logs"
@@ -933,13 +949,16 @@ def pruefe_dokumente(ctx):
 def quellen_abweichung(ctx, datei):
     """Gehoeren Ergebnisse von Schritt 2 zu Einheiten, Daten und Tabelle? datei(ph) nennt schritt2_18_ergebnis.json; fehlt
     sie (Gegenprobe, Lauf vor Schritt 2), entfaellt die Pruefung. Rueckgabe: was nicht passt."""
-    F, ab = ctx.F, []
+    F, ab, regel = ctx.F, [], etikett_regel()
     for ph in F.phasen:
         f = datei(ph)
         if not f.is_file():
             continue
         e = json.loads(f.read_text(encoding="utf-8"))
         quellen, s = e.get("quellen") or {}, e.get("schalter") or {}
+        gerechnet = (e.get("etikett") or {}).get("regel", "2.7")      # runs before V2.8 do not name a label rule
+        if gerechnet != regel:
+            ab.append(f"Phase {ph.nr}: labels after rule {gerechnet}, now {regel}")
         for schluessel, p, name in (("daten_sha16", ctx.D / ph.daten_roh, "Phasendatei geaendert"),
                                     ("model_results_sha16", ctx.R / ph.ausgabe / "model_results.pkl", "andere Einheiten")):
             if quellen.get(schluessel) and p.is_file() and sha_einmal(p)[:16] != quellen[schluessel]:
@@ -992,6 +1011,8 @@ def stufe_schritt2(ctx):
     argv = [str(HIER / "schritt2_18.py"), "alles", "--feld", F.name, "--lauf", ctx.lauf or "<Laufkennung>",
             "--basis", str(ctx.ziel)]
     st = schritt2_stand(ctx, argv[1:])
+    if ctx.satzwerte_von:                     # not part of the state either: the same values from a finished run
+        argv += ["--satzwerte-von", ctx.satzwerte_von]
     if "sensitivitaet" in ctx.nur and not ctx.ohne_schwer and not ctx.gegenprobe.get("sensitivitaet"):
         argv += sens_schalter(ctx)            # gehoert nicht zum Stand: Ohne sie gerechnet, hilft --sens-lauf
     rufe_schritt2(ctx, f"[{F.variante}] 2", "Schritt 2 mit den 18 Fassungen von V2.6, alle Phasen", argv, st)
@@ -1004,6 +1025,7 @@ def schritt2_stand(ctx, argv):
     if ctx.trocken:
         return None
     s = {"modul": "phasenschalter/schritt2_18.py", "argumente": [ortsfrei(ctx, x) for x in argv],
+         "config": {"LABEL_RULE": etikett_regel()},
          "tabelle": {"jahre_feld": [F.y_min, F.y_max, F.y_cutoff, F.current_year], "variante": F.variante,
                      "regeln": regeln_fuer(F.rechenregeln(), "2"),
                      "phasen": [[ph.nr, ph.jahr_min, ph.jahr_max, ph.neu_ab, ph.kohorte_ab, ph.daten_roh, ph.ausgabe]
@@ -1540,6 +1562,7 @@ def main():
                                                      "Schritt 2 nachzurechnen")
     ap.add_argument("--sens-raster", default=None, help="klein: je Parameter ein Wert (Probe)")
     ap.add_argument("--sens-nur", default=None, help="kommagetrennte Analysen der Sensitivitaet (Standard: alle)")
+    ap.add_argument("--satzwerte-von", default=None, help="stage schritt2: sentence values of EO4 from this finished run")
     a = ap.parse_args()
     ctx = Ctx(a)
     if a.vergleich:
@@ -1563,7 +1586,8 @@ def main():
         ctx.herkunft.setdefault("aufrufe", []).append(
             {"zeit": jetzt(), "lauf": ctx.lauf, "argumente": sys.argv[1:], "tabelle": ortsfrei(ctx, str(ctx.tabelle.pfad)),
              "tabelle_sha256": ctx.tabelle.sha256, "regeln": ctx.F.regeln, "code": code, "commit": ctx._code["commit"]})
-        ctx.log(f"Codestand {code}, Commit {(ctx._code['commit'] or '')[:7] or 'unbekannt'}, Laufkennung {ctx.lauf}")
+        ctx.log(f"Codestand {code}, Commit {(ctx._code['commit'] or '')[:7] or 'unbekannt'}, Laufkennung {ctx.lauf}, "
+                f"Regel des Etiketts {etikett_regel()}")
         ctx.speichern()
     stufen = {"daten": stufe_daten, "einheiten": stufe_einheiten, "saat": stufe_saat, "schritt2": stufe_schritt2,
               "ergebnis": stufe_ergebnis, "efa": stufe_efa, "validierung": stufe_validierung,
