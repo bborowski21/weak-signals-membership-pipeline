@@ -1,0 +1,10 @@
+{
+ "about": "Plan of main_findings.py for the paper: the three phases with at least 100 topics, the folders of the runs and the run ids of the clusterings and of the sensitivity analysis",
+ "clusterings": "C-20270101",
+ "sensitivity": "H-20270101",
+ "phases": [
+  {"field": "quantum", "phase": 3, "name": "QC, 2008 to 2017", "folder": "output_lauf_H-20261222_quantum"},
+  {"field": "quantum", "phase": 4, "name": "QC, 2018 to 2026", "folder": "output_lauf_H-20261222_quantum"},
+  {"field": "pic", "phase": 1, "name": "PIC, 2001 to 2026", "folder": "output_lauf_H-20261222_pic"}
+ ]
+}
