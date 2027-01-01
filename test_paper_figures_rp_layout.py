@@ -111,7 +111,7 @@ def erfundenes_fenster(ordner: Path, besetzung, nr: int, rng, rho_klein=None, an
     dim[config.DIM_NAMES[3]] += dim_plus                     # eine Dimension nach oben verschoben: 90. Perzentil ueber 1.0
     dim.insert(0, "topic", range(n))
     dim.to_csv(ordner / "dimension_scores.csv", index=False)
-    alle = [i for inds in config.INDICATOR_DIMENSIONS.values() for i in inds]
+    alle = [i for inds in config.INDICATOR_DIMENSIONS.values() for i in inds] + config.INDICATORS_WITHOUT_DIMENSION
     ind = pd.DataFrame(rng.normal(size=(n, len(alle))), columns=alle)
     ind.insert(0, "topic", range(n))
     ind.to_csv(ordner / config.INDICATOR_FILE, index=False)
@@ -1017,7 +1017,7 @@ def main() -> int:
 
             # ---- L27: Reihenfolge der Dimensionen, jeder Wert bei seinem Namen
             CODE27 = {"Wahrnehmbarkeit": "PE", "Diffusion": "DI", "Entwicklungsphase": "DS", "Epistemische Offenheit": "EO", "Wirkungspotenzial": "IP"}
-            REIHE27 = ["PE", "DI", "DS", "EO", "IP"]
+            REIHE27 = ["PE", "DI", "DS", "IP", "EO"]
 
             def code27(t_):
                 return next((c_ for c_, w_ in (("PE", "perceptibility"), ("DI", "diffusion"), ("DS", "stage"), ("EO", "openness"), ("IP", "potential")) if t_ == c_ or w_ in t_), None)
@@ -1068,7 +1068,7 @@ def main() -> int:
                                for ax_ in f_.axes if ax_.name == "polar" and ax_.get_visible() and ax_.lines]
             reihen27 = [[c_ for _, c_ in sorted(achsen27(ax_).items())] for ax_ in radare]
             ok(fig1_gut and len(radare) >= 8 and all(r_ == REIHE27 for r_ in reihen27),
-               f"L27 {len(radare)} Radare: die Achsen stehen von oben im Uhrzeigersinn als PE, DI, DS, EO, IP; Fig1 traegt an jeder Achse den Wert dieser Dimension" + ("" if all(r_ == REIHE27 for r_ in reihen27) else f": {reihen27}"))
+               f"L27 {len(radare)} Radare: die Achsen stehen von oben im Uhrzeigersinn als PE, DI, DS, IP, EO; Fig1 traegt an jeder Achse den Wert dieser Dimension" + ("" if all(r_ == REIHE27 for r_ in reihen27) else f": {reihen27}"))
             fig3_gut = []
             for f_, dat_ in ((drei_bilder["Fig3_class_profiles"], d27), (bilder27["Fig3_class_profiles"], d27z)):
                 for ax_, i_ in zip(f_.axes, sorted(dat_)):
@@ -1090,7 +1090,8 @@ def main() -> int:
             import indikatoren as ind27
             korr = ind27.lade(tmp / "e5")[namen_y].corr()
             zellen27 = {(int(round(t_.get_position()[1])), int(round(t_.get_position()[0]))): t_.get_text() for t_ in a5_.texts if re.fullmatch(r"(\$-\$)?[01]?\.\d\d|1\.00|0\.00|0", t_.get_text())}
-            ok(namen_x == namen_y and [n_[:2] for n_ in namen_y] == ["PE"] * 3 + ["DI"] * 4 + ["DS"] * 3 + ["EO"] * 5 + ["IP"] * 3 and namen_y == sorted(namen_y, key=lambda n_: (REIHE27.index(n_[:2]), n_))
+            soll5 = [i_ for c_ in REIHE27 for i_ in config.INDICATOR_DIMENSIONS[name27[c_]]] + config.INDICATORS_WITHOUT_DIMENSION
+            ok(namen_x == namen_y and namen_y == soll5 and len(soll5) == 18 and [t_.get_text() for t_ in a5_.texts if t_.get_text() in REIHE27] == REIHE27
                and len(zellen27) == 171 and all(abs(zahl27(w_) - float(korr.loc[namen_y[z_], namen_x[s_]])) <= 0.00501 for (z_, s_), w_ in zellen27.items()),
                f"L27 FigA5: 18 Indikatoren in der Reihenfolge von Table 3, {len(zellen27)} Zellen mit der Korrelation ihrer zwei Indikatoren")
             a6_ = drei_bilder["FigA6_dimension_heatmap"].axes[0]

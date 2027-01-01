@@ -49,7 +49,7 @@ def erfundenes_fenster(ordner: Path, n: int, k: int, rng, fehlt=(), skala: float
     dim.to_csv(ordner / "dimension_scores.csv", index=False)
     (ordner / "efa_summary.json").write_text(json.dumps({"n_reference": k, "loadings_reported": faktoren, "kmo": 0.71 if faktoren else 0.41,
                                                          "reason": None if faktoren else "KMO unter der Schwelle"}), encoding="utf-8")
-    alle = indikatoren or [i for inds in config.INDICATOR_DIMENSIONS.values() for i in inds]
+    alle = indikatoren or [i for inds in config.INDICATOR_DIMENSIONS.values() for i in inds] + config.INDICATORS_WITHOUT_DIMENSION
     zeilen = [i for i in alle if i not in fehlt]
     pat = pd.DataFrame(np.round(rng.uniform(-0.95, 0.95, size=(len(zeilen), k)), 4), index=zeilen, columns=[f"F{j + 1}" for j in range(k)])
     if faktoren:
@@ -66,8 +66,10 @@ def main() -> int:
     import rp_style as rp
 
     rng = np.random.default_rng(5)
-    # die 18 Indikatoren in der Reihenfolge von Table 3 des Papers (Dimensionen PE, DI, DS, EO, IP); so stehen sie in Fig6
-    alle = [i for c_ in ("PE", "DI", "DS", "EO", "IP") for i in sorted(x for inds in config.INDICATOR_DIMENSIONS.values() for x in inds) if i.startswith(c_)]
+    # the 18 indicators in the order of the tables: the dimensions of the label, openness, then the indicators without a dimension
+    REIHE = ["PE", "DI", "DS", "IP", "EO"]
+    KURZ = {d: rp.DIM_EN[d][1] for d in config.INDICATOR_DIMENSIONS}
+    alle = [i for c_ in REIHE for d in config.INDICATOR_DIMENSIONS if KURZ[d] == c_ for i in config.INDICATOR_DIMENSIONS[d]] + config.INDICATORS_WITHOUT_DIMENSION
     gefangen, echt = {}, rp.save
 
     def fang(fig, name, *a, **k):
@@ -128,7 +130,7 @@ def main() -> int:
                and not any("topics (" in t for t in g2["texte"]) and g2["texte"].count("Number of topics") == 1,
                "W3 Fig2 mit drei Fenstern: Namen als Kopf, Anteile ohne Zaehlwerte, Zonen in der Legende, eine Achsenbeschriftung")
             ok(all(g3["texte"].count(k) == 3 for k in ("EO", "PE", "DS", "DI", "IP")) and "Epistemic\nopenness" not in g3["texte"]
-               and any(re.fullmatch(r"PE: low perceptibility +DI: low diffusion +DS: early developmental stage +EO: epistemic openness +IP: impact potential", t) for t in g3["texte"]) and "PIC, 2001 to 2026" in g3["texte"],
+               and any(re.fullmatch(r"PE: low perceptibility +DI: low diffusion +DS: early developmental stage +IP: impact potential +EO: epistemic openness", t) for t in g3["texte"]) and "PIC, 2001 to 2026" in g3["texte"],
                "W3 Fig3 mit drei Fenstern: Kuerzel an den Achsen, Namen der Dimensionen in einer Zeile, Namen der Fenster als Kopf")
             ok("QC, 2008 to 2017\nthree factors" in g6["texte"] and "PIC, 2001 to 2026\nthree factors" in g6["texte"] and g6["links"] < 0.2,
                "W3 Fig6 mit drei Fenstern: zweizeilige Achsennamen, Rand nach der Laenge der Zeilennamen")
@@ -145,7 +147,9 @@ def main() -> int:
             zellen_a = {(x, y): t for x, y, t in g6["zellen"][0] if t not in ("EO", "PE", "DS", "DI", "IP")}
             ok(all(zellen_a[(j, i)] == pr.fmt2(soll_a.values[i, j]) for i in range(len(alle)) for j in range(3)), "W4 Fig6: das vollstaendige Fenster bleibt unveraendert")
             gruppen = [t for _, t in sorted((y, t) for _, y, t in g6["zellen"][0] if t in ("EO", "PE", "DS", "DI", "IP"))]
-            ok(len(alle) == 18 and gruppen == ["PE", "DI", "DS", "EO", "IP"], "W4 Fig6: Dimensionen in der Reihenfolge der Tabellen des Papers")
+            linien = sorted(float(l_.get_ydata()[0]) for l_ in g6["fig"].axes[0].lines)
+            ok(len(alle) == 18 and gruppen == REIHE and alle[-1:] == config.INDICATORS_WITHOUT_DIMENSION[-1:] and (config.LABEL_RULE == "2.7" or linien[-1] == 16.5) and "None" not in g6["texte"],
+               "W4 Fig6: Dimensionen in der Reihenfolge der Tabellen des Papers, darunter der Indikator ohne Dimension als eigene Zeile")
             data = setze([dict(drei[2], feld=None), dict(drei[1], feld=None)], tmp / "w4")        # das Fenster mit der Luecke zuerst, ohne Kurznamen
             pr.fig6_efa_loadings()
             g = gefangen["Fig6_efa_pattern_loadings"]

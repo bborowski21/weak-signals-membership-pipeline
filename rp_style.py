@@ -183,9 +183,10 @@ PHASE_LS = {1: "-", 2: "--"}
 PHASE_LABEL = {1: "Phase 1 (2000 to 2015)", 2: "Phase 2 (2016 to 2025)"}
 
 # --------------------------------------------------------------- Dimensionen (EN provisorisch)
-# Reihenfolge in allen Abbildungen, dieselbe wie in den Tabellen 1 und 3 des Papers (Entscheidung von Ben, 27.12.2026). Bis dahin stand
-# die Offenheit vorn, wie in config.DIM_NAMES; so sind die Ergebnisdateien weiter sortiert.
-DIM_DE = ["Wahrnehmbarkeit", "Diffusion", "Entwicklungsphase", "Epistemische Offenheit", "Wirkungspotenzial"]
+# Order in all figures, the same as in the tables of the paper: first the four dimensions of the label, then epistemic openness, which
+# the label leaves out since rule 2.8 (config.LABEL_RULE). Until V2.7 openness stood before impact potential. The result files keep
+# the order of config.DIM_NAMES.
+DIM_DE = ["Wahrnehmbarkeit", "Diffusion", "Entwicklungsphase", "Wirkungspotenzial", "Epistemische Offenheit"]
 # WICHTIG (04.09., beim Konsistenzaudit geprueft): Alle fuenf Dimensionen sind in der
 # WEAK-SIGNAL-RICHTUNG gebaut, ein hoher Score heisst also nicht immer "viel davon":
 #   Wahrnehmbarkeit  = relative_proportion_inv + noise_ratio + journal_specificity

@@ -613,7 +613,7 @@ def main() -> int:
             kopf8 = {x_: t_ for x_, y_, t_ in felder8 if t_ in code_ and y_ < 0}
             zeilen8 = {y_: t_ for x_, y_, t_ in felder8 if re.fullmatch(r"T\d+", t_)}
             zahl_ = lambda t_: float(t_.replace("\u2212", "-").replace("$-$", "-"))  # noqa: E731
-            gut8 = [kopf8[x_] for x_ in sorted(kopf8)] == ["PE", "DI", "DS", "EO", "IP"] and len(zeilen8) == 4
+            gut8 = [kopf8[x_] for x_ in sorted(kopf8)] == ["PE", "DI", "DS", "IP", "EO"] and len(zeilen8) == 4
             for y_, topic_ in zip(sorted(zeilen8), w8["topics"]):
                 dim_ = pd.read_csv(tmp / "daten" / f"lauf_{topic_['feld']}" / "prior" / f"output_phase{topic_['phase']}" / "dimension_scores.csv").set_index("topic")
                 gut8 &= zeilen8[y_] == f"T{topic_['topic']}"

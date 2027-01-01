@@ -912,7 +912,9 @@ def fmt2(v: float, lead: bool = True) -> str:
 
 
 def _indicator_groups():
-    return [(d, INDICATOR_DIMENSIONS[d]) for d in DIM_NAMES]
+    """The indicators by dimension, in the order of the figures. An indicator without a dimension (IP3 under rule 2.8) forms a group of
+    its own at the end; its name is None."""
+    return [(d, INDICATOR_DIMENSIONS[d]) for d in DIM_NAMES] + [(None, [p]) for p in config.INDICATORS_WITHOUT_DIMENSION]
 
 
 def _zeilen_der_ladungen(phasen_k) -> list:
@@ -957,7 +959,7 @@ def _loading_panel(ax, ph: int, k: int, show_ylabels: bool = True, order=None, d
         present = [i for i in inds if i in order]
         if cum > 0:
             ax.axhline(cum - 0.5, color=rp.TEXT, lw=0.6)
-        if show_ylabels:
+        if show_ylabels and dim is not None:
             ax.text(dim_x, cum + len(present) / 2 - 0.5, rp.DIM_EN[dim][1], transform=ax.get_yaxis_transform(),
                     ha="right", va="center", fontsize=rp.FS["label"], fontweight="bold", color=rp.TEXT)
         cum += len(present)
@@ -1251,8 +1253,9 @@ def figA5_indicator_correlations(ph: int) -> None:
         if cum > 0:
             ax.plot([-0.5, cum - 0.5], [cum - 0.5, cum - 0.5], color=rp.TEXT, lw=0.5)
             ax.plot([cum - 0.5, cum - 0.5], [cum - 0.5, len(order) - 0.5], color=rp.TEXT, lw=0.5)
-        ax.text(len(order) - 0.3, cum + n / 2 - 0.5, rp.DIM_EN[dim][1], ha="left", va="center", fontsize=rp.FS["label"],
-                fontweight="bold", color=rp.TEXT)
+        if dim is not None:
+            ax.text(len(order) - 0.3, cum + n / 2 - 0.5, rp.DIM_EN[dim][1], ha="left", va="center", fontsize=rp.FS["label"],
+                    fontweight="bold", color=rp.TEXT)
         cum += n
     cb = fig.colorbar(im, ax=ax, fraction=0.035, pad=0.10, aspect=30)
     cb.set_label("Pearson $r$"); cb.ax.tick_params(labelsize=rp.FS["tick"], width=0.5); cb.outline.set_linewidth(0.5)

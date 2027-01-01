@@ -1119,7 +1119,7 @@ def figN2_configuration_shares_null(nm: list, out_dir: Path = None) -> dict:
 # ------------------------------------------------------------------ belastbare Weak Signals
 def lade_belastbare(pfad: Path, grenze: Path = None, konfiguration: str | None = "Weak Signal") -> dict:
     """Die belastbaren Topics einer Konfiguration aus wiederkehr_je_topic.csv (Spalte belastbar: Margin ab 0,10, stabil in allen
-    30 Varianten, in mindestens 16 von 20 Clusterungen dieselbe Konfiguration). Mit dem Ordner der Grenzverschiebung
+    Varianten der Regel, in mindestens 16 von 20 Clusterungen dieselbe Konfiguration). Mit dem Ordner der Grenzverschiebung
     (grenzverschiebung_<feld>_topics.csv) bleiben nur die, die bei um ein Jahr verschobenen Grenzen in beiden Richtungen wieder
     entstehen und ihre Konfiguration behalten (Entscheidung E9 vom 24.12.2026). konfiguration=None nimmt alle vier.
     Rueckgabe: Liste (feld, phase, topic), die Konfiguration je Topic und Zaehlwerte."""
