@@ -11,9 +11,11 @@ Nur erfundene Daten.
   D3  README: jede Datei und jede Spalte beschrieben, auf Englisch, ohne Gedankenstriche, mit Feld und Phasen
   D4  check_data_files.py: stimmt an den Dateien, auch wenn ein Indikator kaum streut; braucht nur die Standardbibliothek
   D5  check_data_files.py bemerkt eingebaute Fehler
-  D6  Seine 30 Varianten gleichen v26_entwicklung/entblinden.multiversum, auch auf den gerundeten Werten der Dateien
+  D6  Seine Varianten gleichen schicht18.multiversum, auch auf den gerundeten Werten der Dateien (20 under rule 2.8, 30 under 2.7)
+  D7  The README names the indicators behind the dominant configuration; the copy of the script is set to the label rule in force
 
-Aufruf im Pipeline-Ordner:  python3 test_datendateien.py
+Aufruf im Pipeline-Ordner:  python3 test_datendateien.py [--regel 2.7]
+--regel tests the other label rule than the one in force (config.LABEL_RULE).
 """
 import ast
 import contextlib
@@ -34,6 +36,14 @@ import pandas as pd
 
 HIER = Path(__file__).resolve().parent
 sys.path.insert(0, str(HIER))
+if "--regel" in sys.argv:                       # config with another label rule, before any module of the pipeline is imported
+    _r = sys.argv[sys.argv.index("--regel") + 1]
+    _q = (HIER / "config.py").read_text(encoding="utf-8").splitlines()
+    assert sum(z.startswith("LABEL_RULE = ") for z in _q) == 1
+    _c = types.ModuleType("config")
+    _c.__file__ = str(HIER / "config.py")
+    exec(compile("\n".join(f'LABEL_RULE = "{_r}"' if z.startswith("LABEL_RULE = ") else z for z in _q), "config.py", "exec"), _c.__dict__)
+    sys.modules["config"] = _c
 import build_supplement as bs  # noqa: E402
 import config  # noqa: E402
 import schicht18  # noqa: E402
@@ -57,7 +67,8 @@ def erfinde(ordner, n, rng, kaum=(), nummern=None):
     """Ein Phasenordner mit n erfundenen Topics; Dimensionswerte und Zugehoerigkeiten rechnet schicht18."""
     ordner.mkdir(parents=True)
     f = rng.normal(size=(n, 5))
-    x = pd.DataFrame({i: 0.5 * f[:, j] + rng.normal(size=n) for j, d in enumerate(config.DIM_NAMES) for i in config.INDICATOR_DIMENSIONS[d]},
+    spalte = {i: j for j, d in enumerate(config.DIM_NAMES) for i in config.INDICATOR_DIMENSIONS[d]}
+    x = pd.DataFrame({i: 0.5 * f[:, spalte.get(i, 4)] + rng.normal(size=n) for i in bs.IND_ORDER},
                      index=pd.Index(range(n) if nummern is None else nummern, name="topic"))
     x["DS1"] = 2015 + 2 * x["DS1"]
     for i in kaum:
@@ -211,12 +222,13 @@ def main():
            "D4 Pruefskript: alle Werte stimmen, der kaum streuende Indikator ist genannt")
         gross = max(float(x) for x in re.findall(r"largest difference ([\d.]+)", s))
         ok(0 < gross < 1e-4, f"D4 groesste Abweichung {gross:.6f}, nur Rundung")
-        c, s = pruefe(HIER, str(tmp / "voll"))
+        c, s = pruefe(tmp / "aus", str(tmp / "voll"))
         ok(c == 0 and "all values agree" in s, "D4 Pruefskript nimmt den Ordner auch als Angabe")
         baum = ast.parse((HIER / "check_data_files.py").read_text(encoding="utf-8"))
         module = {x.name.split(".")[0] for y in ast.walk(baum) if isinstance(y, ast.Import) for x in y.names} | {y.module.split(".")[0] for y in ast.walk(baum) if isinstance(y, ast.ImportFrom)}
         text = (HIER / "check_data_files.py").read_text(encoding="utf-8")
-        ok(module <= set(sys.stdlib_module_names) and (tmp / "aus" / "check_data_files.py").read_text(encoding="utf-8") == text and text.isascii(), f"D4 nur Standardbibliothek ({', '.join(sorted(module))})")
+        gesetzt = re.sub(r'(?m)^LABEL = .*$', f'LABEL = "{config.LABEL_RULE}"', text)
+        ok(module <= set(sys.stdlib_module_names) and (tmp / "aus" / "check_data_files.py").read_text(encoding="utf-8") == gesetzt and text.isascii(), f"D4 nur Standardbibliothek ({', '.join(sorted(module))})")
 
         # D5
         def stoere(datei, f):
@@ -245,30 +257,36 @@ def main():
         ok(c != 0 and "appears twice" in s, "D5 bemerkt: doppeltes Topic")
 
         # D6
-        q = (HIER / "v26_entwicklung" / "entblinden.py").read_text(encoding="utf-8")
-        knoten = [k for k in ast.parse(q).body if isinstance(k, ast.FunctionDef) and k.name in {"robust_z", "klassisch_z", "sigmoid", "gueltige", "zugehoerigkeit", "residualisiert", "varianten", "multiversum", "runde"}]
-        raum = {"np": np, "pd": pd, "itertools": __import__("itertools"), "K_BASIS": 1.0, "L_BASIS": 0.5, "K_GITTER": [0.5, 1.0, 2.0], "L_GITTER": [0.3, 0.5, 0.7], "MIN_SD": 0.01, "PLAETZE": bs.IND_ORDER,
-                "DIMENSIONEN": config.INDICATOR_DIMENSIONS, "KERN": schicht18.KERN, "WP": schicht18.WP, "EC": schicht18.EC, "KONFIG": schicht18.KONFIG,
-                "EINGESCHRAENKT": ["PE2", "DI1", "DI2", "DS1", "DS2", "EO3"], "EO_NUR": ["EO1", "EO2", "EO3"]}
-        exec(compile(ast.Module(knoten, []), "entblinden", "exec"), raum)     # nur die Rechenfunktionen, nicht das Modul
-        spec = importlib.util.spec_from_file_location("cdf", HIER / "check_data_files.py")
+        spec = importlib.util.spec_from_file_location("cdf", tmp / "aus" / "check_data_files.py")
         cdf = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(cdf)
+        zahl = {"2.8": 20, "2.7": 30}[config.LABEL_RULE]
         gleich, gerundet = [], []
         for x, _, n in (a, b):
             g = schicht18.gueltige(x)
-            basis = raum["zugehoerigkeit"](x, g)
-            dom, tab, _, _ = raum["multiversum"](x, g, np.log(n.loc[x.index].astype(float)), basis)
-            for quelle, ziel in ((x, gleich), (x.round(6), gerundet)):
+            basis = schicht18.zugehoerigkeit(x, g)
+            dom, tab, _, _ = schicht18.multiversum(x, g, np.log(n.loc[x.index].astype(float)), basis)
+            for quelle, ziel in ((x, gleich), (x.round(9), gerundet)):
                 w = {i: quelle[i].tolist() for i in bs.IND_ORDER}
                 v = list(cdf.variants(w, n.loc[x.index].tolist()))
                 um = {v_: k for k, v_ in bs.MEMB_LABEL.items()}
-                ziel.append(len(v) == 30 and all([um[r_["configuration"]] for r_ in rows] == dom[name].tolist() for (_, rows), name in zip(v, dom.columns)))
-        ok(all(gleich) and all(gerundet), "D6 30 Varianten: dieselbe Konfiguration bei jedem Topic wie in der Pipeline, auch auf den gerundeten Werten")
+                ziel.append(len(v) == zahl and all([um[r_["configuration"]] for r_ in rows] == dom[name].tolist() for (_, rows), name in zip(v, dom.columns)))
+        ok(all(gleich) and all(gerundet), f"D6 {zahl} Varianten: dieselbe Konfiguration bei jedem Topic wie in der Pipeline, auch auf den gerundeten Werten")
         c, s = pruefe(tmp / "aus", "--variants")
-        zeilen = [z_ for z_ in s.splitlines() if re.match(r"(k = |without |twelve |openness from |adjusted )", z_)]
+        zeilen = [z_ for z_ in s.splitlines() if re.match(r"(k = |lambda = |without |twelve |seven |openness from |adjusted |with |all eighteen )", z_)]
         soll = [100 * float((dom[k] == basis["dominant"]).mean()) for k in dom.columns]
-        ok(c == 0 and len(zeilen) == 30 and all(abs(float(z_.split()[-1]) - w_) < 0.051 for z_, w_ in zip(zeilen, soll)), "D6 --variants druckt 30 Zeilen mit denselben Anteilen")
+        ok(c == 0 and len(zeilen) == zahl and all(abs(float(z_.split()[-1]) - w_) < 0.051 for z_, w_ in zip(zeilen, soll)), f"D6 --variants druckt {zahl} Zeilen mit denselben Anteilen")
+        ok(all(abs(w1[c_] - w2) < 1e-9 for x, _, n in (a, b) for c_, sp in (("m_ws", "m_ws"), ("m_settled", "m_latent"), ("m_trend", "m_trend"), ("m_emergent", "m_ec"))
+               for w1, w2 in zip(cdf.memberships({i: x[i].tolist() for i in bs.IND_ORDER}, offsetting=False), schicht18.zugehoerigkeit(x, schicht18.gueltige(x), ausgleich=False)[sp])),
+           "D6 without offsetting: the same four memberships as in the pipeline")
+
+        # D7
+        r = (tmp / "aus" / "README_supplement.md").read_text(encoding="utf-8")
+        drin = schicht18.plaetze_des_etiketts()
+        satz = f"Twelve of the 18 indicators enter a membership: {', '.join(drin)}."
+        ok((satz in r and "EO1, EO2, EO3, EO4, EO5, IP3." in r and "(IP3 belongs to no dimension)" in r) if config.LABEL_RULE == "2.8" else ("Indicators behind" not in r and "belongs to no dimension" not in r),
+           f"D7 README names the {len(drin)} indicators behind the dominant configuration")
+        ok(cdf.LABEL == config.LABEL_RULE and f"recomputes the {zahl} variants" in r, "D7 the copy of the script follows the label rule in force")
     fehler = [x for x, _ in ERGEBNIS if not x]
     print(f"Datendateien: {len(ERGEBNIS)} Pruefungen, {len(fehler)} Fehler")
     return 1 if fehler else 0

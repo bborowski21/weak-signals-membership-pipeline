@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """check_data_files.py
 
-Recomputes the dimension scores, the four memberships and the margin of every topic from its eighteen indicator
-values and compares them with the data files.
+Recomputes the dimension scores, the four memberships and the margin of every topic from its indicator values and
+compares them with the data files.
 
     python3 check_data_files.py              check the files in the folder of this script
     python3 check_data_files.py FOLDER       check the files in FOLDER
-    python3 check_data_files.py --variants   also recompute the 30 variants of the memberships and print the share of
+    python3 check_data_files.py --variants   also recompute the variants of the memberships and print the share of
                                              topics that keep their dominant configuration (in per cent)
 
 Needs Python 3.8 or later and no further packages. The script reads topic_indicators.csv, topic_dimension_scores.csv
@@ -16,19 +16,25 @@ configurations are the same, otherwise 1.
 The calculation, separately for every phase:
   1. An indicator is used if the standard deviation of its values exceeds 0.01.
   2. Every indicator used is standardised to a mean of zero and a standard deviation of one (dividing by the number of
-     topics, not by that number minus one). The score of a dimension is the mean of its standardised indicators.
+     topics, not by that number minus one). The score of a dimension is the mean of its standardised indicators. IP3
+     belongs to no dimension.
   3. Each of the five scores is standardised again: the median is subtracted and the result divided by half the
-     interquartile range (quartiles by linear interpolation). The values of DS1, IP1, IP2 and IP3 are standardised in
-     the same way.
-  4. Let core be the mean of the standardised scores of EO, PE, DS and DI, let IP be the standardised score of impact
+     interquartile range (quartiles by linear interpolation). The values of DS1, IP1 and IP2 are standardised in the
+     same way.
+  4. Let core be the mean of the standardised scores of PE, DS and DI, let IP be the standardised score of impact
      potential, and let s(x) = 1 / (1 + exp(-k * x)). Then
          m_ws       = s(core)
          m_trend    = s(-core + lambda * IP)
-         m_emergent = s(mean of the standardised DS1, IP1, IP2 and IP3)
-         m_settled  = s(-(4 * core + IP) / 5)
+         m_emergent = s(mean of the standardised DS1, IP1 and IP2)
+         m_settled  = s(-(3 * core + IP) / 4)
      with k = 1 and lambda = 0.5.
   5. The dominant configuration is the one with the highest membership. The margin is the difference between the
      highest and the second-highest membership.
+
+Twelve of the eighteen indicators therefore decide the dominant configuration. Epistemic openness (EO1 to EO5) has a
+score like the other dimensions but enters no membership, and neither does IP3. An earlier version used all eighteen:
+openness as a fourth part of the core, IP3 in impact potential and in m_emergent, 4 * core and 5 in m_settled. It is
+one of the variants; with LABEL = "2.7" below, it is the main calculation.
 
 To try other settings, import the function memberships() and call it with other values of k, lam, weights or omit.
 """
@@ -44,11 +50,14 @@ DIMENSIONS = {
     "low_perceptibility": ["PE1", "PE2", "PE3"],
     "early_developmental_stage": ["DS1", "DS2", "DS3"],
     "low_diffusion": ["DI1", "DI2", "DI3", "DI4"],
-    "impact_potential": ["IP1", "IP2", "IP3"],
+    "impact_potential": [],                                       # set by the label, see below
 }
-CORE = ["epistemic_openness", "low_perceptibility", "early_developmental_stage", "low_diffusion"]
-EMERGENT = ["DS1", "IP1", "IP2", "IP3"]
-INDICATORS = [i for group in DIMENSIONS.values() for i in group]
+# What decides the dominant configuration: the dimensions of the core, the indicators of impact potential and those of Emergent
+THREE, FOUR = ["low_perceptibility", "early_developmental_stage", "low_diffusion"], list(DIMENSIONS)[:4]
+LABELS = {"2.8": {"core": THREE, "impact": ["IP1", "IP2"], "emergent": ["DS1", "IP1", "IP2"]},
+          "2.7": {"core": FOUR, "impact": ["IP1", "IP2", "IP3"], "emergent": ["DS1", "IP1", "IP2", "IP3"]}}
+LABEL = "2.8"
+INDICATORS = [i for group in DIMENSIONS.values() for i in group] + ["IP1", "IP2", "IP3"]
 CONFIGURATIONS = {"m_ws": "Weak Signal", "m_trend": "Trend", "m_emergent": "Emergent", "m_settled": "Settled"}
 
 
@@ -87,9 +96,14 @@ def indicators_used(values):
     return used
 
 
-def memberships(values, k=1.0, lam=0.5, weights=None, omit=(), used=None):
+def memberships(values, k=1.0, lam=0.5, weights=None, omit=(), used=None, label=None, offsetting=True):
     """values: {indicator: list of values, one per topic}. Returns one dictionary per topic with the five dimension
-    scores, the four memberships, the margin and the dominant configuration."""
+    scores, the four memberships, the margin and the dominant configuration.
+
+    label: one of LABELS, or a dictionary like its entries. With offsetting=False, s is applied to every component and
+    the memberships are the (weighted) geometric means of the results, so that a strong feature can hardly offset a
+    weak one; IP then has the weight lambda in m_trend, and the weights are divided by their sum."""
+    label = LABELS[LABEL] if label is None else label if isinstance(label, dict) else LABELS[label]
     used = indicators_used(values) if used is None else used
     w = {i: 1.0 if weights is None else float(weights[i]) for i in INDICATORS}
     n = len(values[INDICATORS[0]])
@@ -99,20 +113,31 @@ def memberships(values, k=1.0, lam=0.5, weights=None, omit=(), used=None):
         return [math.fsum(w[i] * columns[i][t] for i in columns) / total for t in range(n)]
 
     scores = {}
-    for dimension, group in DIMENSIONS.items():
+    for dimension, group in {**DIMENSIONS, "impact_potential": label["impact"]}.items():
         columns = {i: standardise(values[i]) for i in group if i in used and i not in omit}
         scores[dimension] = weighted_mean(columns) if columns else [0.0] * n
     z = {d: standardise_robustly(v) for d, v in scores.items()}
-    emergent = weighted_mean({i: standardise_robustly(values[i]) for i in EMERGENT if i not in omit})
+    single = {i: standardise_robustly(values[i]) for i in label["emergent"] if i not in omit}
+    emergent, size = weighted_mean(single), len(label["core"])
 
     def s(x):
         return 1.0 / (1.0 + math.exp(-k * x))
 
+    def log_s(x):
+        return -(max(0.0, -k * x) + math.log1p(math.exp(-abs(k * x))))
+
     result = []
     for t in range(n):
-        core, impact = math.fsum(z[d][t] for d in CORE) / 4, z["impact_potential"][t]
-        m = {"m_ws": s(core), "m_trend": s(-core + lam * impact), "m_emergent": s(emergent[t]),
-             "m_settled": s(-(4 * core + impact) / 5)}
+        parts, impact = [z[d][t] for d in label["core"]], z["impact_potential"][t]
+        core = math.fsum(parts) / size
+        if offsetting:
+            m = {"m_ws": s(core), "m_trend": s(-core + lam * impact), "m_emergent": s(emergent[t]),
+                 "m_settled": s(-(size * core + impact) / (size + 1))}
+        else:
+            high, low = math.fsum(log_s(x) for x in parts) / size, math.fsum(log_s(-x) for x in parts) / size
+            m = {"m_ws": math.exp(high), "m_trend": math.exp((low + lam * log_s(impact)) / (1 + lam)),
+                 "m_emergent": math.exp(math.fsum(w[i] * log_s(single[i][t]) for i in single) / sum(w[i] for i in single)),
+                 "m_settled": math.exp((size * low + log_s(-impact)) / (size + 1))}
         first, second = sorted(m.values(), reverse=True)[:2]
         row = {d: scores[d][t] for d in DIMENSIONS}
         row.update(m, margin=first - second, configuration=CONFIGURATIONS[max(m, key=m.get)])
@@ -134,16 +159,30 @@ def adjusted_for_size(values, publications):
 
 
 def variants(values, publications):
-    """The 30 variants of the memberships as (name, results per topic)."""
+    """The variants of the memberships as (name, results per topic): 20 for the label of the paper, 30 for LABEL = "2.7"."""
     used = indicators_used(values)                     # determined once, for all variants
-    for k in (0.5, 1.0, 2.0):
-        for lam in (0.3, 0.5, 0.7):
-            yield f"k = {k:g}, lambda = {lam:g}", memberships(values, k=k, lam=lam, used=used)
-    for i in INDICATORS:
+    adjusted = adjusted_for_size(values, publications)
+    new, old = LABELS["2.8"], LABELS["2.7"]
+    if LABEL == "2.7":
+        for k in (0.5, 1.0, 2.0):
+            for lam in (0.3, 0.5, 0.7):
+                yield f"k = {k:g}, lambda = {lam:g}", memberships(values, k=k, lam=lam, used=used)
+        for i in INDICATORS:
+            yield f"without {i}", memberships(values, omit=(i,), used=used)
+        yield "twelve indicators", memberships(values, omit=("PE2", "DI1", "DI2", "DS1", "DS2", "EO3"), used=used)
+        yield "openness from EO1 to EO3", memberships(values, omit=("EO4", "EO5"), used=used)
+        yield "adjusted for topic size", memberships(adjusted, used=used)
+        return
+    for lam in (0.3, 0.7):
+        yield f"lambda = {lam:g}", memberships(values, lam=lam, used=used)
+    for i in [i for d in new["core"] for i in DIMENSIONS[d]] + new["impact"]:
         yield f"without {i}", memberships(values, omit=(i,), used=used)
-    yield "twelve indicators", memberships(values, omit=("PE2", "DI1", "DI2", "DS1", "DS2", "EO3"), used=used)
-    yield "openness from EO1 to EO3", memberships(values, omit=("EO4", "EO5"), used=used)
-    yield "adjusted for topic size", memberships(adjusted_for_size(values, publications), used=used)
+    yield "seven indicators", memberships(values, omit=("PE2", "DI1", "DI2", "DS1", "DS2"), used=used)
+    yield "adjusted for topic size", memberships(adjusted, used=used)
+    yield "with openness", memberships(values, used=used, label={**new, "core": old["core"]})
+    yield "with IP3", memberships(values, used=used, label={**old, "core": new["core"]})
+    yield "all eighteen indicators", memberships(values, used=used, label=old)
+    yield "without offsetting", memberships(values, used=used, offsetting=False)
 
 
 # ---------------------------------------------------------------- files
@@ -166,7 +205,7 @@ def margin_class(margin):
 def main():
     parser = argparse.ArgumentParser(description="Compares the data files with a new calculation from the indicator values.")
     parser.add_argument("folder", nargs="?", default=Path(__file__).resolve().parent, type=Path)
-    parser.add_argument("--variants", action="store_true", help="also recompute the 30 variants of the memberships")
+    parser.add_argument("--variants", action="store_true", help="also recompute the variants of the memberships")
     a = parser.parse_args()
     ind, dim, mem = (read(a.folder / f"topic_{name}.csv") for name in ("indicators", "dimension_scores", "memberships"))
     if not set(ind) == set(dim) == set(mem):

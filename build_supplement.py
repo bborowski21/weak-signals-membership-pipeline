@@ -25,12 +25,13 @@ Die Dateinamen tragen seit v2.4 keine S-Nummern mehr; die S-Nummern des Suppleme
 bezeichnen dort Tabellen und Abbildungen.
 Pipeline V2.7: Der Indikatorsatz kommt aus config (die 18 Plaetze von V2.6). Phasen und Jahre setzt der Treiber
 (PHASES, PHASE_YEARS), auch fuer Felder mit mehr als zwei Phasen.
+Pipeline V2.8: which indicators enter a membership depends on config.LABEL_RULE. The README names them, and the copy of
+check_data_files.py is set to the same rule.
 """
 from __future__ import annotations
 
 import argparse
 import json
-import shutil
 from pathlib import Path
 
 import numpy as np
@@ -40,6 +41,7 @@ import config
 from config import BASE_DIR, DIM_NAMES, INDICATOR_DIMENSIONS
 import indikatoren
 import rp_style as rp
+import schicht18
 
 MEMB = ["m_ws", "m_trend", "m_ec", "m_latent"]
 # 30.09.: Spalte configuration traegt die Namen des Manuskripts (Entscheidung vom 06.09.), nicht mehr
@@ -52,13 +54,14 @@ OUT_COL = {"m_ec": "m_emergent", "m_latent": "m_settled"}   # Spaltennamen der D
 PHASES = {1: BASE_DIR / "output_phase1", 2: BASE_DIR / "output_phase2"}
 PHASE_YEARS = {1: "2000-2015", 2: "2016-2025"}
 FELD = ""                                        # Kurzname des Felds fuer die Ueberschrift des README; setzt der Treiber (QC, PIC)
-IND_ORDER = [i for d in DIM_NAMES for i in INDICATOR_DIMENSIONS[d]]
+IND_ORDER = indikatoren.namen()
 DIM_EN_COL = {d: rp.DIM_EN[d][0].lower().replace(" ", "_") for d in DIM_NAMES}
 PRUEFSKRIPT = Path(__file__).resolve().parent / "check_data_files.py"
 # Texte des README: Namen und Beschreibungen der Indikatoren wie in der Tabelle der Indikatoren im Manuskript
 FELD_EN = {"QC": "quantum computing (QC)", "PIC": "photonic integrated circuits (PIC)"}
 DIM_HOCH = {"EO": "epistemically open", "PE": "hard to perceive", "DS": "early in its development", "DI": "little diffused",
             "IP": "high impact potential"}
+OHNE_DIM_HOCH = {"IP3": "diverse Keywords Plus (IP3 belongs to no dimension)"}
 IND_EN = {
     "EO1": ("Vocabulary diversity", "diversity of the phrases across the publications (Rényi entropy of order 2)",
             "entropy, natural logarithm; 0 if all phrases were the same"),
@@ -158,7 +161,7 @@ def zitationen_ohne_jahr(out: Path) -> tuple:
         t["configuration_without"] = t.pop("argmax_without").map(MEMB_LABEL)
         t["configuration_changed"] = np.where(t.pop("changed"), "yes", "no")
         zahl = [c for c in t.columns if t[c].dtype.kind == "f"]
-        t[zahl] = t[zahl].round(6)
+        t[zahl] = t[zahl].round(9)
         t.insert(1, "phase", ph)
         t.insert(2, "period", PHASE_YEARS[ph])
         teile.append(t)
@@ -227,6 +230,26 @@ def ersetzte_werte() -> str:
             + " ".join(saetze) + "\n") if saetze else ""
 
 
+def zum_etikett() -> str:
+    """Paragraph of the README: which indicators decide the dominant configuration under the label rule in force."""
+    drin = schicht18.plaetze_des_etiketts()
+    if len(drin) == len(IND_ORDER):
+        return ""
+    zahl = {12: "Twelve"}.get(len(drin), str(len(drin)))
+    return (f"\n**Indicators behind the dominant configuration.** {zahl} of the {len(IND_ORDER)} indicators enter a membership: {', '.join(drin)}. "
+            "The others are reported for every topic but do not decide its configuration: " + ", ".join(i for i in IND_ORDER if i not in drin) + ".\n")
+
+
+def pruefskript(ziel: Path) -> None:
+    """Copy of check_data_files.py for the data files, with its constant LABEL set to the label rule in force."""
+    zeilen = PRUEFSKRIPT.read_text(encoding="utf-8").splitlines(keepends=True)
+    stellen = [i for i, z in enumerate(zeilen) if z.startswith("LABEL = ")]
+    if len(stellen) != 1:
+        raise SystemExit("check_data_files.py sets LABEL not exactly once; nothing written")
+    zeilen[stellen[0]] = f'LABEL = "{config.LABEL_RULE}"\n'
+    ziel.write_text("".join(zeilen), encoding="utf-8")
+
+
 def tabelle(zeilen, kopf=("Column", "Meaning")) -> str:
     """Markdown-Tabelle aus Zeilen (Tupel von Texten)."""
     return "\n".join(["| " + " | ".join(kopf) + " |", "|" + "---|" * len(kopf)] + ["| " + " | ".join(str(x) for x in z) + " |" for z in zeilen]) + "\n"
@@ -246,7 +269,8 @@ def spalten(out: Path, publ: bool, begriffe: bool) -> str:
              "### `topic_indicators.csv`\n",
              "Every indicator is oriented so that a higher value points in the direction given in the last column. The values are not yet standardised; the third column gives their scale.\n",
              tabelle(([("`publications`", "Number of publications assigned to the topic", "count", "")] if publ else [])
-                     + [(f"`{i}`", f"{IND_EN[i][0]}: {IND_EN[i][1]}", IND_EN[i][2], DIM_HOCH[code[d]]) for d in DIM_NAMES for i in INDICATOR_DIMENSIONS[d]],
+                     + [(f"`{i}`", f"{IND_EN[i][0]}: {IND_EN[i][1]}", IND_EN[i][2], DIM_HOCH[code[d]]) for d in DIM_NAMES for i in INDICATOR_DIMENSIONS[d]]
+                     + [(f"`{i}`", f"{IND_EN[i][0]}: {IND_EN[i][1]}", IND_EN[i][2], OHNE_DIM_HOCH[i]) for i in config.INDICATORS_WITHOUT_DIMENSION],
                      ("Column", "Meaning", "Scale", "High value")),
              "### `topic_dimension_scores.csv`\n",
              "A score is the mean of the standardised indicators of its dimension; zero is the mean of all topics of the phase. The standard deviation used here "
@@ -322,13 +346,13 @@ def main() -> None:
         membs.append(pd.concat([base, mem[MEMB].rename(columns=OUT_COL).round(4).reset_index(drop=True)], axis=1))
         if mit_zahl:
             kopf = kopf.assign(publications=publ[ph])
-        inds.append(pd.concat([kopf, ind.round(6).reset_index(drop=True)], axis=1))
+        inds.append(pd.concat([kopf, ind.round(9).reset_index(drop=True)], axis=1))   # nine decimals: with six, a near tie in PIC tips in one variant
 
     pd.concat(dims).to_csv(out / "topic_dimension_scores.csv", index=False)
     pd.concat(membs).to_csv(out / "topic_memberships.csv", index=False)
     pd.concat(inds).to_csv(out / "topic_indicators.csv", index=False)
     if mit_zahl:
-        shutil.copyfile(PRUEFSKRIPT, out / PRUEFSKRIPT.name)
+        pruefskript(out / PRUEFSKRIPT.name)
     elif (out / PRUEFSKRIPT.name).exists():
         (out / PRUEFSKRIPT.name).unlink()
 
@@ -350,9 +374,9 @@ def main() -> None:
                      ("Phase", "Years", "Topics") + (("Publications assigned to a topic",) if mit_zahl else ()))
     pruefen = ("\n## Checking the files\n\n`python3 check_data_files.py` recomputes the dimension scores, the memberships and the margins from the indicator values and "
                "compares them with the files. It needs no further packages; the full calculation is described at the top of the script. With `--variants`, it also "
-               "recomputes the 30 variants of the memberships. Indicator values are given with six decimals, scores, memberships and margins with four; the "
+               f"recomputes the {len(schicht18.varianten())} variants of the memberships. Indicator values are given with nine decimals, scores, memberships and margins with four; the "
                "recomputed values therefore agree within 0.0001.\n") if mit_zahl else ""
-    notizen = ersetzte_werte() + absatz_zit
+    notizen = zum_etikett() + ersetzte_werte() + absatz_zit
     notizen = "\n## Notes\n" + notizen if notizen else ""
     titel = f"Data files: {FELD_EN.get(FELD, FELD)}" if FELD else "Data files"
     begriffe_satz = "" if a.begriffe else " The leading terms of the topics are not included either."
